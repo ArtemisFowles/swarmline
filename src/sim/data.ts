@@ -119,7 +119,7 @@ export const ENEMY = {
 };
 
 export const WAVES = {
-  firstSeconds: 180,
+  firstSeconds: 300,
   everySeconds: 75,
   /** Survive this many to win. Waves keep coming afterwards. */
   goal: 10,
