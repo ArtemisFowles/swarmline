@@ -42,11 +42,13 @@ describe('machines', () => {
     expect(f.ore).toEqual(amounts({ plate: 10, ammo: 20 }));
     expect(w.made).toBe(4);
   });
-  it('a full belt line turns ore in the ground into loaded turrets', () => {
+  it('a full belt line turns stored ore into loaded turrets', () => {
     const w = empty();
-    for (let x = 4; x < 12; x++) for (let y = 9; y < 12; y++) w.ore[at(x, y)] = w.oreMax[at(x, y)] = 50;
+    add(w, 'depot', 3, 10, { blue: 100 });
+    add(w, 'depot', 3, 6, { blue: 100 });
     const s = add(w, 'smelter', 16, 10), f = add(w, 'factory', 22, 10), d = add(w, 'depot', 30, 10, {}, 'ammo'), t = add(w, 'turret', 38, 10);
     lay(w, [4, 10], [16, 10]);
+    lay(w, [4, 7], [8, 7], [8, 10]);
     lay(w, [17, 10], [22, 10]);
     lay(w, [24, 10], [30, 10]);
     lay(w, [31, 10], [38, 10]);

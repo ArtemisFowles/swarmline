@@ -30,7 +30,7 @@ export interface Upgrade { id: string; name: string; text: string; tier: Tier; g
 /** Each branch is worked through from left to right. A later upgrade replaces an earlier one of the same kind. */
 export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
   { name: 'Drones', upgrades: [
-    { id: 'drills', name: 'Sharper drills', text: 'Drones and belts dig 50% faster', tier: 1, gives: { mining: 1.5 } },
+    { id: 'drills', name: 'Sharper drills', text: 'Drones dig 50% faster', tier: 1, gives: { mining: 1.5 } },
     { id: 'holds', name: 'Bigger holds', text: 'Drones carry 6 instead of 4', tier: 2, gives: { capacity: 2 } },
     { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster', tier: 3, gives: { flying: 1.5 } },
   ] },

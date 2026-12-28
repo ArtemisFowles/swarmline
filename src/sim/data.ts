@@ -210,7 +210,6 @@ export const BELT = {
   gap: 0.5, // tiles between items, so a full belt carries speed / gap = 4 ore per second
   cost: 1, // blue ore per tile
   hp: 24,
-  digSeconds: 4, // each belt tile on or beside an ore patch digs one ore this often
 };
 
 export type EnemyType =

@@ -395,7 +395,7 @@ export const MISSIONS: Mission[] = [
         [quill('It is finished, and it is humming already. Fill your depots before you carry it out. Once it runs, nothing near it may dig.')], ['coil', 'sprocket', 'chem']),
       { title: 'Keep the resonator running', goal: 240, show: 'time', progress: (w) => Math.floor(w.mission!.ran / TICKS_PER_SECOND), at: () => mid(HUM),
         start: [quill('It is singing. Every one of them on this side of the planet will come to see why.'), tarr('Four minutes. Hold them off, and keep your drones away from those crystals.')],
-        hint: 'Drones mining within the ring make it falter, and so does damage. Belts there stop digging by themselves. Live off what you stored, or mine farther away.' },
+        hint: 'Drones mining within the ring make it falter, and so does damage. Live off what you stored, or mine farther away.' },
     ],
     tick(w, say) {
       const f = w.mission!.flags, at = [10, 60, 110, 160, 205];

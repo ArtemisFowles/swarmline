@@ -62,7 +62,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
   - pointing into a building delivers to it (the Core, a depot or a turret)
   - pointing straight out of a depot, machine or the Core, it takes from it; passing alongside does nothing
   - drawn off the side of a belt, or across it, it makes a splitter, which sends items each way in turn
-  - on or beside an ore patch, it digs it
+  - it only carries: drones do all the mining
   - pointing into another belt, it merges
   - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row
   - drawn on through a depot or machine, it goes in one side and comes out of the other with the finished product

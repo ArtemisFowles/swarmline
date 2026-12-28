@@ -1049,7 +1049,7 @@ export class Renderer {
     for (const { mesh, slots, seen } of this.oreMeshes) {
       let changed = false;
       slots.forEach((o, k) => {
-        // Crystals under a belt are flattened, but still there to dig.
+        // Crystals under a belt are flattened, but still there to mine.
         const left = beltAt(w, o.tile) ? 0 : w.ore[o.tile];
         if (seen[k] === left) return;
         seen[k] = left;

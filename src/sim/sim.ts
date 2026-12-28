@@ -403,7 +403,7 @@ export function command(w: World, c: Command): GameEvent[] {
         const old = w.belts.find((b) => b.tile === tile);
         if (old && split) { if (!waysOut(old).includes(dir)) old.split = [...(old.split ?? []), dir]; }
         else if (old) { old.dir = dir; old.worn = 0; delete old.split; }
-        else w.belts.push({ tile, dir, items: [], dig: 0 });
+        else w.belts.push({ tile, dir, items: [] });
       }
       w.beltRev++;
       break;

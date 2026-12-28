@@ -115,16 +115,23 @@ describe('moving ore', () => {
     expect(t.ammo).toBe(BUILDINGS.turret.turret!.maxShots);
     expect(onBelts(w, 'red')).toBe(0);
   });
-  it('digs a patch it runs through and delivers it', () => {
+  it('never mines: it carries only what drones have brought to storage', () => {
     const w = empty();
-    for (let x = 20; x < 24; x++) for (let y = 31; y < 34; y++) w.ore[at(x, y)] = w.oreMax[at(x, y)] = 10;
-    getCore(w).ore.blue = 20;
-    lay(w, [20, 32], [31, 32]);
+    for (let x = 20; x < 28; x++) for (let y = 31; y < 34; y++) w.ore[at(x, y)] = w.oreMax[at(x, y)] = 10;
+    add(w, 'turret', 28, 28);
+    lay(w, [22, 32], [31, 32]);
+    lay(w, [22, 31], [22, 28], [28, 28]);
     run(w, 60);
-    expect(w.mined.blue).toBeGreaterThan(40);
-    expect(getCore(w).ore.blue + onBelts(w, 'blue') - w.mined.blue).toBe(20 - 11);
-    run(w, 120);
-    expect(w.ore.every((o) => o === 0)).toBe(true);
+    expect(w.mined).toEqual(amounts());
+    expect(w.belts.every((b) => !b.items.length)).toBe(true);
+    // With a depot beside the patch and a drone to fill it, the ore gets home.
+    const d = add(w, 'depot', 26, 34);
+    lay(w, [28, 35], [31, 35], [31, 33]);
+    command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'ore', tile: at(26, 33) } });
+    w.drones[0].x = 26; w.drones[0].y = 33;
+    run(w, 60);
+    expect(w.belted).toBeGreaterThan(10);
+    expect(d.ore.blue).toBeLessThan(5);
   });
   it('merges two belts into one', () => {
     const w = empty(), a = add(w, 'depot', 10, 10, { blue: 30 }), b = add(w, 'depot', 14, 5, { blue: 30 }), c = add(w, 'depot', 25, 10);

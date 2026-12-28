@@ -89,7 +89,6 @@ export interface Belt {
   turn?: number;
   /** Front item first. */
   items: BeltItem[];
-  dig: number;
   /** Damage taken so far. */
   worn?: number;
 }

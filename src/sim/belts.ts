@@ -1,14 +1,13 @@
 import { CRAFTS_HELD, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, getCore, inputsOf, intake, isStore, loadTurret, oreType, partNeed, passesUnder, perCraft, space } from './sim';
+import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, getCore, inputsOf, intake, isStore, loadTurret, partNeed, passesUnder, perCraft, space } from './sim';
 import { bonus, craftTicks } from './research';
-import { hushed } from './story';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
 // Belts. The rules, for the player and for this code:
 //  - A belt pointing into a building delivers to it.
 //  - A belt pointing straight out of a storage building or machine takes from it. Passing alongside does nothing.
 //    From a machine it takes only the finished product.
-//  - A belt on or beside an ore patch digs it.
+//  - Belts never dig. Only drones mine.
 //  - A belt can run on underneath a turret, which takes what it needs as it passes. One line can feed a whole row.
 //  - A belt only picks up what its last stop can hold, so it cannot jam itself with the wrong kind.
 //    A line with no last stop picks up what the turrets along it can use.
@@ -258,7 +257,7 @@ function sent(n: Net, route: Route, r: Res) {
   for (const c of n.coming.to.values()) if (reaches(c, route)) c.count[r] = (c.count[r] ?? 0) + 1;
 }
 
-/** Puts one ore on a belt from its surroundings, if there is any to be had. */
+/** Puts one item on a belt from the building behind it, if that has something wanted ahead. */
 function load(w: World, n: Net, b: Belt, route: Route) {
   const last = b.items[b.items.length - 1];
   const room = !last || last.at >= BELT.gap;
@@ -278,23 +277,6 @@ function load(w: World, n: Net, b: Belt, route: Route) {
       b.items.push({ res, at: 0, from: opposite(b.dir) });
       return;
     }
-  }
-  // Near a machine that needs quiet, belts only carry.
-  if (hushed(w, (b.tile % w.size) + 0.5, Math.floor(b.tile / w.size) + 0.5)) return;
-  const digTicks = Math.round((BELT.digSeconds * TICKS_PER_SECOND) / bonus(w).mining);
-  if (b.dig < digTicks) b.dig++;
-  if (b.dig < digTicks || !room) return;
-  const spots: [number, Dir][] = [[b.tile, opposite(b.dir)]];
-  for (let s = 0 as Dir; s < 4; s++) spots.push([neighbour(w, b.tile, s), s]);
-  for (const [t, from] of spots) {
-    if (t < 0 || w.ore[t] <= 0 || !wanted(w, route, oreType(w, t)) || supply(w, n, b, route, oreType(w, t)) === Infinity) continue;
-    const res = oreType(w, t);
-    sent(n, route, res);
-    w.ore[t]--;
-    w.mined[res]++;
-    b.dig = 0;
-    b.items.push({ res, at: 0, from });
-    return;
   }
 }
 

@@ -119,7 +119,7 @@ describe('creatures', () => {
   });
   it('a belt raider eats items first, then the belt; without belts it attacks like the others', () => {
     const w = empty();
-    for (let x = 45; x < 55; x++) w.belts.push({ tile: 20 * N + x, dir: 0, items: [{ res: 'blue', at: 0.4, from: 2 }], dig: 0 });
+    for (let x = 45; x < 55; x++) w.belts.push({ tile: 20 * N + x, dir: 0, items: [{ res: 'blue', at: 0.4, from: 2 }] });
     w.beltRev++;
     far(w, 'raider', 58, 20.5);
     run(w, 6);

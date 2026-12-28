@@ -30,7 +30,7 @@ export const OBJECTIVES: Objective[] = [
   { title: 'Build a depot next to ore', goal: 1, progress: (w) => built(w, 'depot'),
     hint: 'Shorter trips mean more ore. The swarm attacks whatever it reaches first.' },
   { title: 'Deliver 20 ore by belt', goal: 20, progress: (w) => w.belted,
-    hint: 'Press Belt, then drag from an ore patch or a depot to the building that should receive it.' },
+    hint: 'Press Belt, then drag from a depot to the building that should receive it.' },
   { title: 'Mine 10 emberite', goal: 10, progress: (w) => w.mined.red,
     hint: 'Emberite is the red mineral. It is rare, and the better buildings need it. Look for it on the minimap.' },
   { title: 'Build a drone bay', goal: 1, progress: (w) => built(w, 'bay'),
