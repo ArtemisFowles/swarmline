@@ -64,6 +64,8 @@ export interface Building {
   part?: PartType;
   /** Story machines: broken down until repaired. */
   off?: boolean;
+  /** Machines and labs: switched off by the player. They take nothing in and start nothing new. */
+  paused?: boolean;
 }
 
 /** 0 right (+x), 1 down (+y), 2 left, 3 up. */

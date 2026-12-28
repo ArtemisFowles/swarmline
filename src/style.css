@@ -159,3 +159,4 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #crew,#ores{display:flex;gap:22px}#ores .stat b{font-size:25px}#ores .stat span{font-size:15px}
 #top #speed{grid-column:3;grid-row:1;justify-self:end;margin:0}
 @media(max-width:620px){#crew,#ores{display:grid;gap:0}#top .stat b{font-size:15px}#top .stat span{font-size:12px}#ores .stat{display:grid;grid-template-columns:auto auto;justify-content:start}#ores .stat b{font-size:17px}#top #speed button{min-width:30px}}
+#p-actions:has(#switch:not([hidden])){flex:1 1 auto}#switch:not([hidden]){margin-left:auto}

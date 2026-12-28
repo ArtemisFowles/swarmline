@@ -28,6 +28,8 @@ export type Command =
   | { type: 'place'; building: BuildingType; x: number; y: number; drones: number[]; holds?: Res }
   | { type: 'place-shield'; points: number[]; drones: number[] }
   | { type: 'demolish'; id: number }
+  /** Switches a machine or lab on or off. */
+  | { type: 'switch'; id: number; on: boolean }
   | { type: 'remove-area'; x0: number; y0: number; x1: number; y1: number }
   | { type: 'assign-depot'; id: number; holds: Res }
   | { type: 'lay-belt'; belts: BeltPlan[] }
@@ -90,6 +92,8 @@ export const leftovers = (b: Building): Res[] => (b.type === 'depot' ? RESOURCES
 /** How much would be lost for lack of room if a depot changed to another type now. */
 export const lostBySwitch = (w: World, b: Building, to: Res) =>
   RESOURCES.reduce((n, r) => n + (r === to ? 0 : Math.max(0, b.ore[r] - (roomFor(w, r) - space(b, r)))), 0);
+/** Whether a building uses things up to make something, so that it can be switched off. */
+export const switchable = (b: { type: BuildingType }) => !!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab || b.type === 'workshop';
 /** What a machine or lab works with. */
 export const inputsOf = (b: Building): Res[] => (b.part ? PARTS[b.part].needs.map(([r]) => r) : BUILDINGS[b.type].lab ? [b.holds] : recipeOf(b)?.needs.map(([r]) => r) ?? []);
 /** Whether drones and belts may take an item from a building: anything in storage, and anything in a machine that it has no use for itself. */
@@ -99,7 +103,7 @@ export const partNeed = (b: Building, r: Res) => (b.part ? PARTS[b.part].needs.f
 /** Room for an item a machine or lab works with. */
 export function intake(b: Building, r: Res): number {
   const def = BUILDINGS[b.type];
-  if (!b.done || !inputsOf(b).includes(r)) return 0;
+  if (!b.done || b.paused || !inputsOf(b).includes(r)) return 0;
   if (b.type === 'workshop') return Math.max(0, partNeed(b, r) - b.ore[r]);
   return def.lab ? Math.max(0, LAB.buffer - RESOURCES.reduce((n, k) => n + b.ore[k], 0)) : Math.max(0, def.storage[r] - b.ore[r]);
 }
@@ -312,6 +316,11 @@ export function command(w: World, c: Command): GameEvent[] {
       const free = crew.filter((d) => d.job?.kind !== 'build');
       free.forEach((d, k) => assignBuild(d, sites[k % sites.length].id));
       if (!crew.length && !w.drones.some((d) => d.job?.kind === 'build')) notice('Every drone is busy. Select some and send them to the pylon');
+      break;
+    }
+    case 'switch': {
+      const b = getBuilding(w, c.id);
+      if (b?.done && switchable(b)) b.paused = !c.on;
       break;
     }
     case 'demolish': {
@@ -592,6 +601,12 @@ function stepFeed(w: World, d: Drone, id: number) {
   const m = getBuilding(w, id), needs = m ? inputsOf(m) : [];
   if (!m || !needs.length) { d.job = null; return; }
   if (d.cargo && !needs.includes(d.cargoType)) { unload(w, d, undefined, true); return; }
+  // Switched off: bring back what it carries, then wait nearby to carry on later.
+  if (m.paused) {
+    if (d.cargo && roomFor(w, d.cargoType) > 0) unload(w, d, undefined, true);
+    else { d.status = 'standing-by'; flyToBuilding(w, d, m); }
+    return;
+  }
   const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r));
   // Whatever it is shortest of comes first.
   const short = needs.filter((r) => intake(m, r) >= (m.type === 'workshop' ? 1 : carry(w))).sort((a, b) => m.ore[a] - m.ore[b]);
@@ -928,14 +943,14 @@ function stepMachine(w: World, b: Building, ev: GameEvent[]) {
     if (!b.done || !b.part) return;
     const { needs, seconds } = PARTS[b.part];
     if (b.timer && --b.timer === 0) { partDone(w, b, b.part, ev); return; }
-    if (b.timer || needs.some(([r, n]) => b.ore[r] < n)) return;
+    if (b.timer || b.paused || needs.some(([r, n]) => b.ore[r] < n)) return;
     for (const [r, n] of needs) b.ore[r] -= n;
     b.timer = seconds * TICKS_PER_SECOND;
     return;
   }
   const def = BUILDINGS[b.type], recipe = recipeOf(b);
   if (def.lab && b.done) {
-    if (b.timer && --b.timer > 0) return;
+    if ((b.timer && --b.timer > 0) || b.paused) return;
     // The best item goes first. Points count as soon as it is eaten.
     const r = [...RESOURCES].sort((p, q) => LAB.points[q] - LAB.points[p]).find((k) => b.ore[k] > 0);
     if (!r) return;
@@ -951,7 +966,8 @@ function stepMachine(w: World, b: Building, ev: GameEvent[]) {
     if (recipe.to === 'ammo') w.made += recipe.toCount;
     (w.tally ??= amounts())[recipe.to] += recipe.toCount;
   }
-  if (b.timer || recipe.needs.some(([r, n]) => b.ore[r] < n) || b.ore[recipe.to] + recipe.toCount > def.storage[recipe.to]) return;
+  // What it has started it finishes, so nothing is wasted.
+  if (b.timer || b.paused || recipe.needs.some(([r, n]) => b.ore[r] < n) || b.ore[recipe.to] + recipe.toCount > def.storage[recipe.to]) return;
   for (const [r, n] of recipe.needs) b.ore[r] -= n;
   b.timer = craftTicks(w, b);
 }

@@ -107,6 +107,7 @@ const drawSwarm = () => hud.swarm(world, (enemy, on) => { send({ type: 'use-enem
   $<HTMLDialogElement>('swarm').close();
   send({ type: 'send-enemy', enemy });
 });
+const flip = () => { const b = input.building === null ? undefined : getBuilding(world, input.building); if (b) send({ type: 'switch', id: b.id, on: !!b.paused }); };
 const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
 function removeBelts(all: boolean) {
   if (input.belt === null) return;
@@ -134,6 +135,7 @@ function onKey(k: string) {
   if (k === 't') show(drawTree);
   if (k === 'n') show(drawSwarm);
   if (k === 'l') toggleLabels();
+  if (k === 'o') flip();
   if (k === 'v') toggleRepair();
   if (k === 'r') toggleAuto();
   if (k === 'x' || k === 'delete') {
@@ -177,6 +179,7 @@ $('idle').onclick = pickIdle;
 $('all').onclick = pickAll;
 $('drone').onclick = () => send({ type: 'queue-drone' });
 $('cancel-drone').onclick = () => send({ type: 'cancel-drone' });
+$('switch').onclick = flip;
 $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);

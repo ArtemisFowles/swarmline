@@ -5,7 +5,7 @@ import { shields } from '../sim/shields';
 import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, totalOre } from '../sim/sim';
+import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
@@ -34,6 +34,7 @@ const KEYS = {
     ['7, 8, 0', 'Smelter, ammo factory and assembler'],
     ['Z', 'Special turrets you have researched. Press again for the next one'],
     ['X', 'Remove what is selected. With nothing selected, drag over an area to clear it'],
+    ['O', 'Switch the selected machine or lab off or on. Off, it uses nothing'],
     ['L', 'Show or hide the labels with ammo and stock. What you select keeps its own'],
     ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
     ['9, T', 'Research lab, and the research screen'],
@@ -53,6 +54,7 @@ const KEYS = {
     ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger'],
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
     ['Remove', 'Pick Remove below, then drag over an area'],
+    ['Switch off', 'Tap a machine or lab, then Switch off, to stop it using anything'],
     ['Labels', 'Shows or hides ammo and stock on every building'],
     ['More room', 'Tap the wave timer to shrink it, and tap an open menu tab to fold it away'],
     ['Place a building', 'Pick it below, tap a spot, then press Place here'],
@@ -324,6 +326,9 @@ export class Hud {
     $('holds').hidden = !choices.length;
     $('holds-tab').hidden = !ghost || this.input.touch;
     for (const r of RESOURCES) { $(`holds-${r}`).hidden = !choices.includes(r); attr($(`holds-${r}`), 'aria-pressed', !!pick && (recipeOf(pick)?.to ?? pick.holds) === r); }
+    const machine = !tool && !ghost && b?.done && switchable(b);
+    $('switch').hidden = !machine;
+    if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
@@ -349,7 +354,7 @@ export class Hud {
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
-      text('p-text', b.done
+      text('p-text', b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
         ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? `${RESOURCES.reduce((n, r) => n + b.ore[r], 0)} items waiting. Points each: ${options(w, 'lab').map((r) => `${NOUN[r]} ${LAB.points[r]}`).join(', ')}.` : d.blurb)

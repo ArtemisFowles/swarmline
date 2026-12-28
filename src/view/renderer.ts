@@ -1228,7 +1228,8 @@ export class Renderer {
         if (def.turret.kind === 'gun') good = b.good / maxShots(w, b);
         warn = meter < 0.2;
         text = `${b.ammo}/${maxShots(w, b)}`;
-      } else if (def.makes) {
+      } else if (b.paused) text = b.timer ? 'Finishing, then off' : 'Switched off';
+      else if (def.makes) {
         const { needs, to, toCount } = recipeOf(b)!;
         const full = b.ore[to] + toCount > def.storage[to], short = needs.filter(([r, n]) => b.ore[r] < n).map(([r]) => NOUN[r]);
         warn = !b.timer;

@@ -178,12 +178,13 @@ function wanted(w: World, route: Route, r: Res): boolean {
 }
 
 const canHold = (b: Building, r: Res) => accepts(b, r)
-  || (b.done && (inputsOf(b).includes(r) || feeds(b, r)));
+  || (b.done && !b.paused && (inputsOf(b).includes(r) || feeds(b, r)));
 
 /** After a machine is set to something else, what was already on its way still goes in, however much it is, and can be taken out again. Nothing new is sent. */
 const leftover = (b: Building, r: Res) => b.done && !!BUILDINGS[b.type].makes && !inputsOf(b).includes(r);
 const labRoom = (b: Building) => intake(b, b.holds) > 0;
 function deliver(w: World, b: Building, r: Res): boolean {
+  if (b.paused) return false;
   // Labs eat anything that reaches them, so a belt never jams when they are told to study something else.
   if (BUILDINGS[b.type].lab && b.done && r !== b.holds && labRoom(b)) { b.ore[r]++; return true; }
   if (space(b, r) > 0) { b.ore[r]++; return true; }
@@ -257,7 +258,7 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (w: World, b: Building, r: Res) => (BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done);
+const receives = (w: World, b: Building, r: Res) => !b.paused && ((BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done));
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {

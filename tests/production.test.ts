@@ -297,3 +297,41 @@ describe('building sites', () => {
     expect(w.buildings[1]).toMatchObject({ done: true, hp: BUILDINGS.turret.hp });
   });
 });
+
+describe('switching machines off', () => {
+  it('stops them using anything, by belt or by drone, until they are switched on again', () => {
+    const w = empty(), store = add(w, 'depot', 10, 10, { blue: 100 }), m = add(w, 'smelter', 16, 10, {}, 'plate'), core = getCore(w);
+    lay(w, [12, 10], [16, 10]);
+    command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'building', id: m.id } });
+    run(w, 20);
+    expect(m.ore.plate).toBeGreaterThan(0);
+    command(w, { type: 'switch', id: m.id, on: false });
+    run(w, 15);
+    const all = () => [store.ore.blue, m.ore.blue, m.ore.plate, core.ore.blue], before = all();
+    run(w, 30);
+    expect(all()).toEqual(before);
+    expect(m.timer).toBe(0);
+    expect(w.drones[0]).toMatchObject({ cargo: 0, status: 'standing-by' });
+    command(w, { type: 'switch', id: m.id, on: true });
+    run(w, 10);
+    expect(m.timer + m.ore.plate).toBeGreaterThan(before[2]);
+    expect(w.drones[0].job?.kind).toBe('feed');
+  });
+  it('lets a splitter send everything the other way', () => {
+    const w = empty();
+    add(w, 'depot', 10, 10, { blue: 100 });
+    const a = add(w, 'smelter', 18, 10, {}, 'plate'), b = add(w, 'smelter', 14, 14, {}, 'plate');
+    lay(w, [12, 10], [18, 10]);
+    lay(w, [15, 10], [15, 14]);
+    command(w, { type: 'switch', id: a.id, on: false });
+    run(w, 40);
+    expect(a.ore.blue + a.ore.plate).toBe(0);
+    expect(b.ore.plate).toBeGreaterThan(5);
+  });
+  it('works for labs, but not for turrets or storage', () => {
+    const w = empty(), lab = add(w, 'lab', 10, 10, { blue: 10 }), gun = add(w, 'turret', 20, 20);
+    for (const id of [lab.id, gun.id, getCore(w).id]) command(w, { type: 'switch', id, on: false });
+    run(w, 10);
+    expect([w.points, lab.ore.blue, gun.paused, getCore(w).paused]).toEqual([0, 10, undefined, undefined]);
+  });
+});
