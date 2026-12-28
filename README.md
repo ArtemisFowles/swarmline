@@ -48,7 +48,9 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
   - pointing into another belt, it merges
   - it only picks up ore its destination can hold, so it does not jam itself
 - Waves arrive on a timer from a side announced in advance, and from two sides from wave 6.
-- The swarm walks around rocks and attacks the first building it reaches. Drones fly, so it ignores them.
+- The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters will rank just below turrets.
+- Shoot one and it turns on that turret, along with others nearby (they turn orange). They go around obstacles, and break through only when walled off.
+- Drones fly, so the swarm ignores them.
 - Damaged buildings mend by themselves after 10 quiet seconds. Losing the Core ends the game.
 
 ## Roadmap

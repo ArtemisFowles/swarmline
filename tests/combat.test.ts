@@ -84,6 +84,99 @@ describe('turrets', () => {
   });
 });
 
+describe('swarm targets', () => {
+  /** Open ground, no waves, finished buildings at the given spots. */
+  function field(...list: [string, number, number, number?][]) {
+    const w = quiet();
+    w.rocks.fill(0); w.ore.fill(0);
+    w.nextWave = 1e9;
+    const made = list.map(([type, x, y, ammo]) => {
+      const b = makeBuilding(w.nextId++, type as any, x, y);
+      Object.assign(b, { done: true, ammo: ammo ?? 0 });
+      w.buildings.push(b);
+      return b;
+    });
+    return { w, made };
+  }
+  const bug = (w: World, x: number, y: number, hp = 1e6) => { const e = { id: w.nextId++, x, y, hp, timer: 0 }; w.enemies.push(e); return e as (typeof w.enemies)[number]; };
+  const firstHit = (w: World, seconds = 60) => {
+    for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) for (const ev of step(w)) if (ev.type === 'attacked') return ev.id;
+    return null;
+  };
+  it('walk past a nearer depot to reach a turret', () => {
+    const { w, made: [, turret] } = field(['depot', 46, 31], ['turret', 40, 32]);
+    bug(w, 52.5, 32.5);
+    expect(firstHit(w)).toBe(turret.id);
+  });
+  it('but not across the whole map: a far decoy does not protect the base', () => {
+    const { w, made: [depot] } = field(['depot', 46, 31], ['turret', 5, 5]);
+    bug(w, 52.5, 32.5);
+    expect(firstHit(w)).toBe(depot.id);
+  });
+  it('are not fooled by an unfinished turret', () => {
+    const { w, made: [site, depot] } = field(['turret', 44, 32], ['depot', 40, 38]);
+    site.done = false;
+    bug(w, 50.5, 35.5);
+    expect(firstHit(w)).toBe(depot.id);
+  });
+  it('leave the Core until last', () => {
+    const { w } = field(['depot', 46, 40], ['bay', 40, 34], ['turret', 40, 40]);
+    bug(w, 50.5, 32.5);
+    const order: string[] = [];
+    for (let i = 0; i < 400000 && !w.lost; i++) for (const ev of step(w)) if (ev.type === 'destroyed') order.push(ev.building);
+    expect(order).toEqual(['turret', 'bay', 'depot']);
+    expect(w.lost).toBe(true);
+  });
+  it('turn together on the turret that shoots them, even past a closer empty one', () => {
+    const { w, made: [empty, gun] } = field(['turret', 49, 26], ['turret', 46, 38, 32]);
+    const near = bug(w, 50.5, 33.5), friend = bug(w, 51.5, 33.5), far = bug(w, 50.5, 12.5);
+    run(w, 1);
+    expect([near.target, friend.target, far.target]).toEqual([gun.id, gun.id, undefined]);
+    far.x = 5.5;
+    expect(firstHit(w)).toBe(gun.id);
+    expect(empty.hp).toBe(BUILDINGS.turret.hp);
+  });
+  it('cut belts, but only when nothing better is near', () => {
+    const { w } = field();
+    const belts = Array.from({ length: 26 }, (_, i) => ({ tile: 32 * w.size + 34 + i, dir: 0 as const }));
+    getCore(w).ore.blue = 100;
+    command(w, { type: 'lay-belt', belts });
+    const e = bug(w, 58.5, 28.5);
+    let cuts = 0;
+    for (let i = 0; i < 15 * TICKS_PER_SECOND; i++) cuts += step(w).filter((v) => v.type === 'belt-cut').length;
+    expect(cuts).toBeGreaterThan(0);
+    // Close to the Core it walks over the belt and leaves it alone.
+    e.x = 38.5;
+    e.y = 32.5;
+    const left = w.belts.length;
+    expect(firstHit(w, 20)).toBe(getCore(w).id);
+    expect(w.belts.length).toBe(left);
+  });
+  it('go back to the list once that turret is gone', () => {
+    const { w, made: [gun] } = field(['turret', 46, 38, 1]);
+    const e = bug(w, 48.5, 38.5);
+    run(w, 1);
+    expect(e.target).toBe(gun.id);
+    gun.hp = 1;
+    run(w, 3);
+    expect(w.buildings).not.toContain(gun);
+    expect(e.target).toBeUndefined();
+  });
+  it('go around buildings, and break through only when walled off', () => {
+    const wall: [string, number, number][] = [30, 32, 34].map((y) => ['depot', 45, y]);
+    const open = field(['turret', 41, 32], ...wall);
+    bug(open.w, 50.5, 33);
+    expect(firstHit(open.w)).toBe(open.made[0].id);
+    const ring: [string, number, number][] = [];
+    for (let i = 0; i < 5; i++) ring.push(['depot', 38 + i * 2, 14], ['depot', 38 + i * 2, 22]);
+    for (let i = 1; i < 4; i++) ring.push(['depot', 38, 14 + i * 2], ['depot', 46, 14 + i * 2]);
+    const shut = field(['turret', 42, 19], ...ring);
+    bug(shut.w, 55.5, 19.5);
+    const first = firstHit(shut.w);
+    expect(shut.w.buildings.find((b) => b.id === first)!.type).toBe('depot');
+  });
+});
+
 describe('damage', () => {
   it('destroys buildings, frees their drones, and mends once left alone', () => {
     const w = quiet(), c = centre(getCore(w));
@@ -123,7 +216,7 @@ function play(seed: number, turretsPerWave: number, supply = true): World {
       const t = oreNear(c.x, c.y), next = waveAngles(w, w.wave + 1), have = count('turret', 'heavy');
       if (have < Math.min(10, Math.ceil((w.wave + 1) * turretsPerWave))) {
         const a = next[have % next.length];
-        put(core.ore.red >= 20 ? 'heavy' : 'turret', c.x + Math.cos(a) * 5, c.y + Math.sin(a) * 5);
+        put(core.ore.red >= 30 ? 'heavy' : 'turret', c.x + Math.cos(a) * 5, c.y + Math.sin(a) * 5);
       } else if (!count('bay') && core.ore.red >= 10) put('bay', c.x, c.y - 4);
       else if (count('depot') < 2 && w.drones.length >= 6) put('depot', t % w.size, t / w.size);
     }
@@ -134,7 +227,7 @@ function play(seed: number, turretsPerWave: number, supply = true): World {
     if (full && core.ore.blue < 30 && !ferry) send(w.drones[2].id, { kind: 'building', id: full.id });
     else if (ferry && !full) ferry.job = null;
     const onRed = w.drones.find((d) => d.job?.kind === 'mine' && w.red[d.job.tile]);
-    if (!onRed && w.cleared >= 1 && core.ore.red < 40) send(w.drones[w.drones.length - 1].id, { kind: 'ore', tile: oreNear(c.x, c.y, 1) });
+    if (!onRed && w.cleared >= 1 && core.ore.red < 45) send(w.drones[w.drones.length - 1].id, { kind: 'ore', tile: oreNear(c.x, c.y, 1) });
     for (const d of w.drones) if (!d.job) send(d.id, { kind: 'ore', tile: oreNear(c.x, c.y) });
     run(w, 1);
   }

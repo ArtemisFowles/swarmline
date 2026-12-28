@@ -69,6 +69,8 @@ export interface Belt {
   /** Front item first. */
   items: BeltItem[];
   dig: number;
+  /** Damage taken so far. */
+  worn?: number;
 }
 
 export interface Enemy {
@@ -77,6 +79,8 @@ export interface Enemy {
   y: number;
   hp: number;
   timer: number;
+  /** The turret it is going after, once provoked. */
+  target?: number;
 }
 
 export interface World {
@@ -110,6 +114,12 @@ export interface World {
   objective: number;
   finishedTick: number | null;
 }
+
+/**
+ * Cheap test for "the layout may have changed since last time", for caches. Within one tick, adding a
+ * building always raises nextId and losing one always lowers the count.
+ */
+export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
 export const WORLD_VERSION = 3;
 

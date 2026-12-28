@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DX, DY, beltAt, destination, inlet, opposite } from '../sim/belts';
 import { BUILDINGS, RESOURCES, type BuildingType, type Res } from '../sim/data';
-import { crewOf, getBuilding, isStore, type GameEvent } from '../sim/sim';
+import { craftProgress, crewOf, getBuilding, isStore, type GameEvent } from '../sim/sim';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
 // Sim (x, y) is ground (x, z) here; one tile is one unit.
 
 const MAX_BELTS = 4096, MAX_ITEMS = 8192;
+/** Provoked creatures turn orange, so you can see them going for a turret. */
+const CALM_BUG = new THREE.Color('#ffffff'), ANGRY_BUG = new THREE.Color('#ff8a5a').multiplyScalar(1.5);
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
@@ -379,8 +381,8 @@ export class Renderer {
         const from = new THREE.Vector3(p.x - Math.sin(v.aim) * 0.7, v.head?.position.y ?? 0.5, p.z - Math.cos(v.aim) * 0.7);
         this.shots.push({ from, to: new THREE.Vector3(e.x, 0.3, e.y), born: this.now });
       }
-      if (e.type === 'killed' || e.type === 'destroyed') {
-        const n = e.type === 'killed' ? 7 : 24;
+      if (e.type === 'killed' || e.type === 'destroyed' || e.type === 'belt-cut') {
+        const n = e.type === 'destroyed' ? 24 : 7;
         for (let i = 0; i < n && this.sparks.length < 240; i++) {
           const a = Math.random() * 6.28, s = 1 + Math.random() * 2.5;
           this.sparks.push({ x: e.x, y: 0.4, z: e.y, vx: Math.cos(a) * s, vy: 2 + Math.random() * 3, vz: Math.sin(a) * s, born: this.now });
@@ -531,9 +533,11 @@ export class Renderer {
       v.x = v.px + dx * alpha;
       v.y = v.py + dy * alpha;
       const hop = this.still.matches ? 0 : Math.abs(Math.sin(this.now * 9 + e.id)) * 0.06;
+      this.bugs.setColorAt(k, e.target === undefined ? CALM_BUG : ANGRY_BUG);
       this.bugs.setMatrixAt(k++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), one));
     }
     this.bugs.count = k;
+    if (this.bugs.instanceColor) this.bugs.instanceColor.needsUpdate = true;
     this.bugs.instanceMatrix.needsUpdate = true;
     for (const id of this.bugViews.keys()) if (!alive.has(id)) this.bugViews.delete(id);
   }
@@ -642,7 +646,7 @@ export class Renderer {
   }
 
   /** Text shown under buildings. `health` is 0 to 1. */
-  labels(w: World): { id: number; text: string; warn: boolean; health: number; ammo?: number; x: number; y: number }[] {
+  labels(w: World): { id: number; text: string; warn: boolean; health: number; meter?: number; making?: boolean; x: number; y: number }[] {
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
     const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
       id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,
@@ -650,21 +654,23 @@ export class Renderer {
     }));
     return loose.concat(w.buildings.flatMap((b) => {
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
-      let text = '', warn = false, ammo: number | undefined;
+      let text = '', warn = false, meter: number | undefined;
+      const craft = craftProgress(b);
       if (!b.done) {
         const left = RESOURCES.filter((r) => b.delivered[r] < def.cost[r]);
         warn = crewOf(w, b.id) === 0;
         text = warn ? 'Needs a drone' : left.map((r) => `${b.delivered[r]}/${def.cost[r]} ${r}`).join(', ');
       } else if (def.turret) {
-        ammo = b.ammo / def.turret.maxShots;
-        warn = ammo < 0.2;
+        meter = b.ammo / def.turret.maxShots;
+        warn = meter < 0.2;
         text = `${b.ammo}/${def.turret.maxShots}`;
       } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
       else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${b.holds}`;
-      if (!text && health < 1) text = def.name;
+      if (craft !== undefined) meter = craft;
+      if (!text && (health < 1 || craft !== undefined)) text = def.name;
       if (!text) return [];
       const down = this.toGround(0, def.h * 0.68 + 0.35);
-      return [{ id: b.id, text, warn, health, ammo, ...this.toScreen(c.x + down.x, c.y + down.y) }];
+      return [{ id: b.id, text, warn, health, meter, making: craft !== undefined, ...this.toScreen(c.x + down.x, c.y + down.y) }];
     }));
   }
 }

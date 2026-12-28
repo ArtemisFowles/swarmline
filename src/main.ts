@@ -36,6 +36,7 @@ function handle(events: GameEvent[]) {
     if (e.type === 'objective') hud.toast(`Done: ${OBJECTIVES[e.index].title}`);
     if (e.type === 'wave') hud.toast(`Wave ${e.wave} is on its way`);
     if (e.type === 'attacked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} under attack`);
+    if (e.type === 'belt-cut') hud.toast('The swarm cut a belt');
     if (e.type === 'destroyed') hud.toast(`${BUILDINGS[e.building].name} destroyed`);
     if (e.type === 'won' || e.type === 'lost') { hud.ending(world); if (e.type === 'won') setSpeed(0); save(); }
   }

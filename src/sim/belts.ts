@@ -1,6 +1,6 @@
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
 import { accepts, ammoRoom, buildingAt, getBuilding, isStore, oreType, space } from './sim';
-import type { Belt, Building, Dir, World } from './world';
+import { stamp, type Belt, type Building, type Dir, type World } from './world';
 
 // Belts. The rules, for the player and for this code:
 //  - A belt pointing into a building delivers to it.
@@ -21,6 +21,7 @@ export function neighbour(w: World, tile: number, dir: Dir): number {
 }
 
 interface Net {
+  stamp: string;
   rev: number;
   buildings: string;
   at: Map<number, Belt>;
@@ -36,11 +37,12 @@ const nets = new WeakMap<World, Net>();
 
 /** Everything that follows from the layout. Rebuilt only when belts or buildings change. */
 function net(w: World): Net {
+  const now = stamp(w), old = nets.get(w);
+  if (old?.stamp === now) return old;
   const key = w.buildings.map((b) => b.id).join();
-  const old = nets.get(w);
-  if (old && old.rev === w.beltRev && old.buildings === key) return old;
+  if (old && old.rev === w.beltRev && old.buildings === key) { old.stamp = now; return old; }
   const at = new Map(w.belts.map((b) => [b.tile, b]));
-  const n: Net = { rev: w.beltRev, buildings: key, at, order: [], next: new Map(), dest: new Map(), sources: new Map() };
+  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], next: new Map(), dest: new Map(), sources: new Map() };
   const building = (t: number) => (t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size)));
 
   for (const b of w.belts) {

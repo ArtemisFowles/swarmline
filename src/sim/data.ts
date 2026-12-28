@@ -52,11 +52,11 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   bay: { name: 'Drone bay', w: 2, h: 2, cost: { blue: 40, red: 10 }, storage: NONE, droneCap: 4, hp: 160, buildable: true,
     blurb: 'Raises the drone limit by 4.' },
   turret: { name: 'Turret', w: 1, h: 1, cost: { blue: 25, red: 0 }, storage: NONE, droneCap: 0, hp: 140, buildable: true,
-    blurb: 'Fires fast and holds little, so it needs steady deliveries of blue ore by drone or belt.',
+    blurb: 'Fires fast and holds little, so keep blue ore coming. The swarm goes for turrets first.',
     turret: { range: 8, damage: 5, shotsPerSecond: 6, shotsPerOre: 4, maxShots: 32 } },
-  heavy: { name: 'Heavy turret', w: 2, h: 2, cost: { blue: 50, red: 20 }, storage: NONE, droneCap: 0, hp: 320, buildable: true,
+  heavy: { name: 'Heavy turret', w: 2, h: 2, cost: { blue: 50, red: 30 }, storage: NONE, droneCap: 0, hp: 320, buildable: true,
     blurb: 'Kills with one shot, from farther away. Uses more blue ore.',
-    turret: { range: 11, damage: 30, shotsPerSecond: 3, shotsPerOre: 1, maxShots: 12 } },
+    turret: { range: 11, damage: 30, shotsPerSecond: 2, shotsPerOre: 1, maxShots: 12 } },
 };
 
 export const START_ORE = 40;
@@ -75,12 +75,13 @@ export const BELT = {
   speed: 2, // tiles per second
   gap: 0.5, // tiles between items, so a full belt carries speed / gap = 4 ore per second
   cost: 1, // blue ore per tile
+  hp: 24,
   digSeconds: 4, // each belt tile on or beside an ore patch digs one ore this often
 };
 
 export const ENEMY = {
   hp: 30,
-  speed: 1.6, // tiles per second
+  speed: 2, // tiles per second
   damage: 3, // per bite
   biteSeconds: 1,
 };
@@ -90,10 +91,26 @@ export const WAVES = {
   everySeconds: 75,
   /** Survive this many to win. Waves keep coming afterwards. */
   goal: 10,
-  size: (wave: number) => Math.round(2 + 2 * wave + 0.25 * wave * wave),
+  size: (wave: number) => Math.round(2 + 2 * wave + 0.6 * wave * wave),
   /** From this wave on, attacks come from two sides. */
   twoSidesFrom: 6,
 };
 
 /** Damaged buildings mend by themselves once nothing has hit them for a while. */
 export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
+
+/**
+ * What the swarm goes for. The number is how many extra tiles it will walk past that
+ * kind of building to reach something it likes better, so 0 is the top of the list.
+ * Production buildings (smelter, factory) belong around 6: right after turrets, because losing them hurts most.
+ */
+export const SWARM = {
+  reluctance: { turret: 0, heavy: 0, bay: 12, depot: 16, core: 24 } satisfies Record<BuildingType, number>,
+  /** Unfinished sites are poor bait, whatever they will become. */
+  site: 30,
+  belt: 36,
+  /** Chewing through a building that is in the way counts as this many tiles of walking. */
+  breakThrough: 20,
+  /** When one is shot, others this close join it in going for the turret. */
+  rallyRadius: 5,
+};

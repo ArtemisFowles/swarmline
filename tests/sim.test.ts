@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, DRONE, TICKS_PER_SECOND, WAVES } from '../src/sim/data';
-import { canPlace, command, getCore, step, totalOre } from '../src/sim/sim';
+import { canPlace, command, craftProgress, getCore, step, totalOre } from '../src/sim/sim';
 import { centre, createWorld, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 
 const run = (w: World, seconds: number) => { for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) step(w); };
@@ -134,6 +134,15 @@ describe('drones', () => {
     run(w, 40);
     expect(w.drones.length).toBe(4);
     expect(getCore(w).ore.blue).toBe(100 - 2 * DRONE.cost);
+  });
+  it('report progress on the drone being built', () => {
+    const w = createWorld(1), core = getCore(w);
+    expect(craftProgress(core)).toBeUndefined();
+    command(w, { type: 'queue-drone' });
+    run(w, DRONE.buildSeconds / 2);
+    expect(craftProgress(core)).toBeCloseTo(0.5, 1);
+    run(w, DRONE.buildSeconds);
+    expect(craftProgress(core)).toBeUndefined();
   });
   it('ferry ore from a depot to the Core', () => {
     const w = createWorld(1);

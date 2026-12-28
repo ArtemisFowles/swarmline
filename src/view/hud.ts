@@ -212,8 +212,8 @@ export class Hud {
       let e = this.labels.get(l.id);
       if (!e) { e = document.createElement('span'); $('labels').append(e); this.labels.set(l.id, e); }
       if (e.textContent !== l.text) e.textContent = l.text;
-      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}${l.ammo === undefined ? '' : ' gun'}`;
-      e.style.setProperty('--ammo', `${(l.ammo ?? 0) * 100}%`);
+      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}${l.meter === undefined ? '' : ' meter'}${l.making ? ' making' : ''}`;
+      e.style.setProperty('--fill', `${(l.meter ?? 0) * 100}%`);
       e.style.setProperty('--hp', `${l.health * 100}%`);
       e.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) translate(-50%,0)`;
     }

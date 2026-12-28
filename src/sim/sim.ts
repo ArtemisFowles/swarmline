@@ -36,6 +36,7 @@ export type GameEvent =
   | { type: 'killed'; x: number; y: number }
   | { type: 'attacked'; id: number }
   | { type: 'destroyed'; building: BuildingType; x: number; y: number }
+  | { type: 'belt-cut'; x: number; y: number }
   | { type: 'won' }
   | { type: 'lost' };
 
@@ -52,6 +53,11 @@ export const space = (b: Building, r: Res) => (accepts(b, r) ? BUILDINGS[b.type]
 export const totalOre = (w: World, r: Res) => w.buildings.reduce((n, b) => n + b.ore[r], 0);
 export const oreType = (w: World, tile: number): Res => (w.red[tile] ? 'red' : 'blue');
 export const droneCap = (w: World) => w.buildings.reduce((n, b) => n + (b.done ? BUILDINGS[b.type].droneCap : 0), 0);
+/** How far a building is through what it is making now, 0 to 1, or undefined if it is making nothing. */
+export function craftProgress(b: Building): number | undefined {
+  if (b.type !== 'core' || !b.queue) return undefined;
+  return b.timer ? 1 - b.timer / (DRONE.buildSeconds * TICKS_PER_SECOND) : 0;
+}
 export const crewOf = (w: World, site: number) =>
   w.drones.filter((d) => d.job?.kind === 'build' && d.job.site === site).length;
 
@@ -237,7 +243,7 @@ export function command(w: World, c: Command): GameEvent[] {
       }
       for (const { tile, dir } of c.belts) {
         const old = w.belts.find((b) => b.tile === tile);
-        if (old) old.dir = dir;
+        if (old) { old.dir = dir; old.worn = 0; }
         else w.belts.push({ tile, dir, items: [], dig: 0 });
       }
       w.beltRev++;
