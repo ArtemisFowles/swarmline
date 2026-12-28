@@ -420,7 +420,7 @@ export const MISSIONS: Mission[] = [
     }),
   },
   {
-    id: 'landing', name: 'Bring Them Down', minutes: 25,
+    id: 'landing', name: 'Bring Them Down', minutes: 30,
     about: 'Build the landing beacon in three places, then hold until the ship is down.',
     brief: [
       tarr('This is it. I can put the Long Patience down on your valley, but I can’t see it. I need a beacon.'),
@@ -435,7 +435,7 @@ export const MISSIONS: Mission[] = [
     ],
     bonus: [
       { title: 'Never let the beacon go dark', test: (w) => !w.mission!.flags.broke },
-      { title: 'Finish within 25 minutes', test: (w) => w.tick <= secs(1500) },
+      { title: 'Finish within 30 minutes', test: (w) => w.tick <= secs(1800) },
     ],
     parts: ['mast', 'lens', 'heart'], spots: BEACON, run: { seconds: 300 },
     waves: { first: 330, every: 100, mix: waves('landing', [{ crawler: 8 }, { crawler: 10, runner: 5 }, { crawler: 12, beetle: 3 }, { crawler: 13, raider: 4, splitter: 2 }, { crawler: 14, brute: 1, spitter: 2 }, { crawler: 16, beetle: 5, breaker: 2 }, { crawler: 18, burrower: 5, runner: 6 }, { crawler: 18, bloater: 3, spitter: 4 }, { crawler: 20, brute: 2, raider: 5 }, { crawler: 22, beetle: 8, splitter: 4 }], { crawler: 3, beetle: 1, brute: 0.34 }),
