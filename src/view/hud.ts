@@ -41,6 +41,7 @@ const KEYS = {
     ['F, G', 'Select idle drones, or all drones'],
     ['B', 'Build a drone'],
     ['Space', 'Pause. You can still give orders'],
+    ['M', 'Sound on or off'],
     ['C', 'Go to the Core'],
     ['Esc', 'Cancel'],
   ],

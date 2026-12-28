@@ -2,6 +2,7 @@ import { nextMission, onClock, starsOf, weekSeed, type Progress } from '../progr
 import { ORDER } from '../sim/objectives';
 import { NOUN, TICKS_PER_SECOND, WAVES } from '../sim/data';
 import { MISSIONS, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
+import type { Sound } from '../audio/sound';
 import type { ModeId, World } from '../sim/world';
 
 // The menu, the briefing before a game, the screen after it, and what people say during it.
@@ -56,8 +57,16 @@ export interface Actions {
 }
 
 export class Menu {
-  constructor(private progress: Progress, private act: Actions) {
+  constructor(private progress: Progress, private sound: Sound, private act: Actions) {
     const menu = $<HTMLDialogElement>('menu'), brief = $<HTMLDialogElement>('brief');
+    for (const k of ['effects', 'voices'] as const) {
+      const e = $<HTMLInputElement>(`vol-${k}`);
+      e.oninput = () => { sound.set({ [k]: +e.value / 100, muted: false }); this.levels(); };
+      // Something to judge the level by.
+      e.onchange = () => { if (k === 'effects') sound.play('heavy'); else sound.say(MISSIONS[0].brief[0], true, () => {}); };
+    }
+    $('vol-off').onclick = () => { sound.set({ muted: !sound.muted }); if (sound.muted) sound.quiet(); this.levels(); };
+    for (const id of ['brief', 'end', 'menu']) $(id).addEventListener('close', () => { if (!brief.open && !$<HTMLDialogElement>('end').open) this.stopReading(); });
     $('menu-back').onclick = () => act.close();
     $('brief-back').onclick = () => brief.close();
     // There is nothing behind the menu until a game has been chosen.
@@ -66,7 +75,27 @@ export class Menu {
     $('comm').onclick = () => this.next();
   }
 
+  private levels() {
+    for (const k of ['effects', 'voices'] as const) $<HTMLInputElement>(`vol-${k}`).value = `${Math.round(this.sound[k] * 100)}`;
+    $('vol-off').setAttribute('aria-pressed', `${!this.sound.muted}`);
+    $('vol-off').textContent = this.sound.muted ? 'Sound off' : 'Sound on';
+  }
+
+  /** Reads a conversation out loud, marking whoever is talking. */
+  private readAloud(box: HTMLElement, lines: Line[], k = 0) {
+    const rows = [...box.querySelectorAll('.line')];
+    rows.forEach((e, i) => e.classList.toggle('talking', i === k));
+    if (!lines[k] || !this.sound.say(lines[k], true, () => { this.gap = window.setTimeout(() => this.readAloud(box, lines, k + 1), 350); })) rows.forEach((e) => e.classList.remove('talking'));
+  }
+  private gap = 0;
+  private stopReading() {
+    clearTimeout(this.gap);
+    this.sound.quiet(true);
+    document.querySelectorAll('.talking').forEach((e) => e.classList.remove('talking'));
+  }
+
   open() {
+    this.levels();
     const p = this.progress, first = nextMission(p), slot = this.act.slot();
     $('menu-back').hidden = !slot;
     const last = $('menu-go');
@@ -128,6 +157,8 @@ export class Menu {
     if (!d.open) d.showModal();
     d.scrollTop = 0;
     go.focus();
+    this.stopReading();
+    if (m) this.readAloud($('brief-text'), m.brief);
   }
   private bonus(id: MissionId, got: boolean[]) {
     return [el('h2', '', 'Extra stars'), ...MISSIONS.find((m) => m.id === id)!.bonus.map((b, k) => { const e = el('p', `extra${got[k] ? ' got' : ''}`); e.append(el('i', got[k] ? 'on' : ''), b.title); return e; })];
@@ -156,12 +187,14 @@ export class Menu {
     const next = $('end-next'), follow = MISSIONS[k + 1];
     next.hidden = !m || !won;
     next.textContent = follow ? `Next: ${follow.name}` : 'Play endless';
-    next.onclick = () => { this.open(); this.brief(follow?.id ?? 'endless'); d.close(); };
+    next.onclick = () => { d.close(); this.open(); this.brief(follow?.id ?? 'endless'); };
     $('end-go').hidden = !won || !!m || !!mode;
     $('end-same').textContent = m || mode ? (won ? 'Play again' : 'Try again') : 'Same map again';
     $('end-new').hidden = !!m || !!mode;
     if (!d.open) d.showModal();
     d.scrollTop = 0;
+    this.stopReading();
+    if (m && won) this.gap = window.setTimeout(() => this.readAloud($('end-text'), m.end), 1800);
   }
 
   // ---- What people say while you play ----
@@ -174,8 +207,12 @@ export class Menu {
   }
   next() {
     const l = this.queue.shift(), box = $('comm');
+    this.sound.quiet();
+    this.voiced = false;
     box.hidden = !l;
     if (!l) return;
+    // With a voice, the line stays for as long as it lasts, and a moment more.
+    this.voiced = this.sound.say(l, false, () => { this.voiced = false; this.left = 0.7; });
     // Long enough to read at an easy pace.
     this.left = 3 + l.text.length / 14;
     $('c-face').replaceChildren(face(l.who));
@@ -185,6 +222,12 @@ export class Menu {
     $('c-text').textContent = l.text;
   }
   /** Counts in real seconds, whatever the game speed, and waits while the game is paused. */
-  update(dt: number) { if (!$('comm').hidden && (this.left -= dt) <= 0) this.next(); }
-  hush() { this.queue = []; $('comm').hidden = true; }
+  private voiced = false;
+  // The long wait is for a browser that never lets the sound start.
+  update(dt: number) {
+    if ($('comm').hidden) return;
+    this.left -= dt;
+    if (this.left <= (this.voiced ? -14 : 0)) this.next();
+  }
+  hush() { this.queue = []; this.stopReading(); this.sound.quiet(); this.voiced = false; $('comm').hidden = true; }
 }

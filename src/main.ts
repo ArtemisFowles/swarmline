@@ -8,6 +8,7 @@ import { command, getBuilding, step, totalOre, type Command, type GameEvent } fr
 import { loadProgress, onClock, record, weekSeed } from './progress';
 import { createWorld, migrate, type ModeId, type World } from './sim/world';
 import { $, Hud } from './view/hud';
+import { Sound } from './audio/sound';
 import { Input } from './view/input';
 import { Menu, type Slot } from './view/menu';
 import { Renderer } from './view/renderer';
@@ -47,7 +48,8 @@ let speed = 1, resumeSpeed = 1;
 const renderer = new Renderer($<HTMLCanvasElement>('view'));
 const input = new Input(renderer, () => world, send, $('box'), onKey);
 const hud = new Hud(renderer, input);
-const menu = new Menu(progress, {
+const sound = new Sound(renderer, () => world);
+const menu = new Menu(progress, sound, {
   saved: (s) => { const w = s === slot ? world : loadSave(s); return w && !over(w) ? w : null; },
   resume: (s) => { if (s === slot) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
   begin: (s) => {
@@ -62,6 +64,7 @@ const menu = new Menu(progress, {
 
 function handle(events: GameEvent[]) {
   renderer.effects(events);
+  sound.events(events);
   for (const e of events) {
     if (e.type === 'notice') hud.toast(e.text);
     if (e.type === 'objective') hud.toast(`Done: ${goalsOf(world)[e.index].title}`);
@@ -141,6 +144,7 @@ function onKey(k: string) {
   if (k === 'b') send({ type: 'queue-drone' });
   if (k === 'c') hud.goToCore(world);
   if (k === 'h') menu.open();
+  if (k === 'm') { sound.set({ muted: !sound.muted }); hud.toast(sound.muted ? 'Sound off' : 'Sound on'); }
   if (k === ' ') setSpeed(speed ? 0 : resumeSpeed);
   if (k === 'escape') { if (!input.cancelTool()) input.reset(); }
 }
@@ -153,6 +157,7 @@ function start(w: World) {
   hud.openingView(w);
   renderer.distance = innerWidth < innerHeight ? 46 : 34;
   menu.hush();
+  sound.reset();
   for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close();
   setSpeed(1);
   if (w.lost) menu.ending(w, false);
@@ -256,9 +261,10 @@ function frame(now: number) {
   const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
   renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area());
   hud.update(world, speed, now / 1000);
+  sound.update(speed > 0 && !world.lost && !document.querySelector('dialog[open]'));
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 // For tests and tinkering in the browser console.
-Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });
+Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, sound, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });
