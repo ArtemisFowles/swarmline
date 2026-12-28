@@ -31,7 +31,7 @@ const inWords = (w: World, wave: number) => waveMix(w, wave).map((m) => {
 
 const KEYS = {
   siege: [
-    ['1 to 9', 'Pick a turret, then click a pad on high ground to place it. Hold Shift to place several'],
+    ['1 to 9', 'Pick a turret, then click a square patch on high ground to place it. Hold Shift to place several'],
     ['Click a creature', 'See its health, what it is weak to and what it resists'],
     ['Click a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it'],
     ['Middle-click a turret', 'Build another one like it'],
@@ -46,7 +46,7 @@ const KEYS = {
     ['Esc', 'Cancel'],
   ],
   siegeTouch: [
-    ['Place a turret', 'Pick it below, tap a pad on high ground, then press Place here'],
+    ['Place a turret', 'Pick it below, tap a square patch on high ground, then press Place here'],
     ['Tap a creature', 'See its health, what it is weak to and what it resists'],
     ['Tap a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it'],
     ['Drag', 'Move the camera'],
@@ -495,7 +495,7 @@ export class Hud {
     } else if (ghost && w.siege) {
       const t = TOWERS[ghost.type]!, short = Math.ceil(t.cost - w.siege.cash);
       text('p-title', BUILDINGS[ghost.type].name);
-      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? t.text : 'Turrets stand on the round pads on high ground. Each pad holds one.');
+      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? t.text : 'Turrets stand on the square patches on high ground. Each patch holds one.');
     } else if (b && w.siege && TOWERS[b.type]) {
       const next = nextRank(b), n = b.kills ?? 0, rank = b.ups?.length ?? 0;
       text('p-title', `${BUILDINGS[b.type].name}${rank ? ` ${'★'.repeat(rank)}` : ''}`);

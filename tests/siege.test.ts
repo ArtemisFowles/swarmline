@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { COLD, RELICS, type RelicId, FOES, GOODS, MATCH, RANKS, SIEGE, TOWERS, TOWER_TYPES, upgradesFor, type BuildingType } from '../src/sim/data';
 import { makeEnemy, waveMix } from '../src/sim/combat';
 import { chillOf, reach, shotDamage, shotTicks } from '../src/sim/research';
-import { CHOKE, PAD, SIEGE_MAPS, factsOf, foeFacts, offered, onPad, canRank, createSiege, goodPrice, groundOf, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
+import { SIDE, CHOKE, PAD, SIEGE_MAPS, factsOf, foeFacts, offered, onPad, canRank, createSiege, goodPrice, groundOf, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
 import { buildingAt, canPlace, command, step } from '../src/sim/sim';
 import { centre, makeBuilding, migrate, type World } from '../src/sim/world';
 import { playSiege, spot } from './siegeRobot';
@@ -108,11 +108,12 @@ describe('tower defense', () => {
     expect(cold.kills ?? 0).toBeGreaterThan(0);
   });
 
-  it('has at most five pads to a block, each for one turret of any size', () => {
+  it('has blocks of at most 3 by 3 pads that touch and fill them to the corners, each for one turret of any size', () => {
     for (const m of SIEGE_MAPS) {
       const w = createSiege(m.id), { pads, high } = groundOf(m, w.size);
       expect(pads.length).toBeGreaterThan(35);
-      for (const [x, y, bw, bh] of m.high) expect(pads.filter((p) => p.x > x && p.x < x + bw && p.y > y && p.y < y + bh).length).toBeLessThanOrEqual(5);
+      for (const [x, y, bw, bh] of m.high) expect(pads.filter((p) => p.x > x && p.x < x + bw && p.y > y && p.y < y + bh).length).toBeLessThanOrEqual(SIDE * SIDE);
+      expect(high.reduce((n, t) => n + t, 0)).toBe(pads.length * PAD * PAD);
       pads.forEach((p, k) => {
         expect(high[Math.floor(p.y) * w.size + Math.floor(p.x)]).toBe(1);
         for (const o of pads.slice(k + 1)) expect(Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y))).toBeGreaterThanOrEqual(PAD);
@@ -125,14 +126,22 @@ describe('tower defense', () => {
     expect(buildingAt(w, Math.floor(b.x) - 1, Math.floor(b.y) + 1)).toBe(b);
   });
 
-  it('buys back turrets from games saved before there were pads', () => {
+  it('moves turrets in games saved when the pads were elsewhere, and buys back those that no longer fit', () => {
     const w = rich(), kept = buy(w, 'turret'), old = makeBuilding(w.nextId++, 'heavy', kept.x + 1, kept.y), cash = w.siege!.cash;
-    old.done = true;
+    Object.assign(old, { done: true, kills: 70 });
     w.buildings.push(old);
     delete w.siege!.pads;
     step(w);
-    expect(w.buildings.map((b) => b.type)).toEqual(['core', 'turret']);
-    expect(w.siege!.cash).toBe(cash + TOWERS.heavy!.cost);
+    const all = groundOf(SIEGE_MAPS[0], w.size).pads, on = (b: World['buildings'][number]) => all.some((p) => Math.hypot(p.x - centre(b).x, p.y - centre(b).y) < 0.01);
+    expect(w.buildings.map((b) => b.type)).toEqual(['core', 'turret', 'heavy']);
+    expect([on(old), old.kills, w.siege!.cash]).toEqual([true, 70, cash]);
+    // More turrets than pads: the ones without kills are paid back.
+    for (let k = w.buildings.length - 1; k < all.length + 2; k++) w.buildings.push(Object.assign(makeBuilding(w.nextId++, 'heavy', 3, 3), { done: true }));
+    delete w.siege!.pads;
+    step(w);
+    expect(w.buildings.length).toBe(all.length + 1);
+    expect(w.buildings.slice(1).every(on)).toBe(true);
+    expect(w.siege!.cash).toBe(cash + 2 * TOWERS.heavy!.cost);
   });
 
   it('slows for four seconds of every six, however many cryo turrets there are', () => {

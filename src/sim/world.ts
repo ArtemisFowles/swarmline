@@ -164,7 +164,7 @@ export interface SiegeState {
   /** The changes a swarm heart can buy in this game, and whether the heart has been handed out. */
   offer?: RelicId[]; given?: boolean;
   /** Set once every turret is known to stand on a pad. */
-  pads?: boolean;
+  pads?: number;
   queue: { type: EnemyType; wave: number; lane: number; at: number; side: number }[] }
 
 export interface World {

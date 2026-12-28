@@ -39,7 +39,7 @@ export const SIEGE_MAPS: SiegeMap[] = [
   {
     id: 'fork', name: 'The Fork', about: 'Two lanes that join for the last stretch. Guard both, or make a stand where they meet.',
     lanes: [[[2, 8], [36, 8], [36, 20], [16, 20], [16, 32], [56, 32]], [[2, 56], [36, 56], [36, 44], [16, 44], [16, 32], [56, 32]]], core: { x: 57.5, y: 32 },
-    high: [[14, 11, 9, 6], [27, 11, 7, 7], [39, 9, 7, 9], [4, 24, 9, 16], [20, 23, 9, 7], [34, 23, 10, 7], [20, 34, 9, 7], [34, 34, 10, 7], [14, 47, 9, 6], [27, 46, 7, 7], [39, 46, 7, 9]],
+    high: [[14, 11, 9, 6], [27, 11, 7, 7], [39, 9, 7, 9], [7, 26, 6, 12], [20, 23, 9, 7], [34, 23, 10, 7], [20, 34, 9, 7], [34, 34, 10, 7], [14, 47, 9, 6], [27, 46, 7, 7], [39, 46, 7, 9]],
     chokes: [{ x: 26, y: 20 }, { x: 26, y: 44 }, { x: 36, y: 32 }],
     growth: 1.145,
     open: (wave) => (wave < 4 ? 1 : 2),
@@ -51,7 +51,7 @@ export const SIEGE_MAPS: SiegeMap[] = [
       [[2, 10], [15, 10], [15, 26], [6, 26], [6, 43], [20, 43], [20, 56], [31, 56]],
       [[62, 10], [49, 10], [49, 26], [58, 26], [58, 43], [45, 43], [45, 56], [33, 56]],
     ], core: { x: 32, y: 56 },
-    high: [[18, 8, 11, 11], [42, 6, 5, 12], [27, 14, 10, 6], [27, 25, 11, 7], [9, 29, 12, 11], [42, 26, 13, 14], [23, 38, 11, 15], [35, 46, 8, 8], [4, 13, 8, 10], [52, 13, 8, 10]],
+    high: [[18, 8, 9, 9], [42, 6, 5, 12], [28, 14, 9, 6], [27, 25, 11, 7], [9, 29, 12, 11], [42, 26, 13, 14], [23, 38, 11, 15], [35, 46, 8, 8], [4, 13, 8, 10], [52, 13, 8, 10]],
     chokes: [{ x: 32, y: 22 }, { x: 6, y: 34 }, { x: 58, y: 34 }],
     growth: 1.115,
     open: (wave) => (wave < 3 ? 1 : wave < 7 ? 2 : 3),
@@ -102,31 +102,41 @@ function path(corners: [number, number][]): Point[] {
 
 /** How wide a pad is, in tiles. Each holds one turret, whatever its size. */
 export const PAD = 3;
-/** The middles of the pads on one block: one in each corner, and a fifth between them if it fits. */
-function padsOn([x0, y0, w, h]: [number, number, number, number], high: (x: number, y: number) => boolean): Point[] {
-  // The part of the block that is left after making way for the lanes.
-  const share = (n: number, at: (k: number) => boolean) => Array.from({ length: n }, (_, k) => at(k)).filter(Boolean).length / n;
-  const rows = Array.from({ length: h }, (_, k) => y0 + k).filter((y) => share(w, (k) => high(x0 + k, y)) >= 0.6);
-  const cols = Array.from({ length: w }, (_, k) => x0 + k).filter((x) => share(h, (k) => high(x, y0 + k)) >= 0.6);
-  if (!rows.length || !cols.length) return [];
-  const ends = (a: number, z: number) => { const gap = Math.min(0.5, (z - a) / 2 - PAD), half = PAD / 2; return gap < 0 ? [(a + z) / 2] : [a + half + gap, z - half - gap]; };
-  const xs = ends(cols[0], cols[cols.length - 1] + 1), ys = ends(rows[0], rows[rows.length - 1] + 1), out = ys.flatMap((y) => xs.map((x) => ({ x, y })));
-  const mid = { x: (xs[0] + xs[xs.length - 1]) / 2, y: (ys[0] + ys[ys.length - 1]) / 2 };
-  if (out.length > 1 && out.every((p) => Math.max(Math.abs(p.x - mid.x), Math.abs(p.y - mid.y)) >= PAD)) out.push(mid);
-  return out.filter((p) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dy]) => high(Math.floor(p.x + dx * 1.2), Math.floor(p.y + dy * 1.2))));
+/** The most pads along one side of a block, unless the block is exactly as big as a longer grid. */
+export const SIDE = 3;
+/** The biggest grid of pads that fits in one spot, as central as can be: where it starts, and how many pads it has each way. */
+function gridIn([x0, y0, w, h]: [number, number, number, number], free: (x: number, y: number) => boolean): [number, number, number, number] | undefined {
+  // The long block of the Fork is drawn to size.
+  if (w === 2 * PAD && h === 4 * PAD) return [x0, y0, 2, 4];
+  let best: [number, number, number, number] | undefined, most = -Infinity;
+  for (let cols = 1; cols <= SIDE; cols++) for (let rows = 1; rows <= SIDE; rows++) {
+    const wide = cols * PAD, deep = rows * PAD;
+    for (let x = 0; x <= w - wide; x++) for (let y = 0; y <= h - deep; y++) {
+      const score = cols * rows * 1000 - Math.hypot(x - (w - wide) / 2, y - (h - deep) / 2);
+      if (score <= most) continue;
+      let ok = true;
+      for (let k = 0; ok && k < wide * deep; k++) ok = free(x0 + x + (k % wide), y0 + y + Math.floor(k / wide));
+      if (ok) { best = [x0 + x, y0 + y, cols, rows]; most = score; }
+    }
+  }
+  return best;
 }
 
 export function groundOf(m: SiegeMap, size: number): Ground {
   const known = grounds.get(m.id);
   if (known) return known;
   const lanes = m.lanes.map(path), high = new Uint8Array(size * size);
-  for (const [x0, y0, w, h] of m.high) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
-    // The corners of a block are left off, so that it looks less like a box.
-    if ((x === x0 || x === x0 + w - 1) && (y === y0 || y === y0 + h - 1)) continue;
-    if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1 || Math.hypot(x + 0.5 - m.core.x, y + 0.5 - m.core.y) < 4) continue;
-    if (lanes.every((l) => l.every((p) => Math.hypot(p.x - x - 0.5, p.y - y - 0.5) >= LANE.apart))) high[y * size + x] = 1;
+  const pads: Point[] = [], free = (x: number, y: number) => x >= 1 && y >= 1 && x < size - 1 && y < size - 1 && !high[y * size + x]
+    && Math.hypot(x + 0.5 - m.core.x, y + 0.5 - m.core.y) >= 4 && lanes.every((l) => l.every((p) => Math.hypot(p.x - x - 0.5, p.y - y - 0.5) >= LANE.apart));
+  // Each block is exactly as big as its pads, so that turrets stand right up to the edges and in the corners.
+  for (const spot of m.high) {
+    const grid = gridIn(spot, free);
+    if (!grid) continue;
+    const [x0, y0, cols, rows] = grid;
+    for (let y = 0; y < rows * PAD; y++) for (let x = 0; x < cols * PAD; x++) high[(y0 + y) * size + x0 + x] = 1;
+    for (let k = 0; k < cols * rows; k++) pads.push({ x: x0 + ((k % cols) + 0.5) * PAD, y: y0 + (Math.floor(k / cols) + 0.5) * PAD });
   }
-  const g = { lanes, high, pads: m.high.flatMap((b) => padsOn(b, (x, y) => !!high[y * size + x])).filter((p, k, all) => all.slice(0, k).every((o) => Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) >= PAD)) };
+  const g = { lanes, high, pads };
   grounds.set(m.id, g);
   return g;
 }
@@ -170,7 +180,7 @@ function offerOf(luck: number): RelicId[] {
 export function createSiege(id: SiegeId, luck = 0): World {
   const m = byId.get(id)!, seed = 4100 + SIEGE_MAPS.indexOf(m) * 37, w = bareWorld(seed, Math.round(m.core.x - 1.5), Math.round(m.core.y - 1.5)), n = w.size;
   w.mode = id;
-  w.siege = { cash: SIEGE.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: true, offer: offerOf(luck) };
+  w.siege = { cash: SIEGE.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: PADS, offer: offerOf(luck) };
   w.nextWave = SIEGE.firstSeconds * TICKS_PER_SECOND;
   w.buildings[0].ore.blue = 0;
   // Loose rocks lie about wherever there is neither a lane nor high ground.
@@ -245,14 +255,22 @@ export const canBuildTower = (w: World, type: BuildingType, x: number, y: number
   const c = centre({ type, x, y });
   return pads(w).some((p) => same(p, c)) && !w.buildings.some((b) => same(centre(b), c));
 };
-/** Games saved before there were pads: turrets that stand anywhere else are bought back at their full price. */
+/** Counts up whenever the pads move. */
+const PADS = 2;
+/** Games saved when the pads were elsewhere: turrets move to the closest free pad, and any left over are bought back at their full price. */
 function clearPads(w: World, ev: GameEvent[]) {
   const s = w.siege!, stray = w.buildings.filter((b) => TOWERS[b.type] && !pads(w).some((p) => same(p, centre(b))));
-  s.pads = true;
+  s.pads = PADS;
   if (!stray.length) return;
-  for (const b of stray) s.cash += TOWERS[b.type]!.cost;
-  w.buildings = w.buildings.filter((b) => !stray.includes(b));
-  ev.push({ type: 'notice', text: 'Turrets now stand on pads. Yours were bought back at full price' });
+  const free = pads(w).filter((p) => !w.buildings.some((b) => same(p, centre(b)))), left: Building[] = [];
+  for (const b of stray.sort((a, z) => (z.kills ?? 0) - (a.kills ?? 0))) {
+    const c = centre(b), far = (p: Point) => Math.hypot(p.x - c.x, p.y - c.y), to = [...free].sort((a, z) => far(a) - far(z))[0];
+    if (!to) { left.push(b); s.cash += TOWERS[b.type]!.cost; continue; }
+    free.splice(free.indexOf(to), 1);
+    Object.assign(b, onPad(b.type, to));
+  }
+  w.buildings = w.buildings.filter((b) => !left.includes(b));
+  ev.push({ type: 'notice', text: left.length ? 'Turret patches have moved. Turrets without a place were bought back at full price' : 'Turret patches have moved, and your turrets with them' });
 }
 export const sellPrice = (type: BuildingType) => Math.floor((TOWERS[type]?.cost ?? 0) * SIEGE.refund);
 export const goodPrice = (w: World, g: GoodId) => Math.round((GOODS[g].cost * SHOP.dearer ** w.siege!.goods[g] * (w.siege!.relic === 'bonds' ? RELIC.dear : 1)) / 10) * 10;
@@ -332,7 +350,7 @@ export const bounty = (w: World, type: EnemyType) => Math.max(1, ENEMIES[type].w
 
 export function stepSiege(w: World, ev: GameEvent[]) {
   const s = w.siege!;
-  if (!s.pads) clearPads(w, ev);
+  if (s.pads !== PADS) clearPads(w, ev);
   // Games from before the warden may have had their heart already.
   if (s.hearts || s.relic) s.given = true;
   if (lastStand(w)) w.nextWave = w.tick + SIEGE.everySeconds * TICKS_PER_SECOND;

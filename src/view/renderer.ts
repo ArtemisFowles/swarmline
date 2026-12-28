@@ -368,18 +368,18 @@ export class Renderer {
     }
 
     if (site) {
-      const at = groundOf(site, n).pads, disc = new THREE.InstancedMesh(new THREE.CircleGeometry(PAD * 0.46, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.3, depthWrite: false }), at.length);
+      const at = groundOf(site, n).pads, disc = new THREE.InstancedMesh(new THREE.PlaneGeometry(PAD * 0.94, PAD * 0.94).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.3, depthWrite: false }), at.length);
       at.forEach((p, k) => disc.setMatrixAt(k, new THREE.Matrix4().makeTranslation(p.x, RISE + 0.025, p.y)));
       disc.frustumCulled = false;
       this.map.add(disc);
     }
     const lines: number[] = [];
     // High ground shows its pads instead of a grid.
-    if (site) for (const p of groundOf(site, n).pads) for (let k = 0; k < 32; k++) for (const a of [k, k + 1]) lines.push(p.x + Math.cos((a / 32) * Math.PI * 2) * PAD * 0.46, RISE + 0.04, p.y + Math.sin((a / 32) * Math.PI * 2) * PAD * 0.46);
+    if (site) for (const p of groundOf(site, n).pads) for (let k = 0; k < 4; k++) for (const a of [k, k + 1]) lines.push(p.x + (a % 4 === 0 || a === 3 ? -1 : 1) * PAD * 0.47, RISE + 0.04, p.y + (a % 4 < 2 ? -1 : 1) * PAD * 0.47);
     else for (let i = 0; i <= n; i++) lines.push(i, 0.02, 0, i, 0.02, n, 0, 0.02, i, n, 0.02, i);
     this.grid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)),
-      new THREE.LineBasicMaterial({ color: site ? '#ffe3b0' : '#2a1730', transparent: true, opacity: 0.16 }));
+      new THREE.LineBasicMaterial({ color: site ? '#ffe3b0' : '#2a1730', transparent: true, opacity: site ? 0.4 : 0.16 }));
     this.map.add(this.grid);
 
     this.map.add(this.rocks);
