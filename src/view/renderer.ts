@@ -3,11 +3,14 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
-import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { machine, noisy } from '../sim/story';
+import { goalsOf } from '../sim/objectives';
+import { missionOf, type Goal } from '../sim/missions';
 import { crags, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
-import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf } from './models';
+import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
@@ -302,22 +305,12 @@ export class Renderer {
       new THREE.LineBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.16 }));
     this.map.add(this.grid);
 
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    const rocks = w.rocks.flatMap((r, i) => (r ? [i] : []));
-    crags().forEach((geo, v, all) => {
-      const mine = rocks.filter((i) => (i * 7 + Math.floor(i / n) * 3) % all.length === v);
-      const mesh = new THREE.InstancedMesh(geo, solid, Math.max(1, mine.length));
-      mesh.count = mine.length;
-      mine.forEach((i, k) => {
-        // Rocks deep inside a group are taller, so groups look like small hills.
-        const near = [1, -1, n, -n].filter((d) => w.rocks[i + d]).length, s = 0.92 + rand() * 0.2;
-        mesh.setMatrixAt(k, m4.compose(new THREE.Vector3((i % n) + 0.5, 0, Math.floor(i / n) + 0.5), q.setFromAxisAngle(up, rand() * 6.28), new THREE.Vector3(s, s * (0.75 + near * 0.14 + rand() * 0.25), s)));
-      });
-      mesh.frustumCulled = false;
-      mesh.castShadow = mesh.receiveShadow = true;
-      this.map.add(mesh, inkMany(mesh));
-    });
-
+    this.map.add(this.rocks);
+    this.rockKey = -1;
+    this.drawRocks(w);
+    this.loads.clear();
+    this.spots.clear();
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     // Plants and stones stand on open ground only, and go when something is built on them.
     this.decorKey = '';
     this.decor = plants().map((geo) => {
@@ -353,6 +346,100 @@ export class Renderer {
       this.map.add(mesh, inkMany(mesh));
       return { mesh, slots, seen: [], res };
     });
+  }
+
+  /** Rocks, drawn again if a mission breaks some open. */
+  private rocks = new THREE.Group();
+  private rockKey = -1;
+  private drawRocks(w: World) {
+    const key = w.rocks.reduce((k, r) => k + r, 0);
+    if (key === this.rockKey) return;
+    this.rockKey = key;
+    this.rocks.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.geometry.dispose(); });
+    this.rocks.clear();
+    const n = w.size, rand = rng(w.seed + 7), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const rocks = w.rocks.flatMap((r, i) => (r ? [i] : []));
+    crags().forEach((geo, v, all) => {
+      const mine = rocks.filter((i) => (i * 7 + Math.floor(i / n) * 3) % all.length === v);
+      const mesh = new THREE.InstancedMesh(geo, solid, Math.max(1, mine.length));
+      mesh.count = mine.length;
+      mine.forEach((i, k) => {
+        // Rocks deep inside a group are taller, so groups look like small hills.
+        const near = [1, -1, n, -n].filter((d) => w.rocks[i + d]).length, s = 0.92 + rand() * 0.2;
+        mesh.setMatrixAt(k, m4.compose(new THREE.Vector3((i % n) + 0.5, 0, Math.floor(i / n) + 0.5), q.setFromAxisAngle(up, rand() * 6.28), new THREE.Vector3(s, s * (0.75 + near * 0.14 + rand() * 0.25), s)));
+      });
+      mesh.frustumCulled = false;
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.rocks.add(mesh, inkMany(mesh));
+    });
+  }
+
+  /** Story things: heavy loads, the places they belong, where the current goal is, and the ship. */
+  private loads = new Map<number, { g: THREE.Group; x: number; y: number; h: number }>();
+  private spots = new Map<string, THREE.Object3D>();
+  private ship?: THREE.Group;
+  private drawStory(w: World) {
+    const m = missionOf(w), st = w.mission, calm = this.still.matches;
+    for (const i of st?.items ?? []) {
+      let v = this.loads.get(i.id);
+      if (!v) { v = { g: i.what === 'pod' ? podModel() : modelOf(i.what), x: i.x, y: i.y, h: 0 }; this.things.add(v.g); this.loads.set(i.id, v); }
+      const up = haulers(w, i).length >= i.crew ? 0.55 : 0;
+      v.h += (up - v.h) * 0.1;
+      v.x += (i.x - v.x) * 0.3;
+      v.y += (i.y - v.y) * 0.3;
+      v.g.position.set(v.x, v.h, v.y);
+      v.g.scale.setScalar(i.what === 'pod' ? 1 : 0.8);
+    }
+    for (const [id, v] of this.loads) if (!st?.items.some((i) => i.id === id)) { this.things.remove(v.g); this.loads.delete(id); }
+    const thing = (key: string, make: () => THREE.Object3D) => {
+      let o = this.spots.get(key);
+      if (!o) { this.spots.set(key, o = make()); this.things.add(o); }
+      o.visible = true;
+      return o;
+    };
+    for (const o of this.spots.values()) o.visible = false;
+    if (this.ship) this.ship.visible = false;
+    if (!m || !st) return;
+    // Pale outlines where the special parts belong.
+    for (const p of m.parts ?? []) {
+      if (st.flags[p]) continue;
+      const at = m.spots![p]!, g = thing(p, () => { const g = modelOf(p); this.paint(g, M.site); return g; });
+      g.position.set(at.x + BUILDINGS[p].w / 2, 0.03, at.y + BUILDINGS[p].h / 2);
+    }
+    const circle = (color: string) => () => new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 90).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.75, depthTest: false }));
+    // Where nothing may be mined.
+    if (m.run?.quiet && (st.part || st.items.length)) {
+      const p = m.parts![0], at = m.spots![p]!, loud = noisy(w), o = thing(loud ? 'loud' : 'quiet', circle(loud ? '#ff5a68' : '#c99aff'));
+      o.position.set(at.x + 1, 0.08, at.y + 1);
+      o.scale.setScalar(m.run.quiet);
+    }
+    const at = (goalsOf(w)[w.objective] as Goal | undefined)?.at?.(w);
+    if (at && w.finishedTick === null) {
+      const o = thing('goal', () => {
+        const g = new THREE.Group(), gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.34).scale(0.8, 1.3, 0.8), new THREE.MeshBasicMaterial({ color: '#4fdcff' }));
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 56).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4fdcff', transparent: true, opacity: 0.9, depthTest: false }));
+        gem.name = 'gem';
+        ring.name = 'ring';
+        return g.add(gem, ring);
+      });
+      const beat = calm ? 0.5 : (this.now * 0.8) % 1;
+      o.position.set(at.x, 0.1, at.y);
+      o.getObjectByName('gem')!.position.y = 3.6 + (calm ? 0 : Math.sin(this.now * 3) * 0.2);
+      o.getObjectByName('gem')!.rotation.y = calm ? 0 : this.now * 1.5;
+      o.getObjectByName('ring')!.scale.setScalar(1.2 + beat * 1.2);
+    }
+    // The ship comes down through the last minute of the last mission.
+    if (m.id === 'landing' && machine(w)) {
+      const left = 1 - st.ran / (m.run!.seconds * TICKS_PER_SECOND);
+      if (left < 0.2) {
+        if (!this.ship) this.scene.add(this.ship = shipModel());
+        const c = centre(w.buildings[0]), k = left / 0.2;
+        this.ship.visible = true;
+        this.ship.position.set(c.x + 9 + k * 10, 1.2 + k * k * 34, c.y - 10 - k * 12);
+        this.ship.rotation.y = 0.6 + k * 0.3;
+        if (!calm && this.played && this.puffs.length < 280) for (const x of [-3, 3]) this.puffs.push({ x: this.ship.position.x + x, y: this.ship.position.y - 0.6, z: this.ship.position.z + (Math.random() - 0.5) * 8, born: this.now, size: 2 });
+      }
+    }
   }
 
   resize() {
@@ -521,7 +608,9 @@ export class Renderer {
     this.played = Math.min(0.4, Math.max(0, clock - this.playedTo));
     this.playedTo = clock;
     this.placeCamera(w.size);
+    this.drawRocks(w);
     this.drawOre(w);
+    this.drawStory(w);
     this.drawDecor(w);
     this.drawBelts(w, alpha, plan, planOk);
     this.drawShields(w, wall);
@@ -1032,20 +1121,28 @@ export class Renderer {
     if (j.kind === 'move') to = j;
     else if (j.kind === 'mine') to = { x: (j.tile % w.size) + 0.5, y: Math.floor(j.tile / w.size) + 0.5 };
     else {
-      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.kind === 'repair' ? j.building : j.from);
+      const load = j.kind === 'haul' ? w.mission?.items.find((i) => i.id === j.item) : undefined;
+      if (load) to = load;
+      const b = j.kind === 'haul' ? undefined : getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.kind === 'repair' ? j.building : j.from);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
   }
 
   /** Text shown under buildings. `health` is 0 to 1. */
+  private storyLabels(w: World) {
+    return (w.mission?.items ?? []).map((i) => ({
+      id: 1e6 + i.id, text: `${i.what === 'pod' ? 'Supply pod' : BUILDINGS[i.what].name}: ${haulers(w, i).length}/${i.crew} drones`, warn: haulers(w, i).length < i.crew, health: 1, ...this.toScreen(i.x, i.y + 0.9),
+    }));
+  }
+
   labels(w: World): { id: number; text: string; warn: boolean; health: number; meter?: number; good?: number; making?: boolean; tone?: string; x: number; y: number }[] {
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
     const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
       id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,
       ...this.toScreen((b.tile % w.size) + 0.5, Math.floor(b.tile / w.size) + 0.9),
     }));
-    return loose.concat(w.buildings.flatMap((b) => {
+    return [...this.storyLabels(w), ...loose].concat(w.buildings.flatMap((b) => {
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
       let text = '', warn = false, meter: number | undefined, good: number | undefined;
       const craft = craftProgress(w, b);
@@ -1066,7 +1163,15 @@ export class Renderer {
       } else if (def.lab) {
         warn = !b.timer;
         text = b.timer ? `+${LAB.points[b.holds]} a second` : `Needs ${NOUN[b.holds]}`;
-      } else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
+      } else if (b.type === 'workshop') {
+        const short = b.part ? PARTS[b.part].needs.filter(([r, n]) => b.ore[r] < n) : [];
+        text = !b.part ? 'All parts made' : b.timer ? 'Putting it together' : short.map(([r, n]) => `${b.ore[r]}/${n} ${NOUN[r]}`).join(', ');
+      } else if (def.device) {
+        const all = machine(w);
+        warn = !!b.off || (!!all && !b.timer);
+        text = b.off ? 'Broken: repair it' : b.timer ? 'Running' : !all ? 'In place' : noisy(w) ? 'Too loud: stop mining here' : 'Waiting';
+      } else if (b.type === 'station') text = def.name;
+      else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
       else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${NOUN[b.holds]}`;
       if (craft !== undefined) meter = craft;
       if (!text && (health < 1 || craft !== undefined)) text = def.name;

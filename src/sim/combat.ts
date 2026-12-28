@@ -1,5 +1,6 @@
 import { beltAt } from './belts';
 import { AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
+import { missionOf } from './missions';
 import { bonus, reach as turretReach, shotTicks } from './research';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
@@ -52,7 +53,7 @@ function field(w: World, goal: number): Float64Array {
     dist[i] = d;
     (lists[d] ??= []).push(i);
   };
-  const start = new Map(w.buildings.filter((b) => calm || b.id === goal || (goal === PYLONS && b.type === 'pylon' && b.done))
+  const start = new Map(w.buildings.filter((b) => !BUILDINGS[b.type].neutral).filter((b) => calm || b.id === goal || (goal === PYLONS && b.type === 'pylon' && b.done))
     .map((b) => [b.id, !calm ? 0 : b.done ? SWARM.reluctance[b.type] : SWARM.site]));
   owner.forEach((id, i) => { const d = id ? start.get(id) : undefined; if (d !== undefined) reach(i, d); });
   if (calm || goal === BELTS) for (const b of w.belts) if (calm || !owner[b.tile]) reach(b.tile, calm ? SWARM.belt : 0);
@@ -101,6 +102,8 @@ function provoke(w: World, victim: Enemy, turret: number) {
 
 /** Directions a wave comes from, in radians. Fixed by the map seed, so it can be shown in advance. */
 export function waveAngles(w: World, wave: number): number[] {
+  const m = missionOf(w);
+  if (m) return m.waves.from(wave, w);
   const r = rng(w.seed * 131 + wave), a = r() * Math.PI * 2;
   return wave >= WAVES.twoSidesFrom ? [a, a + Math.PI * (0.6 + r() * 0.8)] : [a];
 }
@@ -119,6 +122,8 @@ export function spawnPoint(w: World, angle: number): { x: number; y: number } {
 
 /** What a wave is made of, so it can be shown in advance. Depends only on the map, the wave and what is left out. */
 export function waveMix(w: World, wave: number): { type: EnemyType; count: number }[] {
+  const m = missionOf(w);
+  if (m) return m.waves.mix(wave);
   const rand = rng(w.seed * 389 + wave * 17), size = WAVES.size(wave);
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
@@ -144,7 +149,7 @@ export function makeEnemy(w: World, type: EnemyType, x: number, y: number): Enem
 }
 
 /** Places a group around the points it comes from. */
-function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[], rand: () => number, wave?: number) {
+function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[], rand: () => number, wave?: number, raid?: number) {
   const dist = field(w, CALM), { owner } = fields(w);
   types.forEach((type, k) => {
     const p = points[k % points.length];
@@ -157,13 +162,14 @@ function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[]
     }
     const e = makeEnemy(w, type, x, y);
     if (wave) e.wave = wave;
+    if (raid) e.raid = raid;
   });
 }
 
 function launchWave(w: World, ev: GameEvent[]) {
   const wave = w.wave + 1, mix = waveMix(w, wave), points = waveAngles(w, wave).map((a) => spawnPoint(w, a));
   w.wave = wave;
-  w.nextWave = w.tick + secs(WAVES.everySeconds);
+  w.nextWave = w.tick + secs(missionOf(w)?.waves.every ?? WAVES.everySeconds);
   arrive(w, mix.flatMap((m) => Array<EnemyType>(m.count).fill(m.type)), points, rng(w.seed * 977 + wave), wave);
   ev.push({ type: 'wave', wave });
 }
@@ -175,14 +181,27 @@ export function sendGroup(w: World, type: EnemyType): number {
   return n;
 }
 
+/** An attack outside the usual waves, set off by a mission. */
+export function sendRaid(w: World, raid: number, mix: Partial<Record<EnemyType, number>>, angles: number[]) {
+  const types = (Object.keys(mix) as EnemyType[]).flatMap((t) => Array<EnemyType>(mix[t]!).fill(t));
+  arrive(w, types, angles.map((a) => spawnPoint(w, a)), rng(w.seed * 71 + raid), undefined, raid);
+}
+
 // ---- Fighting ----
 
 function hit(w: World, b: Building, damage: number, ev: GameEvent[]) {
+  if (BUILDINGS[b.type].neutral) return;
   if (w.tick - b.hurt > secs(REPAIR.delaySeconds)) ev.push({ type: 'attacked', id: b.id });
   b.hurt = w.tick;
   b.hp -= damage;
   if (b.hp > 0) return;
   b.hp = 0;
+  if (BUILDINGS[b.type].device) {
+    if (!b.off) ev.push({ type: 'broken', building: b.type });
+    b.off = true;
+    return;
+  }
+  if (w.mission) w.mission.losses++;
   if (b.type === 'core') {
     w.lost = true;
     ev.push({ type: 'lost' });
@@ -225,6 +244,7 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
       const small = makeEnemy(w, 'splitling', free ? x : e.x, free ? y : e.y);
       if (e.target !== undefined) small.target = e.target;
       if (e.wave) small.wave = e.wave;
+      if (e.raid) small.raid = e.raid;
     }
   }
   if (type === 'bloater') {
@@ -291,6 +311,7 @@ function stepSpecial(w: World, e: Enemy, pace: number, ev: GameEvent[]): boolean
     if ((e.count ?? 0) >= times) return false;
     let at: Building | undefined, best = Infinity;
     for (const b of w.buildings) {
+      if (BUILDINGS[b.type].neutral) continue;
       const d = gap(e, b) - (b.id === e.target ? 100 : 0);
       if (gap(e, b) <= reach && d < best) { best = d; at = b; }
     }
@@ -306,12 +327,13 @@ function stepSpecial(w: World, e: Enemy, pace: number, ev: GameEvent[]): boolean
   }
   if (e.type === 'brood') {
     const { waitsAt, young, everySeconds } = ENEMY.brood;
-    if ((e.count ?? 0) >= young || !w.buildings.some((b) => gap(e, b) <= waitsAt)) return false;
+    if ((e.count ?? 0) >= young || !w.buildings.some((b) => !BUILDINGS[b.type].neutral && gap(e, b) <= waitsAt)) return false;
     if ((e.timer += pace) >= secs(everySeconds)) {
       e.timer = 0;
       e.count = (e.count ?? 0) + 1;
       const young = makeEnemy(w, 'hatchling', e.x, e.y);
       if (e.wave) young.wave = e.wave;
+      if (e.raid) young.raid = e.raid;
     }
     return true;
   }
@@ -530,6 +552,7 @@ export function stepCombat(w: World, ev: GameEvent[]) {
   for (const b of w.buildings) {
     const max = BUILDINGS[b.type].hp;
     if (b.done && b.hp < max && w.tick - b.hurt > secs(REPAIR.delaySeconds)) b.hp = Math.min(max, b.hp + REPAIR.hpPerSecond / TICKS_PER_SECOND);
+    if (b.off && b.hp >= max / 2) b.off = false;
   }
   const mend = bonus(w).mend / TICKS_PER_SECOND;
   if (mend) for (const b of w.buildings) if (b.type === 'pylon' && b.done) b.hp = Math.min(BUILDINGS.pylon.hp, b.hp + mend);

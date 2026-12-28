@@ -1,3 +1,4 @@
+import { reserved } from './missions';
 import { SHIELD } from './data';
 import { buildingAt, canPlace } from './sim';
 import { stamp, type Building, type World } from './world';
@@ -76,7 +77,7 @@ export function validShield(w: World, points: number[]): boolean {
   const spot = (t: number) => !!pylonAt(w, t) || canPlace(w, 'pylon', t % w.size, Math.floor(t / w.size));
   return points.length > 0 && points.every(spot) && points.slice(1).every((p, i) => {
     return points[i] !== p && distance(w, points[i], p) <= SHIELD.maxSpan
-      && between(w, points[i], p).every((t) => !buildingAt(w, t % w.size, Math.floor(t / w.size)));
+      && between(w, points[i], p).every((t) => !buildingAt(w, t % w.size, Math.floor(t / w.size)) && !reserved(w, t));
   });
 }
 

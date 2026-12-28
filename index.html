@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine two minerals, blue cyrium and red emberite, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm with eleven kinds of creatures. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine two minerals, blue cyrium and red emberite, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive a swarm with eleven kinds of creatures. A six-mission story, Bring Them Down, leads from first landing to guiding a colony ship down. Endless, Ten Waves, Big Order and Weekly Map keep best scores, and an open map is there for free play. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -31,10 +31,11 @@
 
 <section id="goal">
   <button id="wave" aria-expanded="true" title="Show or hide the goal"><strong id="w-next"></strong><span id="w-now"></span></button>
-  <p id="w-mix"></p>
+  <div id="w-row"><p id="w-mix"></p><button id="w-call" title="Bring the next wave now">Call it now</button></div>
   <div id="g-head"><strong id="g-title"></strong><span id="g-count"></span></div>
   <div class="bar"><i id="g-bar"></i></div>
   <p id="g-hint"></p>
+  <button id="g-show">Show me</button>
 </section>
 
 <div id="toasts" role="status"></div>
@@ -45,6 +46,9 @@
 </aside>
 
 <footer id="dock">
+  <button id="comm" hidden aria-live="polite" title="Next">
+    <span id="c-face"></span><span><b id="c-who"></b> <i id="c-role"></i><span id="c-text"></span></span>
+  </button>
   <div id="panel">
     <strong id="p-title"></strong>
     <p id="p-text"></p>
@@ -67,13 +71,13 @@
         <button role="tab" data-tab="drones">Drones <span id="idle-n"></span></button>
         <button role="tab" data-tab="defense">Defense</button>
         <button role="tab" data-tab="production">Production</button>
-        <button role="tab" data-tab="belts">Belts and storage</button>
+        <button role="tab" data-tab="belts" id="tab-belts">Belts and storage</button>
       </div>
       <button id="remove">Remove<kbd>X</kbd></button>
       <button id="tree-open">Research <span id="tree-n"></span><kbd>T</kbd></button>
       <button id="swarm-open">Swarm<kbd>N</kbd></button>
       <button id="labels-on">Labels<kbd>L</kbd></button>
-      <button id="help-open">Controls<kbd>H</kbd></button>
+      <button id="menu-open">Menu<kbd>H</kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="drones">
       <button id="idle"><b>Idle drones</b><span>select</span><kbd>F</kbd></button>
@@ -99,6 +103,7 @@
       <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
       <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
       <button data-build="assembler"><b>Assembler</b><span></span><kbd>0</kbd></button>
+      <button data-build="workshop"><b>Workshop</b><span></span></button>
       <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="belts" hidden>
@@ -109,10 +114,10 @@
 </footer>
 
 <dialog id="help">
-  <h1>Swarmline prototype</h1>
+  <h1>Controls</h1>
   <dl id="keys"></dl>
   <p>Your game saves in this browser as you play.</p>
-  <div><button id="help-close">Back to game</button><button id="new-map">Start a new map</button></div>
+  <div><button id="help-close">Back</button></div>
 </dialog>
 
 <dialog id="research" aria-labelledby="r-title">
@@ -127,8 +132,25 @@
 
 <dialog id="end">
   <h1 id="end-title"></h1>
-  <p id="end-text"></p>
-  <div><button id="end-go">Keep playing</button><button id="end-same">Same map again</button><button id="end-new">New map</button></div>
+  <div id="end-text"></div>
+  <div id="end-goals"></div>
+  <div class="acts"><button id="end-next" class="main"></button><button id="end-go" class="main">Keep playing</button><button id="end-same"></button><button id="end-new">New map</button><button id="end-menu">Menu</button></div>
+</dialog>
+
+<dialog id="menu" aria-labelledby="menu-title">
+  <header><h1 id="menu-title">Swarmline</h1><button id="menu-go" class="main"></button><button id="menu-back" class="main">Back to game</button><button id="help-open">Controls</button></header>
+  <h2>Story: Bring Them Down</h2>
+  <div id="m-story" class="cards"></div>
+  <h2>More ways to play</h2>
+  <div id="m-modes" class="cards"></div>
+  <p>Games and best scores are kept in this browser.</p>
+</dialog>
+
+<dialog id="brief" aria-labelledby="brief-title">
+  <h1 id="brief-title"></h1>
+  <div id="brief-text"></div>
+  <div id="brief-goals"></div>
+  <div class="acts"><button id="brief-go" class="main"></button><button id="brief-new">Start again</button><button id="brief-back">Back</button></div>
 </dialog>
 
 <script type="module" src="/src/main.ts"></script>

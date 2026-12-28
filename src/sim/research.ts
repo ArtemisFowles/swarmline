@@ -1,4 +1,5 @@
 import { BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
+import { missionOf } from './missions';
 import type { Building, World } from './world';
 
 // Research. Labs eat items and turn them into points, which are not a physical thing: they are simply
@@ -71,8 +72,13 @@ export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
 ];
 export const UPGRADES = BRANCHES.flatMap((b) => b.upgrades);
 
+/** Early missions keep some buildings, belts and research for later. */
+export function allowed(w: World, what: BuildingType | 'belt'): boolean {
+  const only = missionOf(w)?.only;
+  return !only || only.includes(what) || (only.includes('lab') && UPGRADES.some((u) => u.unlocks === what));
+}
 /** Whether a type of building can be built yet. */
-export const unlocked = (w: World, type: BuildingType) => UPGRADES.every((u) => u.unlocks !== type || w.research.includes(u.id));
+export const unlocked = (w: World, type: BuildingType) => (type === 'workshop' ? !!missionOf(w)?.parts : allowed(w, type)) && UPGRADES.every((u) => u.unlocks !== type || w.research.includes(u.id));
 
 /** What a machine is making, or undefined if the building is not a machine. */
 export function recipeOf(b: { type: BuildingType; holds: Res }): Recipe | undefined {

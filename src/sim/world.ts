@@ -1,4 +1,5 @@
-import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type Res } from './data';
+import type { MissionId } from './missions';
+import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type PartType, type Res } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -15,10 +16,12 @@ export type Job =
   | { kind: 'clear'; depot: number; loaded: boolean }
   /** Mends a building with blue ore. When posted there, it stays and looks after everything around. */
   | { kind: 'repair'; building: number; post: boolean }
+  /** Carries a heavy load together with others. */
+  | { kind: 'haul'; item: number }
   | { kind: 'move'; x: number; y: number };
 
 export type DroneStatus =
-  | 'idle' | 'moving' | 'mining' | 'delivering' | 'building' | 'ferrying' | 'supplying' | 'standing-by' | 'storage-full' | 'no-ore' | 'repairing';
+  | 'idle' | 'moving' | 'mining' | 'delivering' | 'building' | 'ferrying' | 'supplying' | 'standing-by' | 'storage-full' | 'no-ore' | 'repairing' | 'hauling';
 
 export interface Drone {
   id: number;
@@ -57,6 +60,10 @@ export interface Building {
   /** Turret only: shots loaded, and how many of those are real ammo. */
   ammo: number;
   good: number;
+  /** Workshop: the part it is working on. */
+  part?: PartType;
+  /** Story machines: broken down until repaired. */
+  off?: boolean;
 }
 
 /** 0 right (+x), 1 down (+y), 2 left, 3 up. */
@@ -95,6 +102,8 @@ export interface Enemy {
   type?: EnemyType;
   /** The wave it belongs to. Creatures sent on demand belong to none. */
   wave?: number;
+  /** Part of an attack that a story mission set off. */
+  raid?: number;
   /** Raider: items eaten. Spitter: times it has spat. Brood mother: young laid. */
   count?: number;
   /** Burrower: ticks left underground. */
@@ -108,7 +117,32 @@ export interface Enemy {
   mark?: number;
 }
 
+/** Something heavy that drones carry together to a set place. `x` and `y` are its middle. */
+export interface Item { id: number; what: 'pod' | PartType; x: number; y: number; tx: number; ty: number; crew: number }
+
+export interface MissionState {
+  id: MissionId;
+  /** Drones allowed on top of what the buildings allow. */
+  cap: number;
+  items: Item[];
+  /** How many of the mission's special parts are finished. */
+  part: number;
+  /** Ticks the special machine has run for. */
+  ran: number;
+  /** Buildings destroyed so far. */
+  losses: number;
+  /** When things happened, by name. */
+  flags: Record<string, number>;
+}
+export type ModeId = 'endless' | 'rush' | 'order' | 'weekly';
+
 export interface World {
+  /** Set in story missions. */
+  mission?: MissionState;
+  /** Set in games that count for a best score. */
+  mode?: ModeId;
+  /** Everything machines have made, by item. */
+  tally?: Amounts;
   version: number;
   seed: number;
   tick: number;
@@ -256,7 +290,7 @@ export function centre(b: { type: BuildingType; x: number; y: number }): { x: nu
 type Rand = () => number;
 
 /** Grows a random patch of tiles outward from a point. */
-function blob(size: number, rand: Rand, cx: number, cy: number, count: number, ok: (i: number) => boolean, put: (i: number) => void): number {
+export function blob(size: number, rand: Rand, cx: number, cy: number, count: number, ok: (i: number) => boolean, put: (i: number) => void): number {
   const frontier = [[Math.round(cx), Math.round(cy)]];
   const seen = new Set<number>();
   let placed = 0;
@@ -303,21 +337,25 @@ function addRedPatches(w: World, scale = ORE_RICHNESS) {
   }
 }
 
-export function createWorld(seed: number): World {
-  const size = MAP_SIZE;
-  const rand = rng(seed);
-  const n = size * size;
+/** A map with nothing on it but the Core, given by its top-left tile. */
+export function bareWorld(seed: number, cx = MAP_SIZE / 2 - 1, cy = MAP_SIZE / 2 - 1): World {
+  const size = MAP_SIZE, n = size * size;
   const w: World = {
     version: WORLD_VERSION, seed, tick: 0, size, nextId: 1,
     rocks: new Array(n).fill(0), ore: new Array(n).fill(0), red: new Array(n).fill(0), oreMax: new Array(n).fill(0),
     buildings: [], drones: [], ...freshThreat(0), ...freshBelts(), mined: amounts(), made: 0, links: [], ...freshResearch(), objective: 0, finishedTick: null,
   };
-  const mid = size / 2;
-  const core = makeBuilding(w.nextId++, 'core', Math.floor(mid) - 1, Math.floor(mid) - 1);
+  const core = makeBuilding(w.nextId++, 'core', cx, cy);
   core.done = true;
   core.ore.blue = START_ORE;
   w.buildings.push(core);
-  const c = centre(core);
+  w.tally = amounts();
+  return w;
+}
+
+export function createWorld(seed: number, mode?: ModeId): World {
+  const w = bareWorld(seed), size = w.size, rand = rng(seed), c = centre(w.buildings[0]);
+  if (mode) w.mode = mode;
 
   const distToCore = (i: number) => Math.hypot((i % size) + 0.5 - c.x, Math.floor(i / size) + 0.5 - c.y);
 

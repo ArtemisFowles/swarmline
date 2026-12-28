@@ -283,7 +283,7 @@ export class Input {
     if (this.touch && this.selected.size) {
       // No right button on touch: with drones selected, tapping something useful is an order.
       const ore = w.ore[Math.floor(p.y) * w.size + Math.floor(p.x)] > 0;
-      if (ore || (b && b.type !== 'core')) { this.order(x, y); return; }
+      if (ore || this.loadAt(x, y) || (b && b.type !== 'core')) { this.order(x, y); return; }
     }
     if (drone !== null) {
       if (e.shiftKey) {
@@ -299,12 +299,17 @@ export class Input {
     this.belt = !b && t >= 0 && beltAt(w, t) ? t : null;
   }
 
+  /** A heavy load near a point on the screen. */
+  private loadAt(sx: number, sy: number) {
+    return this.world().mission?.items.find((i) => { const s = this.r.toScreen(i.x, i.y, 0.4); return Math.hypot(s.x - sx, s.y - sy) < 44; });
+  }
+
   private order(sx: number, sy: number) {
     if (!this.selected.size) return;
     const w = this.world(), p = this.r.groundAt(sx, sy), tx = Math.floor(p.x), ty = Math.floor(p.y);
     if (tx < 0 || ty < 0 || tx >= w.size || ty >= w.size) return;
-    const b = buildingAt(w, tx, ty), tile = ty * w.size + tx;
-    const target: Target = b ? { kind: 'building', id: b.id }
+    const b = buildingAt(w, tx, ty), tile = ty * w.size + tx, load = this.loadAt(sx, sy);
+    const target: Target = load ? { kind: 'item', id: load.id } : b ? { kind: 'building', id: b.id }
       : w.ore[tile] > 0 ? { kind: 'ore', tile } : { kind: 'ground', x: p.x, y: p.y };
     this.send({ type: 'order', drones: [...this.selected], target });
   }

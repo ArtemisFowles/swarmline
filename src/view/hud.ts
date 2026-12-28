@@ -1,9 +1,10 @@
 import { beltAt, destination } from '../sim/belts';
 import { inGoo, spawnPoint, waveAngles, waveMix } from '../sim/combat';
-import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, unlocked, type Tier } from '../sim/research';
+import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BASIC, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType, type EnemyType, type Res } from '../sim/data';
-import { OBJECTIVES } from '../sim/objectives';
+import { BASIC, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { missionOf, type Goal } from '../sim/missions';
+import { goalsOf } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, totalOre } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
@@ -16,7 +17,7 @@ const attr = (e: Element, k: string, v: boolean) => { if (e.getAttribute(k) !== 
 
 const STATUS: Record<DroneStatus, string> = {
   idle: 'idle', moving: 'moving', mining: 'mining', delivering: 'delivering', building: 'building',
-  ferrying: 'ferrying', supplying: 'bringing supplies', 'standing-by': 'standing by, nothing needed', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore', repairing: 'repairing',
+  ferrying: 'ferrying', supplying: 'bringing supplies', 'standing-by': 'standing by, nothing needed', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore', repairing: 'repairing', hauling: 'carrying',
 };
 
 const KEYS = {
@@ -75,6 +76,12 @@ function depotText(w: World, b: Building): string {
   const lost = have ? lostBySwitch(w, b, b.holds === 'blue' ? 'red' : 'blue') : 0;
   return `${have} of ${BUILDINGS.depot.storage[b.holds]} ${NOUN[b.holds]}. ` + (!have ? '' : lost
     ? `If you change it, ${lost} will be lost: storage elsewhere is too full.` : 'If you change it, drones move these to other storage.');
+}
+
+function shopText(b: Building): string {
+  if (!b.part) return 'It has made every part this mission needs.';
+  const list = PARTS[b.part].needs.map(([r, n]) => `${b.ore[r]} of ${n} ${NOUN[r]}`).join(', ');
+  return `${BUILDINGS[b.part].name}: ${b.timer ? 'putting it together.' : `${list}. Feed it by belt, or send drones to it.`}`;
 }
 
 export class Hud {
@@ -144,7 +151,9 @@ export class Hud {
       go.onclick = () => send(t);
       const row = el('div', 'do');
       row.append(keep, go);
-      card.append(img, text, row);
+      card.append(img, text);
+      // Story missions and scored games decide for themselves what comes.
+      if (!w.mission && !w.mode) card.append(row);
       return card;
     }));
     const dialog = $<HTMLDialogElement>('swarm');
@@ -162,6 +171,7 @@ export class Hud {
       cells.push(h);
     }
     for (const b of BRANCHES) {
+      if (missionOf(w) && !b.upgrades.some((u) => !u.unlocks || allowed(w, u.unlocks))) continue;
       cells.push(el('h2', '', b.name));
       for (const u of b.upgrades) {
         const why = blocked(w, u), e = el('button', `up ${why ?? 'ready'}`) as HTMLButtonElement;
@@ -210,6 +220,12 @@ export class Hud {
     attr($('drone'), 'aria-disabled', w.drones.length + core.queue >= cap);
 
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) b.hidden = !unlocked(w, b.dataset.build as BuildingType);
+    $('belt').hidden = !allowed(w, 'belt');
+    $('shield').hidden = !allowed(w, 'pylon');
+    $('tree-open').hidden = !allowed(w, 'lab');
+    document.querySelector<HTMLElement>('[data-tab=production]')!.hidden = !allowed(w, 'smelter');
+    text('tab-belts', allowed(w, 'belt') ? 'Belts and storage' : 'Storage');
+    if (this.tab === 'production' && !allowed(w, 'smelter')) this.tab = 'drones';
     for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) attr(t, 'aria-selected', t.dataset.tab === this.tab);
     for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) g.hidden = this.shut || g.dataset.group !== this.tab;
     $('build').classList.toggle('shut', this.shut);
@@ -250,45 +266,45 @@ export class Hud {
       e.hidden = !p || w.lost;
       if (!p) return;
       // On a phone, keep clear of the boxes along the top.
-      const top = innerWidth <= 620 ? Math.max($('goal').getBoundingClientRect().bottom, $('side').getBoundingClientRect().bottom) + 36 : $('top').offsetHeight + 40, bottom = innerHeight - $('build').offsetHeight - 56, side = 70;
+      const top = innerWidth <= 620 ? Math.max($('goal').getBoundingClientRect().bottom, $('side').getBoundingClientRect().bottom) + 36 : $('top').offsetHeight + 40, bottom = $('comm').hidden ? innerHeight - $('build').offsetHeight - 56 : $('comm').getBoundingClientRect().top - 30, side = 70;
       const v = this.r.toView(p.x - this.r.target.x, p.y - this.r.target.y);
       // Follow the direction out from the middle of the screen until it meets the edge.
       const cx = innerWidth / 2, cy = (top + bottom) / 2, len = Math.hypot(v.x, v.y) || 1, dx = v.x / len, dy = v.y / len;
       const reach = Math.min((cx - side) / Math.max(1e-3, Math.abs(dx)), (bottom - top) / 2 / Math.max(1e-3, Math.abs(dy)));
       const label = `Wave ${w.wave + 1}`;
       if (e.textContent !== label) e.textContent = label;
-      e.style.transform = `translate(${(cx + dx * reach).toFixed(1)}px,${(cy + dy * reach).toFixed(1)}px) translate(-50%,-50%)`;
+      const x = cx + dx * reach;
+      let y = cy + dy * reach;
+      // Slide down past the goal and the minimap instead of covering them.
+      for (const box of [$('goal'), $('side')]) {
+        const q = box.getBoundingClientRect(), half = e.offsetWidth / 2 + 14;
+        if (x + half > q.left && x - half < q.right && y - 30 < q.bottom) y = q.bottom + 32;
+      }
+      e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
       e.style.setProperty('--turn', `${Math.atan2(dy, dx)}rad`);
       // The arrow touches the edge of its tag, whichever way it points.
       e.style.setProperty('--far', `${(Math.min(e.offsetWidth / 2 / Math.max(1e-3, Math.abs(dx)), e.offsetHeight / 2 / Math.max(1e-3, Math.abs(dy))) + 10).toFixed(1)}px`);
     });
   }
 
-  /** Shown when the game is won or lost. */
-  ending(w: World) {
-    const s = Math.floor(w.tick / TICKS_PER_SECOND);
-    text('end-title', w.lost ? 'The Core is lost' : 'You held the line');
-    text('end-text', w.lost
-      ? `You beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'} and killed ${w.kills} in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}. Survive ${WAVES.goal} waves to win.`
-      : `All ${WAVES.goal} waves beaten, with ${w.kills} kills. The swarm keeps growing if you want to see how far you get.`);
-    $('end-go').hidden = w.lost;
-    const d = $<HTMLDialogElement>('end');
-    if (!d.open) d.showModal();
-  }
+  /** Where the current goal is, if it has a place. */
+  goalAt(w: World) { return (goalsOf(w)[w.objective] as Goal | undefined)?.at?.(w); }
 
   private goal(w: World) {
-    const o = OBJECTIVES[w.objective];
+    const o = goalsOf(w)[w.objective];
+    $('g-show').hidden = !this.goalAt(w);
     if (!o) {
       const s = Math.floor((w.finishedTick ?? 0) / TICKS_PER_SECOND);
       text('g-title', 'All goals complete');
       text('g-count', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-      text('g-hint', 'The waves keep coming and growing. Start a new map from Controls when you like.');
+      text('g-hint', 'The waves keep coming and growing. Start another game from the menu when you like.');
       $('g-bar').style.width = '100%';
       return;
     }
     const p = Math.min(o.goal, o.progress(w));
     text('g-title', o.title);
-    text('g-count', `${p}/${o.goal}`);
+    const time = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    text('g-count', o.show === 'time' ? `${time(p)} of ${time(o.goal)}` : o.show === 'percent' ? `${p}%` : `${p}/${o.goal}`);
     text('g-hint', (this.input.touch && o.touchHint) || o.hint);
     $('g-bar').style.width = `${(p / o.goal) * 100}%`;
   }
@@ -306,7 +322,7 @@ export class Hud {
     $('holds').hidden = !choices.length;
     $('holds-tab').hidden = !ghost || this.input.touch;
     for (const r of RESOURCES) { $(`holds-${r}`).hidden = !choices.includes(r); attr($(`holds-${r}`), 'aria-pressed', !!pick && (recipeOf(pick)?.to ?? pick.holds) === r); }
-    $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core';
+    $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
       const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
@@ -332,7 +348,7 @@ export class Hud {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
-        ? b.type === 'depot' ? depotText(w, b) : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
+        ? b.type === 'depot' ? depotText(w, b) : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? `${RESOURCES.reduce((n, r) => n + b.ore[r], 0)} items waiting. Points each: ${options(w, 'lab').map((r) => `${NOUN[r]} ${LAB.points[r]}`).join(', ')}.` : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
@@ -414,6 +430,9 @@ export class Hud {
     }
     for (const d of w.drones) dot(d.x, d.y, 0.6, '#ffc93c');
     for (const e of w.enemies) if (!e.under) dot(e.x, e.y, 0.7 * Math.max(0.8, ENEMIES[e.type ?? 'crawler'].size), '#c2f04a');
+    for (const i of w.mission?.items ?? []) dot(i.x, i.y, 1.1, '#4fdcff');
+    const at = this.goalAt(w);
+    if (at) { g.strokeStyle = '#4fdcff'; g.lineWidth = 1; g.beginPath(); g.arc(at.x, at.y, 3.2, 0, 7); g.stroke(); }
     for (const a of waveAngles(w, w.wave + 1)) {
       const p = spawnPoint(w, a);
       g.fillStyle = '#ffc93c';
@@ -437,6 +456,7 @@ export class Hud {
   /** Opening view: the Core, shifted toward the nearest ore so both are on screen. */
   openingView(w: World) {
     const c = centre(getCore(w));
+    // In a mission, lean toward the first thing to do.
     let best = c, bestD = Infinity;
     w.ore.forEach((o, i) => {
       if (o <= 0) return;

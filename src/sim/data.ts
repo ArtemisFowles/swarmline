@@ -33,7 +33,11 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | SpecialTurret;
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | SpecialTurret
+  /** Only in the story. */
+  | 'workshop' | PartType | 'station' | 'crystal';
+/** One-off machines, put together in a workshop and then carried into place. */
+export type PartType = 'drill' | 'resonator' | 'mast' | 'lens' | 'heart';
 /** Turrets that have to be researched. */
 export type SpecialTurret = 'mortar' | 'flame' | 'venom' | 'frost' | 'arc' | 'laser' | 'beacon';
 
@@ -85,7 +89,22 @@ export interface BuildingDef {
   makes?: Res[];
   /** Eats items for research points. */
   lab?: boolean;
+  /** A story machine. It breaks down instead of being destroyed, and runs again once it is half repaired. */
+  device?: boolean;
+  /** Part of the landscape: nothing attacks it. */
+  neutral?: boolean;
 }
+
+/** What each special part is made from, and how long the workshop takes once it has everything. `crew` drones carry it. */
+export const PARTS: Record<PartType, { needs: [Res, number][]; seconds: number; crew: number }> = {
+  drill: { needs: [['plate', 30], ['screw', 30], ['flux', 20]], seconds: 15, crew: 4 },
+  resonator: { needs: [['coil', 40], ['sprocket', 40], ['chem', 60]], seconds: 20, crew: 4 },
+  mast: { needs: [['plate', 40], ['sprocket', 20]], seconds: 15, crew: 4 },
+  lens: { needs: [['coil', 20], ['flux', 30]], seconds: 15, crew: 4 },
+  heart: { needs: [['cell', 30]], seconds: 20, crew: 4 },
+};
+/** Heavy loads move at this many tiles a second. */
+export const HAUL_SPEED = 1.5;
 
 const NONE = amounts();
 /** Machines keep a little of everything they work with. */
@@ -135,6 +154,15 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   beacon: { name: 'Marking beacon', w: 1, h: 1, cost: amounts({ blue: 40, red: 10, plate: 10 }), storage: NONE, droneCap: 0, hp: 160, buildable: true,
     blurb: 'Marks everything around it. Marked creatures take 50% more damage from everything.',
     turret: { kind: 'beacon', feeds: ['cell'], range: 8, damage: 0, shotsPerSecond: 0.5, shotsPerOre: 10, maxShots: 20 } },
+  workshop: { name: 'Workshop', w: 3, h: 3, cost: amounts({ blue: 60, plate: 10 }), storage: BUFFER, droneCap: 0, hp: 400, buildable: true,
+    blurb: 'Puts together the special part for this mission. Bring the items by belt, or send drones to it.' },
+  drill: { name: 'Drill', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'Cuts through bedrock, very loudly.' },
+  resonator: { name: 'Resonator', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'Hums back at the crystal. Mining nearby drowns it out.' },
+  mast: { name: 'Beacon mast', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'The first piece of the landing beacon.' },
+  lens: { name: 'Beacon lens', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'The second piece of the landing beacon.' },
+  heart: { name: 'Beacon heart', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'The last piece of the landing beacon.' },
+  station: { name: 'Survey station', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, neutral: true, blurb: 'Left behind by Dr Roe’s survey team.' },
+  crystal: { name: 'Singing crystal', w: 3, h: 3, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, neutral: true, blurb: 'Far too big to mine. It hums.' },
 };
 
 /** Multiplies the ore in every tile on the map. */
@@ -262,7 +290,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, smelter: 6, factory: 6, assembler: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60 } satisfies Record<BuildingType, number>,
+  reluctance: { turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, smelter: 6, factory: 6, assembler: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,

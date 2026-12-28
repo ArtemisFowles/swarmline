@@ -3,7 +3,11 @@
 A base-building defense game on a grid. Harvest ore, turn it into buildings and ammunition, and hold off the swarm.
 You start by moving small loads around by hand and end up running a huge automated machine.
 
-This is an early prototype: steps 1 to 4 of the roadmap. Survive 10 waves to win.
+This is an early prototype. It has:
+
+- **A story in six missions, Bring Them Down**, from first landing to guiding a colony ship down. Each has its own map, special goals and three stars.
+- **Four scored games**: Endless, Ten Waves, Big Order and Weekly Map. Best scores stay on your device.
+- **Open map**: free play against 10 waves and beyond, choosing which creatures come.
 
 ## Play it
 
@@ -29,9 +33,12 @@ npm run dev
 | `src/sim/belts.ts` | Conveyor belts |
 | `src/sim/research.ts` | Upgrades, what they change, and production rates |
 | `src/sim/shields.ts` | Shield walls between pylons |
-| `src/sim/objectives.ts` | The goals shown to the player |
+| `src/sim/objectives.ts` | The goals of the open map and the scored games |
+| `src/sim/missions.ts` | **The story missions**: maps, waves, goals and everything people say. `TOUGH` sets how hard each one is |
+| `src/sim/story.ts` | Runs a mission: special machines, heavy loads, who speaks when |
+| `src/progress.ts` | Stars and best scores kept on the device |
 | `src/view/` | 3D drawing, mouse and touch input, on-screen panels |
-| `tests/` | Rules tests, including scripted players that check the balance on 10 maps |
+| `tests/` | Rules tests, including scripted players that check the balance on 10 maps and play every mission to the end |
 
 - The player changes the world only through `command()`. Time changes it only through `step()`.
 - The world is plain JSON, so saving is `JSON.stringify`.

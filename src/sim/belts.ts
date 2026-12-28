@@ -1,5 +1,5 @@
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, inputsOf, intake, loadTurret, oreType, passesUnder, space } from './sim';
+import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, inputsOf, intake, loadTurret, oreType, partNeed, passesUnder, space } from './sim';
 import { bonus } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
@@ -189,6 +189,8 @@ function deliver(w: World, b: Building, r: Res): boolean {
   if (space(b, r) > 0) { b.ore[r]++; return true; }
   if (intake(b, r) > 0 || leftover(b, r)) { b.ore[r]++; return true; }
   if (feeds(b, r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
+  // A workshop keeps whatever is still on its way, so the next part never waits behind the last one's items.
+  if (b.type === 'workshop' && b.done) { b.ore[r]++; return true; }
   return false;
 }
 
@@ -199,7 +201,8 @@ function deliver(w: World, b: Building, r: Res): boolean {
  */
 function supply(w: World, n: Net, route: Route, r: Res): number {
   const end = route.ends.length === 1 ? getBuilding(w, route.ends[0])! : undefined;
-  if (!end || !BUILDINGS[end.type].makes || inputsOf(end).length < 2 || !inputsOf(end).includes(r)) return 0;
+  const shop = end?.type === 'workshop';
+  if (!end || !(BUILDINGS[end.type].makes || shop) || (!shop && inputsOf(end).length < 2) || !inputsOf(end).includes(r)) return 0;
   if (n.coming.tick !== w.tick) {
     n.coming = { tick: w.tick, to: new Map() };
     for (const b of n.order) for (const id of n.route.get(b)!.ends) {
@@ -209,6 +212,7 @@ function supply(w: World, n: Net, route: Route, r: Res): number {
     }
   }
   const have = end.ore[r] + (n.coming.to.get(end.id)?.[r] ?? 0);
+  if (shop) return have >= partNeed(end, r) ? Infinity : have / partNeed(end, r);
   return have >= BUILDINGS[end.type].storage[r] ? Infinity : have;
 }
 function sent(n: Net, route: Route, r: Res) {
@@ -253,7 +257,7 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (w: World, b: Building, r: Res) => (BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1);
+const receives = (w: World, b: Building, r: Res) => (BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done);
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {

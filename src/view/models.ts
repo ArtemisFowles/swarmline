@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingType, Res } from '../sim/data';
+import { crystalMaterial, crystals } from './land';
 import { Kit, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, vault, type Light, type Paint } from './kit';
 
 // Every building, belt piece, item and drone. Models are centred on their footprint and stand on y = 0.
@@ -440,6 +441,110 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const [x, z] of CORNERS) k.add(block(0.3, 0.58, 0.3, 0.08, 0.05), 'slate', x * 0.68, 0.08, z * 0.68).light(box(0.15, 0.03, 0.15), 'violet', x * 0.68, 0.67, z * 0.68);
     return k.done();
   },
+  /** An open hall: a round table in the middle, and a crane that reaches over it. */
+  workshop() {
+    const k = new Kit();
+    pad(k, 3, 3);
+    k.add(block(2.7, 0.14, 2.7, 0.3, 0.03), 'slate', 0, 0.08);
+    k.add(block(2.5, 0.95, 0.6, 0.2, 0.12, 0.04), 'white', 0, 0.2, -0.95);
+    for (const s of [-1, 1]) {
+      k.add(block(0.55, 0.75, 1.5, 0.16, 0.1, 0.04), 'white', s * 1, 0.2, 0.05).add(block(0.4, 0.07, 1.2, 0.08, 0.02), 'amber', s * 1, 0.94, 0.05);
+      k.put(s * 0.74, 0.24, 0.1, (-s * PI) / 2, () => gate(k, 0.8, 0.5));
+      windows(k, s * 1.27, 0.55, 0.05, 5, 0.2, 0.14, (s * PI) / 2);
+      lamp(k, s * 1.32, 1.32);
+      crate(k, s * 1.05, 0.2, 1.05, 0.26, s < 0 ? 'blue' : 'amber', s * 0.3);
+      fan(k, s * 0.8, 1.14, -0.95, 0.17);
+    }
+    vent(k, 0, 1.14, -0.95, 0.6, 0.3);
+    k.name('sign', box(0.8, 0.16, 0.05), M.plate, 0, 0.92, -0.63);
+    k.add(tube(0.52, 0.6, 0.16, 20), 'slate', 0, 0.2, 0.35).add(hoop(0.52, 0.035), 'amber', 0, 0.36, 0.35).name('glow', tube(0.44, 0.44, 0.02), M.glow, 0, 0.37, 0.35);
+    k.move({ how: 'spin', rate: 1.3 }, 0, 0.38, 0.35, (o) => o.add(block(0.4, 0.22, 0.4, 0.1, 0.06), 'steel').add(tube(0.1, 0.14, 0.2), 'amber', 0, 0.2, 0));
+    k.add(block(0.24, 1.3, 0.24, 0.05, 0.04), 'slate', 0, 0.95, -0.75).light(box(0.1, 0.1, 0.02), 'amber', 0, 2.05, -0.62);
+    k.move({ how: 'sweep', rate: 1.2, far: 0.5 }, 0, 2.2, -0.75, (o) => o.add(block(0.18, 0.14, 1.5, 0.04, 0.03), 'amber', 0, 0, 0.6).add(tube(0.02, 0.02, 0.7, 6), 'dark', 0, -0.68, 1.1).add(block(0.2, 0.12, 0.2, 0.05, 0.03), 'slate', 0, -0.76, 1.1));
+    stripes(k, 0, 0.225, 1.2, 1.4, 0.1);
+    antenna(k, 1.0, 1.0, -0.4, 0.4);
+    return k.done();
+  },
+  drill() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.7, 0.3, 1.7, 0.3, 0.08), 'slate', 0, 0.08);
+    for (const [x, z] of CORNERS) k.add(block(0.26, 1.5, 0.26, 0.06, 0.05), 'white', x * 0.62, 0.3, z * 0.62).add(block(0.3, 0.1, 0.3, 0.07, 0.03), 'amber', x * 0.62, 1.78, z * 0.62);
+    k.add(block(1.5, 0.26, 1.5, 0.24, 0.07), 'white', 0, 1.5).add(tube(0.4, 0.46, 0.4, 16), 'slate', 0, 1.74).add(tube(0.3, 0.36, 0.14, 16), 'amber', 0, 2.12).name('glow', tube(0.26, 0.26, 0.03), M.glow, 0, 2.25, 0);
+    k.move({ how: 'spin', rate: 9 }, 0, 0.1, 0, (o) => {
+      o.add(tube(0.36, 0.04, 1.4, 12), 'steel');
+      for (let i = 0; i < 6; i++) o.add(new THREE.TorusGeometry(0.12 + i * 0.05, 0.035, 5, 14, PI * 1.5).rotateX(PI / 2 + 0.2), 'dark', 0, 0.2 + i * 0.2, 0, [0, i * 1.3, 0], false);
+    });
+    for (const a of SIDES) k.put(0, 0, 0, a, () => { k.light(box(0.4, 0.07, 0.03), 'amber', 0, 1.64, 0.76); stripes(k, 0, 0.39, 0.7, 0.9, 0.09); });
+    antenna(k, 0.62, 1.88, -0.62, 0.35);
+    return k.done();
+  },
+  /** Two tall prongs with rings of light between them. */
+  resonator() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(tube(0.75, 0.86, 0.34, 20), 'slate', 0, 0.08).add(tube(0.62, 0.7, 0.16, 20), 'white', 0, 0.42).add(hoop(0.66, 0.04), 'amber', 0, 0.44);
+    for (const s of [-1, 1]) k.add(block(0.24, 2.1, 0.4, 0.08, 0.08, 0.02), 'white', s * 0.46, 0.5).add(block(0.28, 0.12, 0.44, 0.08, 0.03), 'violet', s * 0.46, 2.3).add(block(0.28, 0.12, 0.44, 0.08, 0.03), 'slate', s * 0.46, 1.2).light(box(0.03, 1.5, 0.12), 'violet', s * 0.33, 1.5, 0);
+    k.move({ how: 'pump', rate: 0.5, far: 0.7 }, 0, 0.9, 0, (o) => { for (const y of [0, 0.35, 0.7]) o.light(hoop(0.27 - y * 0.12, 0.025), 'ice', 0, y, 0); });
+    k.move({ how: 'spin', rate: 2.4 }, 0, 1.2, 0, (o) => o.add(new THREE.OctahedronGeometry(0.2).scale(0.8, 1.6, 0.8), 'ice'));
+    for (const [x, z] of CORNERS) lamp(k, x * 0.82, z * 0.82, 'violet');
+    return k.done();
+  },
+  mast() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.5, 0.4, 1.5, 0.3, 0.08, 0.05), 'white', 0, 0.08).add(block(0.8, 0.2, 0.8, 0.2, 0.05), 'slate', 0, 0.46);
+    for (const [x, z] of CORNERS) k.add(pipe(0.045, [x * 0.32, 0.6, z * 0.32], [x * 0.2, 1.9, z * 0.2], [x * 0.07, 3.1, z * 0.07]), 'white').add(pipe(0.03, [x * 0.66, 0.4, z * 0.66], [x * 0.3, 1.3, z * 0.3]), 'amber');
+    for (const [y, r] of [[1.1, 0.5], [1.7, 0.4], [2.3, 0.3], [2.8, 0.2]]) k.add(block(r, 0.07, r, 0.05, 0.02), y > 2 ? 'amber' : 'slate', 0, y);
+    k.name('glow', new THREE.IcosahedronGeometry(0.2, 1), M.glow, 0, 3.3, 0).add(tube(0.12, 0.16, 0.14), 'slate', 0, 3.06);
+    k.move({ how: 'spin', rate: 2 }, 0, 3.3, 0, (o) => { for (const s of [-1, 1]) o.add(block(0.06, 0.34, 0.24, 0.02, 0.02), 'white', s * 0.3, -0.17, 0); });
+    for (const a of SIDES) k.put(0, 0, 0, a, () => k.light(box(0.4, 0.06, 0.03), 'amber', 0, 0.3, 0.74));
+    return k.done();
+  },
+  lens() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.6, 0.4, 1.6, 0.4, 0.08, 0.05), 'white', 0, 0.08).add(tube(0.5, 0.62, 0.24, 18), 'slate', 0, 0.46);
+    for (const s of [-1, 1]) k.add(block(0.18, 1.15, 0.36, 0.06, 0.06), 'slate', s * 0.8, 0.4);
+    k.put(0, 1.35, 0, 0, () => k.add(new THREE.TorusGeometry(0.66, 0.09, 8, 26), 'amber', 0, 0, 0, [-0.7, 0, 0]).add(new THREE.SphereGeometry(0.6, 18, 10).scale(1, 1, 0.28), 'glass', 0, 0, 0, [-0.7, 0, 0]));
+    k.name('glow', new THREE.SphereGeometry(0.32, 14, 8).scale(1, 1, 0.65), M.glow, 0, 1.4, 0.06, [-0.7, 0, 0]);
+    k.move({ how: 'spin', rate: 1.5 }, 0, 0.74, 0, (o) => { for (const a of SIDES) o.light(box(0.2, 0.05, 0.05), 'pink', Math.sin(a) * 0.5, 0, Math.cos(a) * 0.5, [0, a, 0]); });
+    for (const [x, z] of CORNERS) lamp(k, x * 0.84, z * 0.84, 'pink');
+    return k.done();
+  },
+  heart() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(tube(0.8, 0.9, 0.36, 20), 'slate', 0, 0.08);
+    for (const a of SIDES) k.put(0, 0, 0, a + PI / 4, () => k.add(block(0.2, 1.35, 0.3, 0.06, 0.06), 'white', 0, 0.3, 0.66).add(block(0.24, 0.12, 0.5, 0.06, 0.03), 'amber', 0, 1.6, 0.56).add(pipe(0.045, [0, 1.1, 0.6], [0, 1.0, 0.42], [0, 0.9, 0.3]), 'steel'));
+    k.add(tube(0.36, 0.44, 0.2, 16), 'white', 0, 0.42).add(new THREE.SphereGeometry(0.4, 16, 12), 'teal', 0, 1.05).name('glow', hoop(0.52, 0.05), M.glow, 0, 1.05, 0);
+    k.move({ how: 'spin', rate: 3 }, 0, 1.05, 0, (o) => { for (let i = 0; i < 4; i++) o.light(box(0.12, 0.12, 0.05), 'teal', Math.sin((i * PI) / 2) * 0.56, 0, Math.cos((i * PI) / 2) * 0.56, [0, (i * PI) / 2, 0]); });
+    return k.done();
+  },
+  /** Old and half buried: rust, a broken mast, one light still on. */
+  station() {
+    const k = new Kit();
+    k.add(block(1.5, 0.75, 1.1, 0.3, 0.2, 0.06), 'shade', -0.1, -0.06, 0, [0.05, 0.2, 0.06]).add(block(1.56, 0.12, 1.16, 0.3, 0.02), 'orange', -0.1, 0.2, 0, [0.05, 0.2, 0.06]);
+    k.add(block(0.5, 0.5, 0.5, 0.1, 0.06), 'steel', 0.68, -0.04, 0.45, [0, 0.6, 0.2]).add(dome(0.36, 0.6, 12), 'glass', -0.25, 0.62, -0.05);
+    k.add(tube(0.03, 0.045, 1.1, 6), 'dark', 0.45, 0.6, -0.2, [0, 0, -0.45]).light(new THREE.IcosahedronGeometry(0.07, 1), 'green', 0.92, 1.6, -0.2);
+    crate(k, -0.7, 0, 0.72, 0.28, 'orange', 0.5);
+    crate(k, 0.1, 0, 0.8, 0.2, 'slate', 0.2);
+    return k.done();
+  },
+  /** A giant cluster of the blue mineral. */
+  crystal() {
+    const g = new THREE.Group(), m = crystalMaterial('blue'), geo = crystals('blue');
+    m.emissive.set('#3a3ad0');
+    for (const [x, z, s, t] of [[0, 0, 4.6, 0], [0.7, 0.55, 2.6, 2], [-0.75, 0.5, 2.9, 4], [0.45, -0.75, 2.4, 1], [-0.6, -0.65, 2.1, 5]]) {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(x, 0, z);
+      o.rotation.y = t;
+      o.scale.setScalar(s);
+      o.castShadow = o.receiveShadow = true;
+      g.add(o);
+    }
+    return g;
+  },
   factory() {
     const k = new Kit();
     pad(k, 3, 2);
@@ -471,6 +576,25 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
   },
 };
 
+/** What several drones carry together, and the ship at the end of the story. */
+export function podModel(): THREE.Group {
+  const k = new Kit();
+  k.add(block(0.95, 0.5, 0.95, 0.24, 0.14, 0.05), 'white', 0, 0.1).add(block(1, 0.14, 1, 0.26, 0.03), 'slate', 0, 0.06).add(block(0.98, 0.09, 0.98, 0.25, 0.02), 'amber', 0, 0.3);
+  k.add(dome(0.27, 0.7, 14), 'glass', 0, 0.6).add(tube(0.05, 0.07, 0.12, 8), 'slate', 0, 0.76);
+  for (const a of SIDES) k.put(0, 0, 0, a, () => k.light(box(0.3, 0.07, 0.03), 'cyan', 0, 0.47, 0.455).add(pipe(0.022, [0.42, 0.5, 0.42], [0.2, 0.78, 0.2], [0, 0.9, 0]), 'dark', 0, 0, 0, flat3, false));
+  return k.done();
+}
+export function shipModel(): THREE.Group {
+  const k = new Kit();
+  k.add(block(6, 2.2, 13, 1.8, 0.9, 0.3), 'white', 0, 0).add(block(6.3, 0.5, 13.3, 1.9, 0.1), 'slate', 0, 0.3).add(block(3.4, 1.3, 6.5, 0.9, 0.5, 0.2), 'shade', 0, 2.1, -0.6).add(block(2.2, 0.8, 2.4, 0.6, 0.3), 'glass', 0, 3.2, 1.4);
+  for (const x of [-1, 1]) {
+    k.add(block(0.5, 0.35, 11, 0.2, 0.1), 'amber', x * 3, 1, 0);
+    for (const z of [-4, 0, 4]) k.add(tube(0.8, 1.05, 1.1), 'slate', x * 3.6, -0.5, z).light(tube(0.75, 0.55, 0.3), 'fire', x * 3.6, -0.75, z);
+    for (let i = 0; i < 9; i++) k.light(box(0.05, 0.22, 0.5), i % 3 ? 'cyan' : 'amber', x * 2.95, 1.7, i * 1.1 - 4.4);
+  }
+  return k.done();
+}
+
 const built = new Map<BuildingType, THREE.Group>();
 /** A copy of a model. Copies share their shapes, so a hundred turrets cost little more memory than one. */
 export function model(type: BuildingType): THREE.Group {
@@ -480,7 +604,7 @@ export function model(type: BuildingType): THREE.Group {
 }
 /** Where smoke comes out while a building works. */
 export const SMOKE: Partial<Record<BuildingType, [number, number, number][]>> = {
-  assembler: [[0.5, 1.85, -0.72], [1.02, 1.85, -0.72]], smelter: [[-0.45, 1.7, -0.55], [0.45, 1.7, -0.55]], factory: [[0.85, 1.65, -0.35]],
+  assembler: [[0.5, 1.85, -0.72], [1.02, 1.85, -0.72]], smelter: [[-0.45, 1.7, -0.55], [0.45, 1.7, -0.55]], factory: [[0.85, 1.65, -0.35]], drill: [[0.4, 0.3, 0.5], [-0.5, 0.3, 0.4]], workshop: [[0.8, 1.3, -0.95]],
 };
 
 /**

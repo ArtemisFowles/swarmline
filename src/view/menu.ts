@@ -1,0 +1,190 @@
+import { nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
+import { ORDER } from '../sim/objectives';
+import { NOUN, TICKS_PER_SECOND, WAVES } from '../sim/data';
+import { MISSIONS, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
+import type { ModeId, World } from '../sim/world';
+
+// The menu, the briefing before a game, the screen after it, and what people say during it.
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+/** Each kind of game keeps its own saved game under this name. */
+export type Slot = 'open' | ModeId | MissionId;
+
+export const clock = (ticks: number) => { const s = Math.floor(ticks / TICKS_PER_SECOND); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const el = (tag: string, cls = '', txt = '') => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
+const beaten = (n: number) => `${n} ${n === 1 ? 'wave' : 'waves'} beaten`;
+
+const MODES: { id: ModeId; name: string; about: string; more: string }[] = [
+  { id: 'endless', name: 'Endless', about: 'Last as many waves as you can.', more: 'Every wave is bigger than the one before, and it never stops. Your score is the number of waves you beat before the Core falls.' },
+  { id: 'rush', name: 'Ten Waves', about: `Beat ${WAVES.goal} waves in the shortest time.`, more: 'You can call the next wave whenever you like. The sooner you do, the better your time, and the more of them you face at once.' },
+  { id: 'order', name: 'Big Order', about: `Make ${ORDER.count} ${NOUN[ORDER.res]} in the shortest time.`, more: 'Power cells sit at the end of the longest production chain: smelters, then coils and sprockets, then cells. The swarm still comes.' },
+  { id: 'weekly', name: 'Weekly Map', about: 'The same map for everyone, until Monday.', more: 'Everyone who plays this week gets this map, these creatures and these waves. Your score is the number of waves you beat.' },
+];
+const WHO: Record<Speaker, { name: string; role: string; face: string }> = {
+  tarr: { name: 'Tarr', role: 'Engineer, Long Patience', face: '<circle cx="24" cy="21" r="10"/><path d="M6 46c1-11 8-15 18-15s17 4 18 15z"/><path d="M12 22a12 12 0 0 1 24 0" fill="none" stroke="currentColor" stroke-width="3"/><rect x="9" y="19" width="6" height="9" rx="2"/><path d="M12 28c1 4 4 6 8 6" fill="none" stroke="currentColor" stroke-width="2.5"/>' },
+  quill: { name: 'Quill', role: 'Mind of the Core', face: '<path d="M24 5l17 10v18L24 43 7 33V15z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M12 24c6-9 18-9 24 0-6 9-18 9-24 0z"/><circle cx="24" cy="24" r="4" fill="var(--panel)"/>' },
+  roe: { name: 'Dr Roe', role: 'Old recording', face: '<path d="M6 24h5l3-9 5 20 5-28 5 32 5-22 3 7h5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>' },
+};
+function face(who: Speaker) {
+  const e = el('span', `face ${who}`);
+  e.innerHTML = `<svg viewBox="0 0 48 48" width="48" height="48" fill="currentColor" aria-hidden="true">${WHO[who].face}</svg>`;
+  return e;
+}
+function talk(lines: Line[]) {
+  return lines.map((l) => {
+    const row = el('div', 'line'), words = el('p');
+    words.append(el('b', l.who, WHO[l.who].name), ` ${l.text}`);
+    row.append(face(l.who), words);
+    return row;
+  });
+}
+function stars(n: number) {
+  const e = el('span', 'stars');
+  e.setAttribute('role', 'img');
+  e.setAttribute('aria-label', `${n} of 3 stars`);
+  for (let i = 0; i < 3; i++) e.append(el('i', i < n ? 'on' : ''));
+  return e;
+}
+
+export interface Actions {
+  /** The saved game of that kind, if one is under way. */
+  saved: (s: Slot) => World | null;
+  resume: (s: Slot) => void;
+  begin: (s: Slot) => void;
+  close: () => void;
+  slot: () => Slot | null;
+}
+
+export class Menu {
+  constructor(private progress: Progress, private act: Actions) {
+    const menu = $<HTMLDialogElement>('menu'), brief = $<HTMLDialogElement>('brief');
+    $('menu-back').onclick = () => act.close();
+    $('brief-back').onclick = () => brief.close();
+    // There is nothing behind the menu until a game has been chosen.
+    menu.addEventListener('cancel', (e) => { if (!act.slot()) e.preventDefault(); });
+    menu.addEventListener('close', () => { if (!act.slot()) this.open(); });
+    $('comm').onclick = () => this.next();
+  }
+
+  open() {
+    const p = this.progress, first = nextMission(p), slot = this.act.slot();
+    $('menu-back').hidden = !slot;
+    const last = $('menu-go');
+    last.hidden = !!slot;
+    if (!slot) {
+      const s = this.last();
+      last.textContent = s ? `Continue ${this.name(s)}` : first === MISSIONS[0] ? 'Start the story' : first ? `Next: ${first.name}` : 'Continue';
+      last.hidden = !s && !first;
+      last.onclick = () => (s ? this.act.resume(s) : this.brief(first!.id));
+    }
+    const card = (id: Slot, title: string, about: string, note: string, extra?: HTMLElement) => {
+      const b = el('button', 'card') as HTMLButtonElement, head = el('b', '', title), w = this.act.saved(id);
+      b.append(head, el('span', '', about));
+      const foot = el('i');
+      if (extra) foot.append(extra);
+      foot.append(w ? `Under way, ${clock(w.tick)}` : note);
+      if (w) b.classList.add('going');
+      b.append(foot);
+      b.onclick = () => this.brief(id);
+      return b;
+    };
+    $('m-story').replaceChildren(...MISSIONS.map((m, k) => {
+      const n = starsOf(p, m.id), b = card(m.id, `${k + 1}. ${m.name}`, m.about, n ? `Best ${clock(p.missions[m.id]!.time)}` : `About ${m.minutes} minutes`, stars(n));
+      if (m === first) b.classList.add('next');
+      return b;
+    }));
+    $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')),
+      card('open', 'Open map', 'Free play. Choose which creatures come, and try each one out.', 'No score kept'));
+    const d = $<HTMLDialogElement>('menu');
+    if (!d.open) d.showModal();
+  }
+
+  /** The game played last, if it is still under way. */
+  last(): Slot | null {
+    try {
+      const s = localStorage.getItem('swarmline-last') as Slot | null;
+      return s && this.act.saved(s) ? s : this.act.saved('open') ? 'open' : null;
+    } catch { return null; }
+  }
+  name(s: Slot) { return s === 'open' ? 'open map' : [...MISSIONS, ...MODES].find((m) => m.id === s)!.name; }
+  private best(id: ModeId): string {
+    const b = this.progress.best[id];
+    if (!b || (id === 'weekly' && b.seed !== weekSeed(Date.now()))) return '';
+    return `Best: ${onClock(id) ? clock(b.score) : beaten(b.score)}`;
+  }
+
+  brief(id: Slot) {
+    const m = MISSIONS.find((o) => o.id === id), mode = MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
+    $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
+    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a new map, with ${WAVES.goal} waves to survive. Every map is different. You can carry on for as long as you like afterwards.`)]),
+      ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : []));
+    $('brief-goals').replaceChildren(...(m ? this.bonus(m.id, this.progress.missions[m.id]?.got ?? []) : []));
+    const go = $('brief-go'), fresh = $('brief-new');
+    go.textContent = w ? `Continue from ${clock(w.tick)}` : m ? 'Begin mission' : 'Start';
+    go.onclick = () => (w ? this.act.resume(id) : this.act.begin(id));
+    fresh.hidden = !w;
+    fresh.textContent = id === 'open' ? 'New map' : 'Start again';
+    fresh.onclick = () => this.act.begin(id);
+    if (!d.open) d.showModal();
+    d.scrollTop = 0;
+    go.focus();
+  }
+  private bonus(id: MissionId, got: boolean[]) {
+    return [el('h2', '', 'Extra stars'), ...MISSIONS.find((m) => m.id === id)!.bonus.map((b, k) => { const e = el('p', `extra${got[k] ? ' got' : ''}`); e.append(el('i', got[k] ? 'on' : ''), b.title); return e; })];
+  }
+
+  /** Shown when a game is won or lost. */
+  ending(w: World, better: boolean) {
+    const m = missionOf(w), won = !w.lost, mode = MODES.find((o) => o.id === w.mode), k = m ? MISSIONS.indexOf(m) : -1, time = clock(w.tick), d = $<HTMLDialogElement>('end');
+    this.hush();
+    const says: Element[] = [], add = (t: string, cls = '') => says.push(el('p', cls, t));
+    let title = won ? 'You held the line' : 'The Core is lost';
+    if (m) {
+      if (won) { title = m.name; says.push(...talk(m.end)); add(`Finished in ${time}, with ${w.kills} kills.`); }
+      else add(`${m.name} ended after ${time}. Try more turrets on the side the next wave comes from, and a depot close to them.`);
+    } else if (mode && onClock(mode.id)) {
+      if (won) { title = time; add(mode.id === 'rush' ? `${WAVES.goal} waves beaten, with ${w.kills} kills.` : `${ORDER.count} ${NOUN[ORDER.res]} made.`); }
+      else add(`You lasted ${time} and beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'}.`);
+    } else if (mode) { title = beaten(w.cleared); add(`The Core fell after ${time}, with ${w.kills} kills.`); }
+    else if (won) add(`All ${WAVES.goal} waves beaten, with ${w.kills} kills. The swarm keeps growing if you want to see how far you get.`);
+    else add(`You beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'} and killed ${w.kills} in ${time}. Survive ${WAVES.goal} waves to win.`);
+    if (mode && (won || !onClock(mode.id))) add(better ? 'A new best on this device' : this.best(mode.id), 'best');
+    $('end-title').textContent = title;
+    $('end-text').replaceChildren(...says);
+    const got = m && won ? m.bonus.map((b) => b.test(w)) : [];
+    $('end-goals').replaceChildren(...(m && won ? [stars(1 + got.filter(Boolean).length), ...this.bonus(m.id, got).slice(1)] : []));
+    const next = $('end-next'), follow = MISSIONS[k + 1];
+    next.hidden = !m || !won;
+    next.textContent = follow ? `Next: ${follow.name}` : 'Play endless';
+    next.onclick = () => { this.open(); this.brief(follow?.id ?? 'endless'); d.close(); };
+    $('end-go').hidden = !won || !!m || !!mode;
+    $('end-same').textContent = m || mode ? (won ? 'Play again' : 'Try again') : 'Same map again';
+    $('end-new').hidden = !!m || !!mode;
+    if (!d.open) d.showModal();
+    d.scrollTop = 0;
+  }
+
+  // ---- What people say while you play ----
+
+  private queue: Line[] = [];
+  private left = 0;
+  say(lines: Line[]) {
+    this.queue.push(...lines);
+    if ($('comm').hidden) this.next();
+  }
+  next() {
+    const l = this.queue.shift(), box = $('comm');
+    box.hidden = !l;
+    if (!l) return;
+    // Long enough to read at an easy pace.
+    this.left = 3 + l.text.length / 14;
+    $('c-face').replaceChildren(face(l.who));
+    $('c-who').textContent = WHO[l.who].name;
+    $('c-who').className = l.who;
+    $('c-role').textContent = WHO[l.who].role;
+    $('c-text').textContent = l.text;
+  }
+  /** Counts in real seconds, whatever the game speed, and waits while the game is paused. */
+  update(dt: number) { if (!$('comm').hidden && (this.left -= dt) <= 0) this.next(); }
+  hush() { this.queue = []; $('comm').hidden = true; }
+}

@@ -2,44 +2,80 @@ import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type BuildingType, type SpecialTurret } from './sim/data';
 import { UPGRADES } from './sim/research';
-import { OBJECTIVES } from './sim/objectives';
+import { goalsOf } from './sim/objectives';
+import { MISSIONS, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
-import { createWorld, migrate, type World } from './sim/world';
+import { loadProgress, onClock, record, weekSeed } from './progress';
+import { createWorld, migrate, type ModeId, type World } from './sim/world';
 import { $, Hud } from './view/hud';
 import { Input } from './view/input';
+import { Menu, type Slot } from './view/menu';
 import { Renderer } from './view/renderer';
 
-const SAVE_KEY = 'swarmline-save', YAW_KEY = 'swarmline-view-turn';
+const YAW_KEY = 'swarmline-view-turn';
 
-function loadSave(): World | null {
+/** Each kind of game has its own saved game, so that starting one never loses another. */
+const saveKey = (s: Slot) => (s === 'open' ? 'swarmline-save' : `swarmline-save-${s}`);
+const LAST_KEY = 'swarmline-last';
+const progress = loadProgress();
+
+function loadSave(s: Slot): World | null {
   try {
-    return migrate(JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'));
+    const w = migrate(JSON.parse(localStorage.getItem(saveKey(s)) ?? 'null'));
+    // Last week's map is over.
+    return w && s === 'weekly' && w.seed !== weekSeed(Date.now()) ? null : w;
   } catch { return null; }
 }
+const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode));
 function save() {
   try {
     localStorage.setItem(YAW_KEY, String(renderer.yaw));
-    localStorage.setItem(SAVE_KEY, JSON.stringify(world)); } catch { /* storage unavailable: play without saving */ }
+    if (!slot) return;
+    localStorage.setItem(LAST_KEY, slot);
+    // A finished mission or scored game leaves nothing to go back to.
+    if (slot !== 'open' && over(world)) localStorage.removeItem(saveKey(slot));
+    else localStorage.setItem(saveKey(slot), JSON.stringify(world));
+  } catch { /* storage unavailable: play without saving */ }
 }
 
 const newSeed = () => 1 + Math.floor(Math.random() * 1e6);
-let world = loadSave() ?? createWorld(newSeed());
+/** The kind of game being played, or null while the menu is waiting for a choice. */
+let slot: Slot | null = null;
+let world = createWorld(newSeed());
 let speed = 1, resumeSpeed = 1;
 
 const renderer = new Renderer($<HTMLCanvasElement>('view'));
 const input = new Input(renderer, () => world, send, $('box'), onKey);
 const hud = new Hud(renderer, input);
+const menu = new Menu(progress, {
+  saved: (s) => { const w = s === slot ? world : loadSave(s); return w && !over(w) ? w : null; },
+  resume: (s) => { if (s === slot) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
+  begin: (s) => {
+    // A scored game given up partway still counts for the waves it beat.
+    const old = s === slot ? world : loadSave(s);
+    if (old?.mode && !onClock(old.mode)) record(progress, old);
+    play(s, fresh(s));
+  },
+  close: () => $<HTMLDialogElement>('menu').close(),
+  slot: () => slot,
+});
 
 function handle(events: GameEvent[]) {
   renderer.effects(events);
   for (const e of events) {
     if (e.type === 'notice') hud.toast(e.text);
-    if (e.type === 'objective') hud.toast(`Done: ${OBJECTIVES[e.index].title}`);
+    if (e.type === 'objective') hud.toast(`Done: ${goalsOf(world)[e.index].title}`);
     if (e.type === 'wave') hud.toast(`Wave ${e.wave} is on its way`);
     if (e.type === 'attacked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} under attack`);
     if (e.type === 'belt-cut') hud.toast('The swarm cut a belt');
     if (e.type === 'destroyed') hud.toast(`${BUILDINGS[e.building].name} destroyed`);
-    if (e.type === 'won' || e.type === 'lost') { hud.ending(world); if (e.type === 'won') setSpeed(0); save(); }
+    if (e.type === 'broken') hud.toast(`${BUILDINGS[e.building].name} broke down. Drones have to repair it`);
+    if (e.type === 'say') menu.say(e.lines);
+    if (e.type === 'won' || e.type === 'lost') {
+      menu.ending(world, record(progress, world));
+      if (e.type === 'won') setSpeed(0);
+      save();
+    }
   }
 }
 function send(c: Command) { handle(command(world, c)); }
@@ -104,7 +140,7 @@ function onKey(k: string) {
   if (k === 'g') pickAll();
   if (k === 'b') send({ type: 'queue-drone' });
   if (k === 'c') hud.goToCore(world);
-  if (k === 'h') hud.help();
+  if (k === 'h') menu.open();
   if (k === ' ') setSpeed(speed ? 0 : resumeSpeed);
   if (k === 'escape') { if (!input.cancelTool()) input.reset(); }
 }
@@ -116,8 +152,18 @@ function start(w: World) {
   renderer.load(w);
   hud.openingView(w);
   renderer.distance = innerWidth < innerHeight ? 46 : 34;
-  $<HTMLDialogElement>('end').close();
-  if (w.lost) hud.ending(w);
+  menu.hush();
+  for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close();
+  setSpeed(1);
+  if (w.lost) menu.ending(w, false);
+}
+const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId)
+  : createWorld(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
+function play(s: Slot, w: World) {
+  save();
+  slot = s;
+  start(w);
+  save();
 }
 
 $('idle').onclick = pickIdle;
@@ -148,12 +194,15 @@ for (const [id, close, key] of [['research', 'r-close', 't'], ['swarm', 'swarm-c
 for (const r of RESOURCES) $(`holds-${r}`).onclick = () => input.assignDepot(r);
 $('place-ok').onclick = () => input.confirmPlace();
 $('place-no').onclick = () => { input.cancelTool(); };
+$('menu-open').onclick = () => menu.open();
 $('help-open').onclick = () => hud.help();
+$('w-call').onclick = (e) => { e.stopPropagation(); send({ type: 'call-wave' }); };
+$('g-show').onclick = (e) => { e.stopPropagation(); const p = hud.goalAt(world); if (p) renderer.target.set(p.x, p.y); };
 $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
-$('new-map').onclick = () => { $<HTMLDialogElement>('help').close(); start(createWorld(newSeed())); save(); };
 $('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resumeSpeed); };
-$('end-same').onclick = () => { start(createWorld(world.seed)); setSpeed(1); save(); };
-$('end-new').onclick = () => { start(createWorld(newSeed())); setSpeed(1); save(); };
+$('end-same').onclick = () => play(slot!, slot === 'open' ? createWorld(world.seed) : fresh(slot!));
+$('end-new').onclick = () => play('open', fresh('open'));
+$('end-menu').onclick = () => menu.open();
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });
 
@@ -184,7 +233,11 @@ try {
   if (Number.isFinite(turn)) renderer.yaw = turn;
 } catch { /* storage unavailable */ }
 renderer.resize();
+const recent = menu.last();
+if (recent) world = loadSave(recent)!;
 start(world);
+$<HTMLDialogElement>('end').close();
+menu.open();
 
 // Fixed-rate simulation, free-rate drawing.
 let last = performance.now(), owed = 0;
@@ -192,7 +245,8 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   input.update(dt);
-  owed += dt * speed * TICKS_PER_SECOND;
+  // The game waits while any screen covers it.
+  if (!document.querySelector('dialog[open]')) { owed += dt * speed * TICKS_PER_SECOND; if (speed) menu.update(dt); }
   while (owed >= 1) {
     renderer.beforeStep(world);
     handle(step(world));
@@ -207,4 +261,4 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 // For tests and tinkering in the browser console.
-Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send } });
+Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });

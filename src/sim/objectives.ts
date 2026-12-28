@@ -1,11 +1,14 @@
 import { WAVES } from './data';
 import { UPGRADES } from './research';
+import { missionOf } from './missions';
 import type { World } from './world';
 
 export interface Objective {
   title: string;
   hint: string;
   touchHint?: string;
+  /** How to write the count: plain numbers if missing. */
+  show?: 'time' | 'percent';
   goal: number;
   progress: (w: World) => number;
 }
@@ -43,3 +46,19 @@ export const OBJECTIVES: Objective[] = [
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,
     hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once.` },
 ];
+
+/** Games that count for a best score have one plain goal instead of the lessons. */
+export const ORDER = { res: 'cell', count: 200 } as const;
+const MODE_GOALS: Record<NonNullable<World['mode']>, Objective[]> = {
+  // A new milestone every five waves, for as long as you last.
+  endless: Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${(k + 1) * 5}`, goal: (k + 1) * 5, progress: (w) => w.cleared, hint: 'Your score is the number of waves you beat before the Core falls.' })),
+  weekly: Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${(k + 1) * 5}`, goal: (k + 1) * 5, progress: (w) => w.cleared, hint: 'Everyone has this map and these creatures until Monday.' })),
+  rush: [{ title: `Beat ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared, hint: 'The clock is your score. Call waves early to save time, if you dare.' }],
+  order: [{ title: `Make ${ORDER.count} power cells`, goal: ORDER.count, progress: (w) => w.tally?.[ORDER.res] ?? 0, hint: 'The clock is your score. Assemblers make cells from coils and sprockets. Give them a depot to go to.' }],
+};
+export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.mode ? MODE_GOALS[w.mode] : OBJECTIVES);
+/** Whether the game has just been won. Endless games never are. */
+export function won(w: World): boolean {
+  if (w.mission || w.mode === 'order') return w.objective >= goalsOf(w).length;
+  return w.mode !== 'endless' && w.mode !== 'weekly' && w.cleared >= WAVES.goal;
+}
