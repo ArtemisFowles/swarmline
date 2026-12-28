@@ -351,14 +351,15 @@ export const HARM_NAMES: Record<HarmKind, string> = { gun: 'bullets', mortar: 's
 
 /** Turrets earn a rank with every so many kills, and the player picks what each one improves. */
 export type Upgrade3 = 'power' | 'rate' | 'range';
-export const RANKS = { kills: [10, 35, 90], power: 1.4, rate: 1.35, range: 1.15, colder: 0.8, mark: 0.2 };
-/** What can be improved. A cryo turret or a beacon gains nothing from working faster. */
-export const upgradesFor = (type: BuildingType): { id: Upgrade3; text: string }[] => {
-  const kind = BUILDINGS[type].turret!.kind;
+/** Each rank takes far more kills than the last, and gives more. Range, cold and marks gain half as much, because they are worth more. */
+export const RANKS = { kills: [10, 40, 100, 250], gain: [0.1, 0.2, 0.3, 0.4], half: 0.5 };
+/** What can be improved at a turret's next rank, counted from 0. A cryo turret or a beacon gains nothing from working faster. */
+export const upgradesFor = (type: BuildingType, rank = 0): { id: Upgrade3; text: string }[] => {
+  const kind = BUILDINGS[type].turret!.kind, full = Math.round((RANKS.gain[rank] ?? 0) * 100), half = Math.round(full * RANKS.half);
   return [
-    { id: 'power' as const, text: kind === 'frost' ? 'Slows more' : kind === 'beacon' ? 'Mark adds 20% more' : 'Damage +40%' },
-    ...(kind === 'frost' || kind === 'beacon' ? [] : [{ id: 'rate' as const, text: 'Fire rate +35%' }]),
-    { id: 'range' as const, text: 'Range +15%' },
+    { id: 'power' as const, text: kind === 'frost' ? `Slowing +${half}%` : kind === 'beacon' ? `Mark +${half}%` : `Damage +${full}%` },
+    ...(kind === 'frost' || kind === 'beacon' ? [] : [{ id: 'rate' as const, text: `Fire rate +${full}%` }]),
+    { id: 'range' as const, text: `Range +${half}%` },
   ];
 };
 

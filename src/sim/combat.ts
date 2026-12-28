@@ -1,7 +1,7 @@
 import { beltAt } from './belts';
 import { FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { missionMix, missionOf } from './missions';
-import { bonus, force, picked, shotDamage, reach as turretReach, shotTicks } from './research';
+import { bonus, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { bounty, credit, follow, laneStart, siegeLanes, siegeMix, toGo } from './siege';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
@@ -242,7 +242,7 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
   const damage = Math.max(full * 0.2, full - armour), stopped = full - damage;
   const foe = w.siege && by ? FOES[type] : undefined, suits = !foe ? 1 : foe.weak === by!.kind ? MATCH.weak : foe.resists === by!.kind && !armour ? MATCH.resists : 1;
   const hide = by ? ENEMIES[type].hide : undefined, skin = !hide ? 1 : by!.kind === 'gun' ? hide.bullets : hide.others;
-  const more = skin * (e.mark ? EFFECTS.mark.damage + RANKS.mark * (e.by?.mark?.power ?? 0) : 1) * suits, dealt = Math.min(e.hp, damage * more);
+  const more = skin * (e.mark ? EFFECTS.mark.damage + (e.by?.mark?.power ?? 0) : 1) * suits, dealt = Math.min(e.hp, damage * more);
   e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
   if (e.hp > 0) return full;
   w.kills++;
@@ -275,7 +275,7 @@ function blame(w: World, e: Enemy, what: 'burn' | 'poison' | 'chill' | 'mark', b
   const old = e[what] ? e.by?.[what] : undefined;
   if (!old || b.power >= old.power) (e.by ??= {})[what] = b;
 }
-const strength = (e: Enemy, what: 'burn' | 'poison') => RANKS.power ** (e.by?.[what]?.power ?? 0);
+const strength = (e: Enemy, what: 'burn' | 'poison') => 1 + (e.by?.[what]?.power ?? 0);
 
 function ignite(w: World, e: Enemy, ev: GameEvent[], by?: { id: number; power: number }) {
   blame(w, e, 'burn', by);
@@ -484,7 +484,7 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   const good = b.good > 0;
   if (good) b.good--;
   b.timer += shotTicks(w, b) / (inGoo(w, b) ? ENEMY.goo.slows : 1) - 1;
-  const ups = picked(b, 'power'), damage = shotDamage(w, b), by = { id: b.id, kind: t.kind }, mine = { id: b.id, power: ups };
+  const more = ranked(b, 'power', t.kind === 'frost' || t.kind === 'beacon' ? RANKS.half : 1) - 1, damage = shotDamage(w, b), by = { id: b.id, kind: t.kind }, mine = { id: b.id, power: more };
   if (t.kind !== 'mortar') provoke(w, target, b.id);
   const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y, enemy: target.id, hp: target.hp, good };
   ev.push(shot);

@@ -282,7 +282,7 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   stepEffects(w, ev);
   w.enemies = w.enemies.filter((e) => e.hp > 0);
   for (const e of [...w.enemies]) {
-    const def = ENEMIES[e.type ?? 'crawler'], pace = e.chill ? EFFECTS.chill.pace * RANKS.colder ** (e.by?.chill?.power ?? 0) : 1;
+    const def = ENEMIES[e.type ?? 'crawler'], pace = e.chill ? EFFECTS.chill.pace / (1 + (e.by?.chill?.power ?? 0)) : 1;
     const tight = squeeze(siegeMap(w)!, e.x, e.y) < 0.99 ? CHOKE.pace : 1;
     e.gone! += (def.speed * pace * tight) / TICKS_PER_SECOND;
     if (e.type === 'brood' && (e.count ?? 0) < ENEMY.brood.young && (e.timer += pace) >= ENEMY.brood.everySeconds * TICKS_PER_SECOND) {

@@ -122,18 +122,18 @@ export function blocked(w: World, u: Upgrade): 'done' | 'tier' | 'earlier' | 'po
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
 export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / bonus(w).craft));
 /** Not always whole: turrets carry the rest over to the next shot. */
-export const shotTicks = (w: World, b: Building) => TICKS_PER_SECOND / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate * RANKS.rate ** picked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
+export const shotTicks = (w: World, b: Building) => TICKS_PER_SECOND / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate * ranked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
 /** Tower defense: how much stronger or weaker the shop makes all damage. */
 export const force = (w: World) => (w.siege ? (1 + SHOP.step * w.siege.goods.damage) * (w.siege.relic === 'longshot' ? RELIC.weak : 1) : 1);
 /** The damage of one shot. */
 export function shotDamage(w: World, b: { type: BuildingType; ups?: Upgrade3[] }): number {
-  const full = BUILDINGS[b.type].turret!.damage * bonus(w).damage * RANKS.power ** picked(b, 'power') * force(w);
+  const full = BUILDINGS[b.type].turret!.damage * bonus(w).damage * ranked(b, 'power') * force(w);
   return w.siege?.relic === 'siege' ? Math.max(0, full - RELIC.less) * RELIC.times : full;
 }
 /** How often an improvement was picked for a turret. */
-export const picked = (b: { ups?: Upgrade3[] }, what: Upgrade3) => b.ups?.filter((u) => u === what).length ?? 0;
+export const ranked = (b: { ups?: Upgrade3[] }, what: Upgrade3, share = 1) => (b.ups ?? []).reduce((n, u, k) => (u === what ? n * (1 + RANKS.gain[k] * share) : n), 1);
 export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * bonus(w).shots);
-export const reach = (w: World, b: { type: BuildingType; ups?: Upgrade3[] }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * RANKS.range ** picked(b, 'range')
+export const reach = (w: World, b: { type: BuildingType; ups?: Upgrade3[] }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * ranked(b, 'range', RANKS.half)
   * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);
 
 export interface Rates { uses: { res: Res; perSecond: number }[]; makes: { res: Res | 'points'; perSecond: number } | null }

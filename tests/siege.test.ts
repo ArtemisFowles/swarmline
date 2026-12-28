@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOES, GOODS, MATCH, RANKS, SIEGE, TOWERS, TOWER_TYPES, type BuildingType } from '../src/sim/data';
+import { FOES, GOODS, MATCH, RANKS, SIEGE, TOWERS, TOWER_TYPES, upgradesFor, type BuildingType } from '../src/sim/data';
 import { makeEnemy, waveMix } from '../src/sim/combat';
 import { reach, shotDamage, shotTicks } from '../src/sim/research';
 import { CHOKE, SIEGE_MAPS, canRank, createSiege, goodPrice, groundOf, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
@@ -71,9 +71,19 @@ describe('tower defense', () => {
     expect(canRank(b)).toBe(false);
     b.kills = RANKS.kills[2];
     command(w, { type: 'upgrade', id: b.id, pick: 'rate' });
-    expect(shotDamage(w, b)).toBeCloseTo(before[0] * RANKS.power);
-    expect(shotTicks(w, b)).toBeCloseTo(before[1] / RANKS.rate);
-    expect(reach(w, b)).toBeCloseTo(before[2] * RANKS.range);
+    expect(shotDamage(w, b)).toBeCloseTo(before[0] * 1.1);
+    expect(shotTicks(w, b)).toBeCloseTo(before[1] / 1.3);
+    expect(reach(w, b)).toBeCloseTo(before[2] * 1.1);
+    // Ranks take ever more kills and give ever more. What each one gave stays with it.
+    expect(RANKS.kills).toEqual([10, 40, 100, 250]);
+    expect(RANKS.kills.map((_, k) => upgradesFor('heavy', k).map((u) => u.text).join())).toEqual([10, 20, 30, 40].map((n) => `Damage +${n}%,Fire rate +${n}%,Range +${n / 2}%`));
+    b.kills = 249;
+    expect(canRank(b)).toBe(false);
+    b.kills = 250;
+    command(w, { type: 'upgrade', id: b.id, pick: 'power' });
+    expect(shotDamage(w, b)).toBeCloseTo(before[0] * 1.1 * 1.4);
+    b.kills = 9999;
+    expect(canRank(b)).toBe(false);
     // A cryo turret gains nothing from firing faster, so that is not offered.
     const f = buy(w, 'frost');
     f.kills = 99;

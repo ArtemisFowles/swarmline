@@ -442,7 +442,7 @@ export class Hud {
     if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
     text('demolish', w.siege && b && TOWERS[b.type] ? `Sell for ${sellPrice(b.type)}` : 'Remove');
-    const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type) : [];
+    const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
     for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}`, u.text); }
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
