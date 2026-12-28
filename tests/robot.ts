@@ -1,7 +1,7 @@
-import { BUILDINGS, type BuildingType, type Res } from '../src/sim/data';
+import { BUILDINGS, type BuildingType, type Hard, type Res, type SpecialTurret } from '../src/sim/data';
 import { waveAngles, spawnPoint } from '../src/sim/combat';
 import { startMission, missionOf, type MissionId } from '../src/sim/missions';
-import { UPGRADES, blocked, unlocked } from '../src/sim/research';
+import { BRANCHES, UPGRADES, blocked, unlocked } from '../src/sim/research';
 import { canPlace, command, droneCap, getCore, step, totalOre } from '../src/sim/sim';
 import { centre, type Building, type World } from '../src/sim/world';
 
@@ -11,9 +11,9 @@ import { centre, type Building, type World } from '../src/sim/world';
 interface P { x: number; y: number }
 export interface Run { w: World; log: string[]; minutes: number }
 
-export function playMission(id: MissionId, opts: { turrets?: number; minutes?: number; watch?: (w: World) => void } = {}): Run {
-  const w = startMission(id), log: string[] = [], m = missionOf(w)!, perWave = opts.turrets ?? 1.6;
-  const core = getCore(w), home = centre(core), GUNS: BuildingType[] = ['turret', 'heavy', 'mortar', 'flame', 'frost'];
+export function playMission(id: MissionId, opts: { hard?: Hard; special?: SpecialTurret; turrets?: number; minutes?: number; watch?: (w: World) => void } = {}): Run {
+  const w = startMission(id, opts.hard), log: string[] = [], m = missionOf(w)!, perWave = opts.turrets ?? 1.6;
+  const core = getCore(w), home = centre(core), GUNS: BuildingType[] = ['turret', 'heavy', 'mortar', 'flame', 'frost', 'arc', 'venom'], special = opts.special;
   const send = (drones: number[], target: any) => command(w, { type: 'order', drones, target });
   const spot = (type: BuildingType, p: P, out = 9): P | null => {
     const d = BUILDINGS[type];
@@ -51,7 +51,7 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
     const have = near(p, 9, ...GUNS).length;
     if (have >= want) return false;
     const t = from[have % from.length], a = Math.atan2(t.y - p.y, t.x - p.x) + ((have * 0.7) % 1.4) - 0.7;
-    const type: BuildingType = unlocked(w, 'mortar') && have % 4 === 3 && afford('mortar') && totalOre(w, 'shell') ? 'mortar' : unlocked(w, 'heavy') && afford('heavy') && totalOre(w, 'red') >= 45 ? 'heavy' : 'turret';
+    const type: BuildingType = special && unlocked(w, special) && have % 3 !== 0 && afford(special) && totalOre(w, BUILDINGS[special].turret!.feeds[0]) ? special : unlocked(w, 'mortar') && have % 4 === 3 && afford('mortar') && totalOre(w, 'shell') ? 'mortar' : unlocked(w, 'heavy') && afford('heavy') && totalOre(w, 'red') >= 45 ? 'heavy' : 'turret';
     return afford(type) && put(type, { x: p.x + Math.cos(a) * 4, y: p.y + Math.sin(a) * 4 });
   };
   const maker = (type: BuildingType, holds: Res, n: number, p: P) => {
@@ -63,7 +63,7 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
     for (const b of all('smelter', 'factory', 'assembler', 'lab', 'workshop')) {
       if (!b.done || (b.type === 'workshop' && !b.part)) continue;
       // Ammo only from plates to spare, and only as much as is useful.
-      const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && (b.holds === 'plate' ? w.studied.plate >= 90 || totalOre(w, 'plate') < 8 : totalOre(w, 'blue') < 60));
+      const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && (b.holds === 'plate' ? w.studied.plate >= 90 || totalOre(w, 'plate') < 8 : totalOre(w, 'blue') < (special ? 35 : 60)));
       if (idle) { for (const d of w.drones) if (d.job?.kind === 'feed' && d.job.machine === b.id) d.job = null; continue; }
       const on = w.drones.filter((d) => (d.job?.kind === 'feed' && d.job.machine === b.id) || (d.prev?.kind === 'feed' && d.prev.machine === b.id)).length;
       if (on >= (b.type === 'workshop' ? 2 : 1)) continue;
@@ -127,10 +127,15 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
       const few = near(home, 9, ...GUNS).length < Math.min(9, w.wave + 2) * Math.min(1, perWave);
       if (!enough && few && guard(home, want, from)) { /* built */ }
       else if (unlocked(w, 'bay') && w.drones.length + core.queue >= droneCap(w) && all('bay').length < 3 && afford('bay')) { if (true) put('bay', p(4, -5 + all('bay').length * 3)); }
+      else if (special && w.wave >= 1 && !all('lab').length && afford('lab') && put('lab', p(-3, 8), 'blue')) { /* built */ }
+      else if (special && w.wave >= 2 && w.research.includes(special) && (maker('smelter', 'plate', 1, p(-3, 6)) || maker('smelter', 'flux', 1, p(-7, 0)) || maker('assembler', 'chem', 1, p(-1, -7)))) { /* built */ }
       else if (chain[id]?.()) { /* built */ }
       else if (!enough && s % 8 === 0 && totalOre(w, 'blue') > 90) guard(home, want, from);
     }
-    if (m.only?.includes('lab') || !m.only) for (const u of UPGRADES) if (['damage1', 'rapid', 'magazines', 'range', 'drills', 'holds', 'damage2', 'furnaces'].includes(u.id) && !blocked(w, u)) command(w, { type: 'research', id: u.id });
+    // The way to the special turret comes before anything else.
+    const line = special && BRANCHES.map((b) => b.upgrades).find((l) => l.some((u) => u.unlocks === special)), first = line && !w.research.includes(special!) ? line.slice(0, line.findIndex((u) => u.unlocks === special) + 1) : null;
+    if (first) for (const u of first) if (!blocked(w, u)) command(w, { type: 'research', id: u.id });
+    if (!first && (m.only?.includes('lab') || !m.only)) for (const u of UPGRADES) if (['damage1', 'rapid', 'magazines', 'range', 'drills', 'holds', 'damage2', 'furnaces'].includes(u.id) && !blocked(w, u)) command(w, { type: 'research', id: u.id });
     // Heavy loads, once the place they go to is guarded.
     if (item) {
       const on = w.drones.filter((d) => d.job?.kind === 'haul').length, goal = { x: item.tx, y: item.ty };

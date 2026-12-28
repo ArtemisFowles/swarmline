@@ -41,6 +41,7 @@ const SKIN: Record<EnemyType, [string, string, string]> = {
   brute: ['#5f7d3a', '#93b050', '#22300f'], beetle: ['#4a63b8', '#8ea4e8', '#1a2040'], spitter: ['#a8e04a', '#5a8a1c', '#2b3a10'],
   breaker: ['#f0607a', '#ffd0d8', '#4a1020'], raider: ['#5cb8ff', '#d0ecff', '#16304a'], bloater: ['#d9c86a', '#f5edb0', '#4a4010'],
   burrower: ['#b57a4a', '#e8b888', '#3a2010'], brood: ['#d8b0ee', '#f5e4ff', '#4a2a5a'], splitling: ['#35c9a8', '#a8f5e0', '#143a38'], hatchling: ['#d8b0ee', '#f5e4ff', '#4a2a5a'],
+  ironback: ['#8d97a8', '#e8743c', '#2b2f3a'],
 };
 const LEGLESS: EnemyType[] = ['bloater'];
 
@@ -76,6 +77,12 @@ function bugGeometry(type: EnemyType) {
       // A smooth shell in two halves.
       for (const s of [-1, 1]) parts.push(tint(new THREE.SphereGeometry(0.36, 8, 5, s < 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2).rotateY(Math.PI / 2 * (s < 0 ? 2 : 2)).scale(1, 1, 1.2), body, s * 0.015, 0.2, 0.08));
       parts.push(tint(box(0.03, 0.02, 0.8), '#cfe0ff', 0, 0.56, 0.08), tint(ball(0.17, 1.2, 0.8, 1), head, 0, 0.26, -0.4), tint(spike(0.06, 0.34, -1.1), '#cfe0ff', 0, 0.4, -0.55));
+      break;
+    case 'ironback':
+      // Overlapping plates of steel over glowing flesh.
+      parts.push(tint(ball(0.3, 1, 0.7, 1.35), '#e8743c', 0, 0.28, 0.1), tint(ball(0.16, 1.2, 0.9, 1), head, 0, 0.26, -0.44), tint(box(0.36, 0.1, 0.2).rotateX(0.35), body, 0, 0.4, -0.46));
+      for (const [z, wide, high] of [[-0.2, 0.62, 0.5], [0.06, 0.74, 0.58], [0.32, 0.66, 0.5], [0.54, 0.44, 0.38]]) for (const s of [-1, 1]) parts.push(tint(box(wide * 0.56, 0.08, 0.3).rotateX(-0.22), s < 0 ? body : '#a3adbd', s * wide * 0.23, high, z, 0, s * -0.5));
+      for (const z of [-0.18, 0.08, 0.34]) parts.push(tint(spike(0.055, 0.2, 0.35), dark, 0, 0.7 - Math.abs(z - 0.08) * 0.3, z));
       break;
     case 'spitter':
       parts.push(tint(ball(0.28, 1, 0.9, 1.1), body, 0, 0.32, 0.2), tint(cyl(0.08, 0.13, 0.5, 6).rotateX(-0.7), body, 0, 0.5, -0.12), tint(ball(0.14), head, 0, 0.7, -0.3),

@@ -1,5 +1,5 @@
 import { sendRaid } from './combat';
-import { BUILDINGS, NOUN as NAMES, ORE_RICHNESS, PARTS, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type EnemyType, type PartType, type Res } from './data';
+import { BUILDINGS, HARD, type Hard, NOUN as NAMES, ORE_RICHNESS, PARTS, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type EnemyType, type PartType, type Res } from './data';
 import type { Objective } from './objectives';
 import { bareWorld, blob, centre, makeBuilding, makeDrone, rng, type World } from './world';
 
@@ -58,7 +58,25 @@ const NORTH = -Math.PI / 2, SOUTH = Math.PI / 2, EAST = 0, WEST = Math.PI;
 
 /** How many creatures come, compared with the numbers written below. The one place to make a mission easier or harder. */
 export const TOUGH: Record<MissionId, number> = { touchdown: 1, seam: 1.5, fire: 1.7, trail: 1.7, quiet: 1.5, landing: 1.5 };
-const raid = (w: World, n: number, mix: Mix, from: number[]) => sendRaid(w, n, Object.fromEntries(Object.entries(mix).map(([t, k]) => [t, Math.round(k * TOUGH[w.mission!.id])])), from);
+const raid = (w: World, n: number, mix: Mix, from: number[]) => sendRaid(w, n, Object.fromEntries(Object.entries(mix).map(([t, k]) => [t, Math.round(k * TOUGH[w.mission!.id] * HARD[hardOf(w)].more)])), from);
+
+/** The wave ironbacks first come in, in missions where something other than bullets can be built. */
+const IRONBACKS: Partial<Record<MissionId, number>> = { trail: 6, quiet: 5, landing: 5 };
+export const hardOf = (w: World): Hard => w.mission?.hard ?? 'beginner';
+/** A wave of the story at the difficulty being played. */
+export function missionMix(w: World, wave: number): { type: EnemyType; count: number }[] {
+  const { more, ironbacks } = HARD[hardOf(w)], mix = missionOf(w)!.waves.mix(wave).map((m) => ({ ...m, count: Math.round(m.count * more) })), first = IRONBACKS[w.mission!.id];
+  if (ironbacks && first && wave >= first) mix.push({ type: 'ironback', count: Math.round((1.5 + (wave - first) * 0.8) * more) });
+  return mix;
+}
+const IRON_WARNING = quill('I am hearing something heavier behind the next waves. Bullets will not stop it. Fire, poison, lightning, shells or lasers will. We have a few minutes.');
+/** Said three waves before the first ironbacks, so that there is time to prepare. */
+export function warnOfIronbacks(w: World): Line[] {
+  const f = w.mission!.flags, first = IRONBACKS[w.mission!.id];
+  if (f.iron || !first || !HARD[hardOf(w)].ironbacks || w.wave < first - 3) return [];
+  f.iron = 1;
+  return [IRON_WARNING];
+}
 
 /** Waves from a list. After the last one they grow a little each time. */
 const waves = (id: MissionId, list: Mix[], grow: Mix) => (wave: number) => {
@@ -488,8 +506,9 @@ export function reserved(w: World, tile: number): boolean {
   });
 }
 
-export function startMission(id: MissionId): World {
+export function startMission(id: MissionId, hard: Hard = 'beginner'): World {
   const m = byId.get(id)!, w = m.make();
+  if (hard !== 'beginner') w.mission!.hard = hard;
   w.nextWave = secs(m.waves.first);
   return w;
 }

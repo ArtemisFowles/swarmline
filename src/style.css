@@ -172,3 +172,6 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #build #tabs #shop-open.main{background:var(--hot);color:#2a1730}#build #tabs #shop-open.main span,#build #tabs #shop-open.main kbd{color:inherit}
 .siege #build{width:min(100%,1240px)}@media(min-width:1100px){.siege .group{flex-wrap:nowrap;justify-content:center}.siege #build .group button{padding:6px 24px 6px 10px;white-space:nowrap}}
 @media(min-width:900px){#shop .cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* Difficulty of the story. */
+.hards{display:inline-flex!important;flex-wrap:nowrap!important;gap:2px!important;padding:2px;background:var(--raised);border-radius:8px}.hards button{min-height:40px;padding:4px 14px;font-weight:600;background:none}.hards button:hover{background:#573760}.hards button[aria-pressed=true]{background:var(--hot);color:#2a1730}
+#m-hard{align-items:center;gap:8px 14px!important;margin-bottom:12px}#m-hard p,#brief-goals .hards+p{margin:0;font-size:15px}#brief-goals .hards{justify-self:start}#brief-goals h2:not(:first-child){margin-top:8px}

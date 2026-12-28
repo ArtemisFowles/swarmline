@@ -1,6 +1,6 @@
 import { beltAt } from './belts';
 import { FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
-import { missionOf } from './missions';
+import { missionMix, missionOf } from './missions';
 import { bonus, force, picked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { bounty, credit, follow, laneStart, siegeLanes, siegeMix, toGo } from './siege';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
@@ -129,7 +129,7 @@ export const origins = (w: World, wave: number) => (w.siege ? siegeLanes(w, wave
 export function waveMix(w: World, wave: number): { type: EnemyType; count: number }[] {
   const m = missionOf(w);
   if (w.siege) return siegeMix(w, wave);
-  if (m) return m.waves.mix(wave);
+  if (m) return missionMix(w, wave);
   const rand = rng(w.seed * 389 + wave * 17), size = WAVES.size(wave);
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
@@ -241,7 +241,8 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
   const type = e.type ?? 'crawler', armour = through ? 0 : ENEMIES[type].armour ?? 0;
   const damage = Math.max(full * 0.2, full - armour), stopped = full - damage;
   const foe = w.siege && by ? FOES[type] : undefined, suits = !foe ? 1 : foe.weak === by!.kind ? MATCH.weak : foe.resists === by!.kind && !armour ? MATCH.resists : 1;
-  const more = (e.mark ? EFFECTS.mark.damage + RANKS.mark * (e.by?.mark?.power ?? 0) : 1) * suits, dealt = Math.min(e.hp, damage * more);
+  const hide = by ? ENEMIES[type].hide : undefined, skin = !hide ? 1 : by!.kind === 'gun' ? hide.bullets : hide.others;
+  const more = skin * (e.mark ? EFFECTS.mark.damage + RANKS.mark * (e.by?.mark?.power ?? 0) : 1) * suits, dealt = Math.min(e.hp, damage * more);
   e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
   if (e.hp > 0) return full;
   w.kills++;

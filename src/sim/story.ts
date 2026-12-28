@@ -1,5 +1,5 @@
 import { BUILDINGS, PARTS, TICKS_PER_SECOND, type PartType } from './data';
-import { missionOf, type Line } from './missions';
+import { missionOf, warnOfIronbacks, type Line } from './missions';
 import type { GameEvent } from './sim';
 import { centre, makeBuilding, makeDrone, type Building, type Item, type World } from './world';
 
@@ -40,6 +40,7 @@ export function stepMission(w: World, ev: GameEvent[]) {
     // Anything above zero shows it working.
     for (const b of parts) b.timer = on ? 1 : 0;
   }
+  say(ev, warnOfIronbacks(w));
   m.tick?.(w, (...lines) => say(ev, lines));
 }
 

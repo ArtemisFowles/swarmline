@@ -215,7 +215,9 @@ export const BELT = {
 export type EnemyType =
   | 'crawler' | 'runner' | 'splitter' | 'brute' | 'beetle' | 'spitter' | 'breaker' | 'raider' | 'bloater' | 'burrower' | 'brood'
   /** Never sent by themselves: what is left of a splitter, and what a brood mother lays. */
-  | 'splitling' | 'hatchling';
+  | 'splitling' | 'hatchling'
+  /** Only in the harder versions of the story. */
+  | 'ironback';
 
 export interface EnemyDef {
   name: string;
@@ -230,6 +232,8 @@ export interface EnemyDef {
   worth: number;
   /** Taken off every direct hit, though a fifth always gets through. Fire, poison and lasers ignore it. */
   armour?: number;
+  /** What bullets do to it, and what everything else does, compared with usual. */
+  hide?: { bullets: number; others: number };
   /** Goes for its own goal and cannot be drawn away by turrets. */
   stubborn?: boolean;
 }
@@ -246,6 +250,7 @@ export const ENEMIES: Record<EnemyType, EnemyDef> = {
   burrower: { name: 'Burrower', text: 'Tunnels under shield walls. Nothing can hit it down there.', hp: 45, speed: 1.8, damage: 5, size: 1.1, from: 9, worth: 1.5, stubborn: true },
   brood: { name: 'Brood mother', text: 'Waits out of reach and lays ten young, then comes in herself.', hp: 200, speed: 1, damage: 8, size: 2, from: 10, worth: 6 },
   splitling: { name: 'Splitling', text: '', hp: 10, speed: 2.8, damage: 2, size: 0.6, worth: 0.3 },
+  ironback: { name: 'Ironback', text: 'Bullets bounce off, from turrets and heavy turrets alike. Fire, poison, lightning, shells and lasers all go right through.', hp: 400, speed: 1.5, damage: 12, size: 1.7, worth: 4, hide: { bullets: 0.02, others: 3 } },
   hatchling: { name: 'Hatchling', text: '', hp: 12, speed: 2.4, damage: 2, size: 0.6, worth: 0.5 },
 };
 /** The ones that can be sent in waves, in the order they first appear. */
@@ -375,3 +380,14 @@ export const RELICS: Record<RelicId, { name: string; gain: string; loss: string 
   toxic: { name: 'Toxic payload', gain: 'All damage becomes poison: it ignores armour and tears up beetles and brood mothers', loss: 'Bloaters shrug it off, and no other weakness counts any more' },
 };
 export const RELIC = { far: 2, weak: 0.5, fast: 2, near: 0.67, less: 6, times: 3 };
+
+// ---- Difficulty of the story ----
+
+export type Hard = 'beginner' | 'veteran' | 'nightmare';
+/** `more`: how many creatures come, compared with the beginner's game. Ironbacks only come where it is set. */
+export const HARD: Record<Hard, { name: string; text: string; more: number; ironbacks: boolean }> = {
+  beginner: { name: 'Beginner', text: 'Learn the game at an easy pace.', more: 1, ironbacks: false },
+  veteran: { name: 'Veteran', text: '20% more creatures, and ironbacks in the later missions, which shrug off bullets.', more: 1.2, ironbacks: true },
+  nightmare: { name: 'Nightmare', text: '50% more creatures, and even more ironbacks. It may not be possible.', more: 1.5, ironbacks: true },
+};
+export const HARDS = Object.keys(HARD) as Hard[];

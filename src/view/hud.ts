@@ -2,9 +2,9 @@ import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, upgradesFor, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, upgradesFor, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
 import { canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
-import { missionOf, type Goal } from '../sim/missions';
+import { hardOf, missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
@@ -193,11 +193,11 @@ export class Hud {
   swarm(w: World, use: (t: EnemyType, on: boolean) => void, send: (t: EnemyType) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
     const faces = this.r.portraits();
-    $('beasts').replaceChildren(...ENEMY_TYPES.map((t) => {
+    $('beasts').replaceChildren(...[...ENEMY_TYPES, ...(HARD[hardOf(w)].ironbacks ? ['ironback' as const] : [])].map((t) => {
       const d = ENEMIES[t], on = !w.leftOut.includes(t), card = el('div', `beast${on ? '' : ' out'}`), img = document.createElement('img'), text = el('div', 'about');
       img.src = faces[t] ?? '';
       img.alt = '';
-      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}. From wave ${d.from}`));
+      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}.${d.from ? ` From wave ${d.from}` : ''}`));
       const keep = el('button', '', on ? 'In the waves' : 'Left out') as HTMLButtonElement, go = el('button', '', 'Send a few now') as HTMLButtonElement;
       attr(keep, 'aria-pressed', on);
       keep.setAttribute('aria-label', `${d.name}: in the waves`);

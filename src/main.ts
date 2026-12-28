@@ -3,7 +3,7 @@ import { beltAt, wholeLine } from './sim/belts';
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType, type SpecialTurret } from './sim/data';
 import { UPGRADES } from './sim/research';
 import { goalsOf } from './sim/objectives';
-import { MISSIONS, startMission, type MissionId } from './sim/missions';
+import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
@@ -181,7 +181,7 @@ function start(w: World) {
   setSpeed(1);
   if (w.lost) menu.ending(w, false);
 }
-const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId) : isSiege(s) ? createSiege(s)
+const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s)
   : createWorld(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
 function play(s: Slot, w: World) {
   save();
@@ -227,7 +227,10 @@ $('w-call').onclick = (e) => { e.stopPropagation(); send({ type: 'call-wave' });
 $('g-show').onclick = (e) => { e.stopPropagation(); const p = hud.goalAt(world); if (p) renderer.target.set(p.x, p.y); };
 $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
 $('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resumeSpeed); };
-$('end-same').onclick = () => play(slot!, slot === 'open' ? createWorld(world.seed) : fresh(slot!));
+$('end-same').onclick = () => {
+  if (world.mission) menu.setHard(hardOf(world));
+  play(slot!, slot === 'open' ? createWorld(world.seed) : fresh(slot!));
+};
 $('end-new').onclick = () => play('open', fresh('open'));
 $('end-menu').onclick = () => menu.open();
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });

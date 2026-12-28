@@ -1,5 +1,5 @@
 import type { MissionId } from './missions';
-import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type RelicId, type PartType, type Res, type Upgrade3 } from './data';
+import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3 } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -135,6 +135,8 @@ export interface Item { id: number; what: 'pod' | PartType; x: number; y: number
 
 export interface MissionState {
   id: MissionId;
+  /** Beginner if missing. */
+  hard?: Hard;
   /** Drones allowed on top of what the buildings allow. */
   cap: number;
   items: Item[];

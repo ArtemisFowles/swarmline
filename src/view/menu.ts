@@ -1,7 +1,7 @@
-import { nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
+import { doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
 import { ORDER } from '../sim/objectives';
-import { NOUN, SIEGE, TICKS_PER_SECOND, WAVES } from '../sim/data';
-import { MISSIONS, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
+import { HARD, HARDS, type Hard, NOUN, SIEGE, TICKS_PER_SECOND, WAVES } from '../sim/data';
+import { MISSIONS, hardOf, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
 import { SIEGE_MAPS, isSiege } from '../sim/siege';
 import type { Sound } from '../audio/sound';
 import type { ModeId, World } from '../sim/world';
@@ -60,8 +60,29 @@ export interface Actions {
   slot: () => Slot | null;
 }
 
+const HARD_KEY = 'swarmline-hard';
 export class Menu {
+  /** The difficulty new missions start at. Kept between visits. */
+  hard: Hard = 'beginner';
+  setHard(h: Hard) {
+    this.hard = h;
+    try { localStorage.setItem(HARD_KEY, h); } catch { /* storage unavailable */ }
+  }
+  /** Buttons to choose the difficulty, with a line that says what it means. */
+  private hards(redraw: () => void): HTMLElement[] {
+    const row = el('div', 'hards');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Difficulty');
+    for (const h of HARDS) {
+      const b = el('button', '', HARD[h].name);
+      b.setAttribute('aria-pressed', `${h === this.hard}`);
+      b.onclick = () => { this.setHard(h); redraw(); };
+      row.append(b);
+    }
+    return [row, el('p', '', HARD[this.hard].text)];
+  }
   constructor(private progress: Progress, private sound: Sound, private act: Actions) {
+    try { const h = localStorage.getItem(HARD_KEY) as Hard; if (HARDS.includes(h)) this.hard = h; } catch { /* storage unavailable */ }
     const menu = $<HTMLDialogElement>('menu'), brief = $<HTMLDialogElement>('brief');
     for (const k of ['effects', 'voices'] as const) {
       const e = $<HTMLInputElement>(`vol-${k}`);
@@ -100,7 +121,7 @@ export class Menu {
 
   open() {
     this.levels();
-    const p = this.progress, first = nextMission(p), slot = this.act.slot();
+    const p = this.progress, first = nextMission(p, this.hard), slot = this.act.slot();
     $('menu-back').hidden = !slot;
     const last = $('menu-go');
     last.hidden = !!slot;
@@ -115,14 +136,15 @@ export class Menu {
       b.append(head, el('span', '', about));
       const foot = el('i');
       if (extra) foot.append(extra);
-      foot.append(w ? `Under way, ${clock(w.tick)}` : note);
+      foot.append(w ? `Under way, ${clock(w.tick)}${w.mission ? `, ${HARD[hardOf(w)].name}` : ''}` : note);
       if (w) b.classList.add('going');
       b.append(foot);
       b.onclick = () => this.brief(id);
       return b;
     };
+    $('m-hard').replaceChildren(...this.hards(() => this.open()));
     $('m-story').replaceChildren(...MISSIONS.map((m, k) => {
-      const n = starsOf(p, m.id), b = card(m.id, `${k + 1}. ${m.name}`, m.about, n ? `Best ${clock(p.missions[m.id]!.time)}` : `About ${m.minutes} minutes`, stars(n));
+      const n = starsOf(p, m.id, this.hard), b = card(m.id, `${k + 1}. ${m.name}`, m.about, n ? `Best ${clock(p.missions[doneKey(m.id, this.hard)]!.time)}` : `About ${m.minutes} minutes`, stars(n));
       if (m === first) b.classList.add('next');
       return b;
     }));
@@ -173,22 +195,23 @@ export class Menu {
     return `Best: ${onClock(id) ? clock(b.score) : beaten(b.score)}`;
   }
 
-  brief(id: Slot) {
+  brief(id: Slot, read = true) {
     const m = MISSIONS.find((o) => o.id === id), mode = ALL_MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
     $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
     $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a new map, with ${WAVES.goal} waves to survive. Every map is different. You can carry on for as long as you like afterwards.`)]),
       ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : []));
-    $('brief-goals').replaceChildren(...(m ? this.bonus(m.id, this.progress.missions[m.id]?.got ?? []) : []));
+    $('brief-goals').replaceChildren(...(m ? [...this.bonus(m.id, this.progress.missions[doneKey(m.id, this.hard)]?.got ?? []), el('h2', '', 'Difficulty'), ...this.hards(() => this.brief(id, false))] : []));
     const go = $('brief-go'), fresh = $('brief-new');
-    go.textContent = w ? `Continue from ${clock(w.tick)}` : m ? 'Begin mission' : 'Start';
+    go.textContent = w ? `Continue from ${clock(w.tick)}${m ? `, ${HARD[hardOf(w)].name}` : ''}` : m ? 'Begin mission' : 'Start';
     go.onclick = () => (w ? this.act.resume(id) : this.act.begin(id));
     go.hidden = false;
     // From a tower defense map, back leads to the choice of maps.
     $('brief-back').onclick = () => (isSiege(id) ? this.sieges() : d.close());
     fresh.hidden = !w;
-    fresh.textContent = id === 'open' ? 'New map' : 'Start again';
+    fresh.textContent = id === 'open' ? 'New map' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
     fresh.onclick = () => this.act.begin(id);
     if (!d.open) d.showModal();
+    if (!read) { $('brief-goals').querySelector<HTMLElement>('[aria-pressed=true]')?.focus(); return; }
     d.scrollTop = 0;
     go.focus();
     this.stopReading();
@@ -205,7 +228,7 @@ export class Menu {
     const says: Element[] = [], add = (t: string, cls = '') => says.push(el('p', cls, t));
     let title = won ? 'You held the line' : 'The Core is lost';
     if (m) {
-      if (won) { title = m.name; says.push(...talk(m.end)); add(`Finished in ${time}, with ${w.kills} kills.`); }
+      if (won) { title = m.name; says.push(...talk(m.end)); add(`Finished on ${HARD[hardOf(w)].name} in ${time}, with ${w.kills} kills.`); }
       else add(`${m.name} ended after ${time}. Try more turrets on the side the next wave comes from, and a depot close to them.`);
     } else if (mode && onClock(mode.id)) {
       if (won) { title = time; add(mode.id === 'rush' ? `${WAVES.goal} waves beaten, with ${w.kills} kills.` : `${ORDER.count} ${NOUN[ORDER.res]} made.`); }
