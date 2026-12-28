@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Swarmline prototype</title>
+<meta name="claude:search" content="An early prototype of a base-building strategy game on a grid map seen from above. The player selects drones, sends them to mine teal ore, and places depots and drone bays that the drones build by hand. Violet alien ground, white buildings, 3D graphics. Similar in genre to Factorio, an RTS, or an automation and defense game.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
+</head>
+<body>
+<canvas id="view" aria-label="Game map"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="box" hidden></div>
+
+<header id="top">
+  <div class="stat ore"><b id="s-core"></b><span>in Core</span></div>
+  <div class="stat"><b id="s-total"></b><span>all storage</span></div>
+  <div class="stat"><b id="s-drones"></b><span>drones</span></div>
+  <div id="speed" role="group" aria-label="Game speed">
+    <button data-speed="0" title="Pause (Space)">Pause</button>
+    <button data-speed="1">1x</button>
+    <button data-speed="2">2x</button>
+    <button data-speed="4">4x</button>
+  </div>
+</header>
+
+<section id="goal" aria-live="polite">
+  <div><strong id="g-title"></strong><span id="g-count"></span></div>
+  <div class="bar"><i id="g-bar"></i></div>
+  <p id="g-hint"></p>
+</section>
+
+<div id="toasts" role="status"></div>
+
+<aside id="side">
+  <canvas id="mini" width="192" height="192" aria-label="Minimap. Click to move the camera"></canvas>
+</aside>
+
+<footer id="dock">
+  <div id="panel">
+    <strong id="p-title"></strong>
+    <p id="p-text"></p>
+    <div id="p-actions">
+      <button id="cancel-drone">Cancel a drone</button>
+      <button id="demolish">Remove</button>
+      <button id="place-ok">Place here</button>
+      <button id="place-no">Cancel</button>
+    </div>
+  </div>
+  <div id="build">
+    <button id="idle"><b>Idle drones</b><span id="idle-n"></span><kbd>F</kbd></button>
+    <button id="all"><b>All drones</b><span>select</span><kbd>G</kbd></button>
+    <button id="drone"><b>Build drone</b><span id="drone-n"></span><kbd>B</kbd></button>
+    <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
+    <button data-build="bay"><b>Drone bay</b><span></span><kbd>2</kbd></button>
+    <button id="help-open"><b>Controls</b><span>and new map</span><kbd>H</kbd></button>
+  </div>
+</footer>
+
+<dialog id="help">
+  <h1>Swarmline prototype</h1>
+  <dl id="keys"></dl>
+  <p>Your game saves in this browser as you play.</p>
+  <div><button id="help-close">Back to game</button><button id="new-map">Start a new map</button></div>
+</dialog>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
