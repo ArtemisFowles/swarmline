@@ -1,8 +1,9 @@
 import { beltAt, destination, merges } from '../sim/belts';
-import { inGoo, spawnPoint, waveAngles, waveMix } from '../sim/combat';
+import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, upgradesFor, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre } from '../sim/sim';
@@ -20,7 +21,38 @@ const STATUS: Record<DroneStatus, string> = {
   ferrying: 'ferrying', supplying: 'bringing supplies', 'standing-by': 'standing by, nothing needed', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore', repairing: 'repairing', hauling: 'carrying',
 };
 
+/** Which creatures a turret is good and bad against in tower defense. */
+const suits = (type: BuildingType) => {
+  const kind = BUILDINGS[type].turret!.kind, list = (k: 'weak' | 'resists') => ENEMY_TYPES.filter((t) => FOES[t]?.[k] === kind).map((t) => `${ENEMIES[t].name.toLowerCase()}s`).join(' and '), good = list('weak'), bad = list('resists');
+  return [good && `Strong against ${good}.`, bad && `Weak against ${bad}.`].filter(Boolean).join(' ');
+};
+/** A wave in words. In tower defense, with what each creature fears. */
+const inWords = (w: World, wave: number) => waveMix(w, wave).map((m) => {
+  const foe = w.siege && FOES[m.type];
+  return `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}${foe && foe.weak ? `: weak to ${HARM_NAMES[foe.weak]}${foe.resists ? `, ${m.count === 1 ? 'resists' : 'resist'} ${HARM_NAMES[foe.resists]}` : ''}` : ''}`;
+}).join(w.siege ? '\n' : ', ');
+
 const KEYS = {
+  siege: [
+    ['1 to 9', 'Pick a turret, then click on high ground to place it. Hold Shift to place several'],
+    ['Click a turret', 'See its reach and kills, pick an upgrade once it has earned one, or sell it'],
+    ['Middle-click a turret', 'Build another one like it'],
+    ['Delete', 'Sell the selected turret'],
+    ['X', 'Sell tool: click a turret, or drag over several'],
+    ['W A S D or arrows', 'Move the camera. Dragging with the middle button also works'],
+    ['Scroll', 'Zoom'],
+    ['Q, E', 'Turn the view'],
+    ['B', 'The shop: upgrades for all turrets'],
+    ['Space', 'Pause. You can still build'],
+    ['M', 'Sound on or off'],
+    ['Esc', 'Cancel'],
+  ],
+  siegeTouch: [
+    ['Place a turret', 'Pick it below, tap high ground, then press Place here'],
+    ['Tap a turret', 'See its reach and kills, pick an upgrade once it has earned one, or sell it'],
+    ['Drag', 'Move the camera'],
+    ['Pinch', 'Zoom'],
+  ],
   mouse: [
     ['Click or drag a box', 'Select drones. Hold Shift to add more'],
     ['Right-click', 'Send drones to ore, a site, a depot, a turret, a machine or open ground. Sent to a pylon or drone bay, they stay and repair everything around it'],
@@ -98,8 +130,18 @@ export class Hud {
   private wasCore = false;
 
   constructor(private r: Renderer, private input: Input) {
+    this.price(false);
+  }
+
+  private siege = false;
+  /** Writes what everything costs: items from the base, or credits in tower defense, where keys also differ. */
+  private price(siege: boolean) {
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) {
-      const d = BUILDINGS[b.dataset.build as BuildingType];
+      const type = b.dataset.build as BuildingType, d = BUILDINGS[type], t = siege ? TOWERS[type] : undefined, key = b.querySelector('kbd');
+      if (key) { key.dataset.key ??= key.textContent!; key.textContent = t ? `${TOWER_TYPES.indexOf(type) + 1}` : key.dataset.key; }
+      b.style.order = t ? `${TOWER_TYPES.indexOf(type)}` : '';
+      if (t) { b.querySelector('span')!.replaceChildren(`${t.cost} credits`); b.title = t.text; b.setAttribute('aria-disabled', 'false'); continue; }
+      b.removeAttribute('aria-disabled');
       // Phones show a coloured gem in place of each name.
       b.querySelector('span')!.replaceChildren(...RESOURCES.filter((r) => d.cost[r]).map((r) => {
         const e = document.createElement('i'), name = document.createElement('em');
@@ -118,6 +160,14 @@ export class Hud {
     this.labels.clear();
   }
 
+  /** Makes the lives blink when one is lost. */
+  leaked() {
+    const e = $('s-lives').parentElement!;
+    e.classList.remove('hit');
+    void e.offsetWidth;
+    e.classList.add('hit');
+  }
+
   toast(msg: string) {
     const box = $('toasts');
     if ([...box.children].some((c) => c.textContent === msg)) return;
@@ -130,7 +180,7 @@ export class Hud {
 
   help() {
     const dl = $('keys');
-    dl.replaceChildren(...KEYS[this.input.touch ? 'touch' : 'mouse'].flatMap(([k, v]) => {
+    dl.replaceChildren(...KEYS[this.siege ? (this.input.touch ? 'siegeTouch' : 'siege') : this.input.touch ? 'touch' : 'mouse'].flatMap(([k, v]) => {
       const dt = document.createElement('dt'), dd = document.createElement('dd');
       dt.textContent = k;
       dd.textContent = v;
@@ -166,6 +216,31 @@ export class Hud {
     if (!dialog.open) dialog.showModal();
   }
 
+  /** Draws the shop of tower defense. */
+  shop(w: World, buy: (g: GoodId) => void, take: (r: RelicId) => void) {
+    const s = w.siege!, card = (name: string, lines: [string, string][], foot: string, off: boolean, go: () => void) => {
+      const b = document.createElement('button'), head = document.createElement('b'), low = document.createElement('i');
+      b.className = 'card';
+      head.textContent = name;
+      low.textContent = foot;
+      b.append(head, ...lines.map(([cls, t]) => { const e = document.createElement('span'); e.className = cls; e.textContent = t; return e; }), low);
+      b.disabled = off;
+      b.onclick = go;
+      return b;
+    };
+    text('shop-cash', `${Math.floor(s.cash)} credits`);
+    $('goods').replaceChildren(...(Object.keys(GOODS) as GoodId[]).map((g) => {
+      const have = s.goods[g], cost = goodPrice(w, g), full = have >= SHOP.most;
+      return card(GOODS[g].name, [['', GOODS[g].text]], full ? `Bought ${have} of ${SHOP.most}` : `${cost} credits${cost > s.cash ? `, ${Math.ceil(cost - s.cash)} short` : ''}. Bought ${have} of ${SHOP.most}`, full || cost > s.cash, () => buy(g));
+    }));
+    text('relic-title', s.relic ? 'Bought with the swarm heart' : 'Swarm heart: pick one');
+    text('relic-text', s.relic ? '' : s.hearts ? 'You have one swarm heart, and there will not be another. Choose what suits your turrets. This cannot be undone.' : `Beat wave ${SIEGE.heartAfter} to win a swarm heart. It buys one of these, and only one.`);
+    $('relics').replaceChildren(...(Object.keys(RELICS) as RelicId[]).filter((r) => !s.relic || s.relic === r).map((r) =>
+      card(RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : 'One swarm heart', !!s.relic || !s.hearts, () => take(r))));
+    const d = $<HTMLDialogElement>('shop');
+    if (!d.open) d.showModal();
+  }
+
   /** Draws the research screen. */
   research(w: World, buy: (id: string) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
@@ -199,6 +274,26 @@ export class Hud {
   showLabels = true;
 
   update(w: World, speed: number, time: number) {
+    const siege = w.siege;
+    if (!!siege !== this.siege) {
+      this.siege = !!siege;
+      document.body.classList.toggle('siege', this.siege);
+      this.price(this.siege);
+      $('remove').firstChild!.textContent = siege ? 'Sell' : 'Remove';
+      for (const e of document.querySelectorAll<HTMLElement>('.lives,.cash')) e.hidden = !siege;
+      for (const id of ['s-drones', 's-points', 's-blue', 's-red']) $(id).parentElement!.hidden = this.siege;
+      $('ores').title = siege ? 'Credits, from kills and from waves you beat' : 'Everything you have, in the Core and in depots';
+      $('shop-open').hidden = !siege;
+      if (!siege) this.tab = 'drones';
+    }
+    if (siege) {
+      this.tab = 'defense';
+      text('s-lives', String(siege.lives));
+      text('s-cash', String(Math.floor(siege.cash)));
+      text('shop-n', siege.hearts ? 'Swarm heart ready' : '');
+      $('shop-open').classList.toggle('main', siege.hearts > 0);
+      for (const type of TOWER_TYPES) attr(document.querySelector(`[data-build=${type}]`)!, 'aria-disabled', TOWERS[type]!.cost > siege.cash);
+    }
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
     // Buildings can be paid for from any storage, so the total is what counts.
     for (const r of ['blue', 'red'] as const) text(`s-${r}`, String(totalOre(w, r)));
@@ -234,7 +329,7 @@ export class Hud {
     attr($('labels-on'), 'aria-pressed', this.showLabels);
     // Whoever selects the Core most likely wants a drone.
     const onCore = this.input.building === core.id;
-    if (onCore && !this.wasCore) { this.tab = 'drones'; this.shut = false; }
+    if (onCore && !this.wasCore && !siege) { this.tab = 'drones'; this.shut = false; }
     this.wasCore = onCore;
     // Whatever is in hand belongs to a group, so show that one when it is picked up with a key.
     const inHand = this.input.ghost ? `[data-build=${this.input.ghost.type}]` : this.input.tool && this.input.tool !== 'remove' ? `#${this.input.tool}` : '';
@@ -243,7 +338,7 @@ export class Hud {
       const group = inHand && document.querySelector<HTMLElement>(inHand)?.closest<HTMLElement>('[data-group]');
       if (group) { this.tab = group.dataset.group!; if (innerWidth > 620) this.shut = false; }
     }
-    text('s-stock', RESOURCES.filter((r) => r !== 'blue' && r !== 'red').map((r) => [totalOre(w, r), r] as const).filter(([n]) => n).map(([n, r]) => `${n} ${NOUN[r]}`).join('\n'));
+    text('s-stock', siege ? '' : RESOURCES.filter((r) => r !== 'blue' && r !== 'red').map((r) => [totalOre(w, r), r] as const).filter(([n]) => n).map(([n, r]) => `${n} ${NOUN[r]}`).join('\n'));
 
     this.wave(w);
     this.goal(w);
@@ -260,11 +355,13 @@ export class Hud {
     // On a phone, messages appear under the goal, however tall it is.
     $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
     text('w-next', `${this.folded ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-    text('w-mix', waveMix(w, w.wave + 1).map((m) => `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}`).join(', '));
+    text('w-mix', inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
     text('w-now', w.enemies.length ? `${w.enemies.length}${this.folded && small ? '' : ' attacking'}` : '');
 
+    text('w-call', w.siege && earlyPay(w) ? `Call it now: +${earlyPay(w)}` : 'Call it now');
+
     // Markers at the edge of the screen: where the next wave will come from.
-    const points = waveAngles(w, w.wave + 1).map((a) => spawnPoint(w, a));
+    const points = origins(w, w.wave + 1);
     const marks = $('marks');
     while (marks.children.length < points.length) marks.append(document.createElement('span'));
     [...marks.children].forEach((el, i) => {
@@ -332,6 +429,9 @@ export class Hud {
     $('switch').hidden = !machine;
     if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
+    text('demolish', w.siege && b && TOWERS[b.type] ? `Sell for ${sellPrice(b.type)}` : 'Remove');
+    const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type) : [];
+    for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}`, u.text); }
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
       const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
@@ -342,14 +442,25 @@ export class Hud {
       const a = this.input.area();
       const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;
       const belts = a ? w.belts.filter((t) => { const x = t.tile % w.size, y = Math.floor(t.tile / w.size); return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1; }).length : 0;
-      text('p-title', 'Remove');
-      text('p-text', n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : 'Drag over an area to clear everything in it except the Core.');
+      text('p-title', w.siege ? 'Sell' : 'Remove');
+      text('p-text', w.siege ? (n ? `${n} ${n === 1 ? 'turret' : 'turrets'}` : 'Click a turret, or drag over several, to sell them.') : n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : 'Drag over an area to clear everything in it except the Core.');
     } else if (tool === 'belt') {
       const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
       text('p-text', !trace ? 'Hold and trace a path from storage or a machine. Draw on through turrets to feed a whole row.'
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
         : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
+    } else if (ghost && w.siege) {
+      const t = TOWERS[ghost.type]!, short = Math.ceil(t.cost - w.siege.cash);
+      text('p-title', BUILDINGS[ghost.type].name);
+      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? `${t.text} ${suits(ghost.type)}` : 'Turrets stand on high ground, the raised areas beside the lanes.');
+    } else if (b && w.siege && TOWERS[b.type]) {
+      const next = nextRank(b), n = b.kills ?? 0, rank = b.ups?.length ?? 0;
+      text('p-title', `${BUILDINGS[b.type].name}${rank ? ` ${'★'.repeat(rank)}` : ''}`);
+      text('p-text', `${n} ${n === 1 ? 'kill' : 'kills'}${BUILDINGS[b.type].turret!.kind === 'frost' || BUILDINGS[b.type].turret!.kind === 'beacon' ? ' helped' : ''}. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${suits(b.type)}` : `Fully upgraded. ${suits(b.type)}`}`);
+    } else if (b && w.siege) {
+      text('p-title', BUILDINGS[b.type].name);
+      text('p-text', TOWERS[b.type]?.text ?? `Keep them away from it. ${w.siege.lives} lives left.`);
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? `${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : 'Blocked here. Find clear ground.');
@@ -431,6 +542,15 @@ export class Hud {
     for (const sh of shields(w)) for (const t of sh.tiles) g.fillRect(t % n, Math.floor(t / n), 1, 1);
     g.fillStyle = '#e6d9ea';
     for (const b of w.belts) g.fillRect(b.tile % n, Math.floor(b.tile / n), 1, 1);
+    const site = siegeMap(w);
+    if (site) {
+      const { lanes, high } = groundOf(site, n);
+      g.fillStyle = '#a98aa6';
+      high.forEach((h, i) => { if (h) g.fillRect(i % n, Math.floor(i / n), 1.05, 1.05); });
+      g.strokeStyle = '#e8bd9c';
+      g.lineWidth = 2.6;
+      for (const l of lanes) { g.beginPath(); for (const p of l) g.lineTo(p.x, p.y); g.stroke(); }
+    }
     const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
     for (const b of w.buildings) {
       const d = BUILDINGS[b.type];
@@ -442,8 +562,7 @@ export class Hud {
     for (const i of w.mission?.items ?? []) dot(i.x, i.y, 1.1, '#4fdcff');
     const at = this.goalAt(w);
     if (at) { g.strokeStyle = '#4fdcff'; g.lineWidth = 1; g.beginPath(); g.arc(at.x, at.y, 3.2, 0, 7); g.stroke(); }
-    for (const a of waveAngles(w, w.wave + 1)) {
-      const p = spawnPoint(w, a);
+    for (const p of origins(w, w.wave + 1)) {
       g.fillStyle = '#ffc93c';
       g.beginPath();
       g.arc(p.x, p.y, 2.4, 0, 7);
@@ -464,6 +583,7 @@ export class Hud {
 
   /** Opening view: the Core, shifted toward the nearest ore so both are on screen. */
   openingView(w: World) {
+    if (w.siege) { this.r.target.set(w.size / 2, w.size / 2 + (innerWidth < innerHeight ? 0 : 4)); return; }
     const c = centre(getCore(w));
     // In a mission, lean toward the first thing to do.
     let best = c, bestD = Infinity;

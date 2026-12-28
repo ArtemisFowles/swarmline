@@ -1,6 +1,7 @@
-import { WAVES } from './data';
+import { SIEGE, WAVES } from './data';
 import { UPGRADES } from './research';
 import { missionOf } from './missions';
+import type { SiegeId } from './siege';
 import type { World } from './world';
 
 export interface Objective {
@@ -49,16 +50,21 @@ export const OBJECTIVES: Objective[] = [
 
 /** Games that count for a best score have one plain goal instead of the lessons. */
 export const ORDER = { res: 'cell', count: 200 } as const;
-const MODE_GOALS: Record<NonNullable<World['mode']>, Objective[]> = {
+const HOLD: Objective[] = [
+  { title: `Beat ${SIEGE.waves} waves`, goal: SIEGE.waves, progress: (w) => w.cleared, hint: 'Buy turrets below and put them on the raised ground. Every kill pays. Whatever reaches the Core costs lives.' },
+  ...Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${SIEGE.waves + (k + 1) * 5}`, goal: SIEGE.waves + (k + 1) * 5, progress: (w: World) => w.cleared, hint: 'You have won. See how much longer you can hold.' })),
+];
+const MODE_GOALS: Record<Exclude<NonNullable<World['mode']>, SiegeId>, Objective[]> = {
   // A new milestone every five waves, for as long as you last.
   endless: Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${(k + 1) * 5}`, goal: (k + 1) * 5, progress: (w) => w.cleared, hint: 'Your score is the number of waves you beat before the Core falls.' })),
   weekly: Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${(k + 1) * 5}`, goal: (k + 1) * 5, progress: (w) => w.cleared, hint: 'Everyone has this map and these creatures until Monday.' })),
   rush: [{ title: `Beat ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared, hint: 'The clock is your score. Call waves early to save time, if you dare.' }],
   order: [{ title: `Make ${ORDER.count} power cells`, goal: ORDER.count, progress: (w) => w.tally?.[ORDER.res] ?? 0, hint: 'The clock is your score. Assemblers make cells from coils and sprockets. Give them a depot to go to.' }],
 };
-export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.mode ? MODE_GOALS[w.mode] : OBJECTIVES);
+export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.siege ? HOLD : w.mode ? MODE_GOALS[w.mode as keyof typeof MODE_GOALS] : OBJECTIVES);
 /** Whether the game has just been won. Endless games never are. */
 export function won(w: World): boolean {
+  if (w.siege) return w.cleared >= SIEGE.waves;
   if (w.mission || w.mode === 'order') return w.objective >= goalsOf(w).length;
   return w.mode !== 'endless' && w.mode !== 'weekly' && w.cleared >= WAVES.goal;
 }

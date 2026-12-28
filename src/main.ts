@@ -1,11 +1,12 @@
 import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
-import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type BuildingType, type SpecialTurret } from './sim/data';
+import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType, type SpecialTurret } from './sim/data';
 import { UPGRADES } from './sim/research';
 import { goalsOf } from './sim/objectives';
 import { MISSIONS, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { loadProgress, onClock, record, weekSeed } from './progress';
+import { createSiege, isSiege } from './sim/siege';
 import { createWorld, migrate, type ModeId, type World } from './sim/world';
 import { $, Hud } from './view/hud';
 import { Sound } from './audio/sound';
@@ -27,7 +28,8 @@ function loadSave(s: Slot): World | null {
     return w && s === 'weekly' && w.seed !== weekSeed(Date.now()) ? null : w;
   } catch { return null; }
 }
-const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode));
+// Tower defense can be played on after it is won.
+const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode) && !w.siege);
 function save() {
   try {
     localStorage.setItem(YAW_KEY, String(renderer.yaw));
@@ -76,6 +78,9 @@ function handle(events: GameEvent[]) {
     if (e.type === 'destroyed') hud.toast(`${BUILDINGS[e.building].name} destroyed`);
     if (e.type === 'broken') hud.toast(`${BUILDINGS[e.building].name} broke down. Drones have to repair it`);
     if (e.type === 'say') menu.say(e.lines);
+    if (e.type === 'ranked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} can be upgraded`);
+    if (e.type === 'heart') hud.toast('You won a swarm heart. Spend it in the shop');
+    if (e.type === 'leak') { hud.leaked(); if (e.lives) hud.toast('One got through to the Core'); }
     if (e.type === 'won' || e.type === 'lost') {
       menu.ending(world, record(progress, world));
       if (e.type === 'won') setSpeed(0);
@@ -101,6 +106,7 @@ const toggleLabels = () => { hud.showLabels = !hud.showLabels; keepShown(); };
 let before = 1;
 const show = (draw: () => void) => { before = speed; setSpeed(0); draw(); };
 const drawTree = () => hud.research(world, (id) => { send({ type: 'research', id }); drawTree(); });
+const drawShop = () => hud.shop(world, (good) => { send({ type: 'buy', good }); drawShop(); }, (relic) => { send({ type: 'relic', relic }); drawShop(); });
 const drawSwarm = () => hud.swarm(world, (enemy, on) => { send({ type: 'use-enemy', enemy, on }); drawSwarm(); }, (enemy) => {
   // Close the screen, and make sure the game runs, so they can be watched.
   before = before || resumeSpeed;
@@ -115,7 +121,15 @@ function removeBelts(all: boolean) {
   input.belt = null;
 }
 
+/** Keys that only make sense with drones, ore or research. */
+const BASE_KEYS = ['0', 'tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
 function onKey(k: string) {
+  if (world.siege) {
+    const type = TOWER_TYPES[+k - 1];
+    if (type) { input.startPlacing(type); return; }
+    if (k === 'b') { show(drawShop); return; }
+    if (BASE_KEYS.includes(k)) return;
+  }
   if (k === '1') input.startPlacing('depot');
   if (k === '2') input.startPlacing('bay');
   if (k === '3') input.startPlacing('turret');
@@ -160,14 +174,14 @@ function start(w: World) {
   hud.reset();
   renderer.load(w);
   hud.openingView(w);
-  renderer.distance = innerWidth < innerHeight ? 46 : 34;
+  renderer.distance = w.siege ? (innerWidth < innerHeight ? 105 : 92) : innerWidth < innerHeight ? 46 : 34;
   menu.hush();
   sound.reset();
   for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close();
   setSpeed(1);
   if (w.lost) menu.ending(w, false);
 }
-const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId)
+const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId) : isSiege(s) ? createSiege(s)
   : createWorld(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
 function play(s: Slot, w: World) {
   save();
@@ -181,6 +195,7 @@ $('all').onclick = pickAll;
 $('drone').onclick = () => send({ type: 'queue-drone' });
 $('cancel-drone').onclick = () => send({ type: 'cancel-drone' });
 $('switch').onclick = flip;
+for (const pick of ['power', 'rate', 'range'] as const) $(`up-${pick}`).onclick = () => { if (input.building !== null) send({ type: 'upgrade', id: input.building, pick }); };
 $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
@@ -190,8 +205,9 @@ $('labels-on').onclick = toggleLabels;
 $('auto').onclick = toggleAuto;
 $('mend').onclick = toggleRepair;
 $('tree-open').onclick = () => show(drawTree);
+$('shop-open').onclick = () => show(drawShop);
 $('swarm-open').onclick = () => show(drawSwarm);
-for (const [id, close, key] of [['research', 'r-close', 't'], ['swarm', 'swarm-close', 'n']]) {
+for (const [id, close, key] of [['research', 'r-close', 't'], ['swarm', 'swarm-close', 'n'], ['shop', 'shop-close', 'b']]) {
   const d = $<HTMLDialogElement>(id);
   $(close).onclick = () => d.close();
   d.addEventListener('close', () => setSpeed(before));

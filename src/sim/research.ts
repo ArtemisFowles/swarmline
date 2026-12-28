@@ -1,4 +1,4 @@
-import { BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
+import { RANKS, RELIC, SHOP, TOWERS, type Upgrade3, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
@@ -74,11 +74,12 @@ export const UPGRADES = BRANCHES.flatMap((b) => b.upgrades);
 
 /** Early missions keep some buildings, belts and research for later. */
 export function allowed(w: World, what: BuildingType | 'belt'): boolean {
+  if (w.siege) return !!TOWERS[what as BuildingType];
   const only = missionOf(w)?.only;
   return !only || only.includes(what) || (only.includes('lab') && UPGRADES.some((u) => u.unlocks === what));
 }
 /** Whether a type of building can be built yet. */
-export const unlocked = (w: World, type: BuildingType) => (type === 'workshop' ? !!missionOf(w)?.parts : allowed(w, type)) && UPGRADES.every((u) => u.unlocks !== type || w.research.includes(u.id));
+export const unlocked = (w: World, type: BuildingType) => w.siege ? !!TOWERS[type] : (type === 'workshop' ? !!missionOf(w)?.parts : allowed(w, type)) && UPGRADES.every((u) => u.unlocks !== type || w.research.includes(u.id));
 
 /** What a machine is making, or undefined if the building is not a machine. */
 export function recipeOf(b: { type: BuildingType; holds: Res }): Recipe | undefined {
@@ -121,9 +122,19 @@ export function blocked(w: World, u: Upgrade): 'done' | 'tier' | 'earlier' | 'po
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
 export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / bonus(w).craft));
 /** Not always whole: turrets carry the rest over to the next shot. */
-export const shotTicks = (w: World, b: Building) => TICKS_PER_SECOND / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate);
+export const shotTicks = (w: World, b: Building) => TICKS_PER_SECOND / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate * RANKS.rate ** picked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
+/** Tower defense: how much stronger or weaker the shop makes all damage. */
+export const force = (w: World) => (w.siege ? (1 + SHOP.step * w.siege.goods.damage) * (w.siege.relic === 'longshot' ? RELIC.weak : 1) : 1);
+/** The damage of one shot. */
+export function shotDamage(w: World, b: { type: BuildingType; ups?: Upgrade3[] }): number {
+  const full = BUILDINGS[b.type].turret!.damage * bonus(w).damage * RANKS.power ** picked(b, 'power') * force(w);
+  return w.siege?.relic === 'siege' ? Math.max(0, full - RELIC.less) * RELIC.times : full;
+}
+/** How often an improvement was picked for a turret. */
+export const picked = (b: { ups?: Upgrade3[] }, what: Upgrade3) => b.ups?.filter((u) => u === what).length ?? 0;
 export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * bonus(w).shots);
-export const reach = (w: World, type: Building['type']) => BUILDINGS[type].turret!.range + bonus(w).range;
+export const reach = (w: World, b: { type: BuildingType; ups?: Upgrade3[] }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * RANKS.range ** picked(b, 'range')
+  * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);
 
 export interface Rates { uses: { res: Res; perSecond: number }[]; makes: { res: Res | 'points'; perSecond: number } | null }
 /** What a building uses and makes per second when it never has to wait. For planning. */

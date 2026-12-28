@@ -1,7 +1,8 @@
 import { nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
 import { ORDER } from '../sim/objectives';
-import { NOUN, TICKS_PER_SECOND, WAVES } from '../sim/data';
+import { NOUN, SIEGE, TICKS_PER_SECOND, WAVES } from '../sim/data';
 import { MISSIONS, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
+import { SIEGE_MAPS, isSiege } from '../sim/siege';
 import type { Sound } from '../audio/sound';
 import type { ModeId, World } from '../sim/world';
 
@@ -21,6 +22,9 @@ const MODES: { id: ModeId; name: string; about: string; more: string }[] = [
   { id: 'order', name: 'Big Order', about: `Make ${ORDER.count} ${NOUN[ORDER.res]} in the shortest time.`, more: 'Power cells sit at the end of the longest production chain: smelters, then coils and sprockets, then cells. The swarm still comes.' },
   { id: 'weekly', name: 'Weekly Map', about: 'The same map for everyone, until Monday.', more: 'Everyone who plays this week gets this map, these creatures and these waves. Your score is the number of waves you beat.' },
 ];
+/** Tower defense has one card in the menu, which leads to its maps. */
+const SIEGES = SIEGE_MAPS.map((m) => ({ id: m.id as ModeId, name: m.name, about: m.about, more: `${m.about} Creatures follow the lanes to your Core. Place turrets on the high ground beside them. They cost credits, stand at once and never run out of ammo. Every kill pays for more, and turrets with enough kills earn an upgrade of your choice. Look at what comes next: every creature fears a different turret. The shop has upgrades for all turrets, and one big choice after wave ${SIEGE.heartAfter}. You have ${SIEGE.lives} lives and ${SIEGE.waves} waves to beat, and you can play on after that.` }));
+const ALL_MODES = [...MODES, ...SIEGES];
 const WHO: Record<Speaker, { name: string; role: string; face: string }> = {
   tarr: { name: 'Tarr', role: 'Engineer, Long Patience', face: '<circle cx="24" cy="21" r="10"/><path d="M6 46c1-11 8-15 18-15s17 4 18 15z"/><path d="M12 22a12 12 0 0 1 24 0" fill="none" stroke="currentColor" stroke-width="3"/><rect x="9" y="19" width="6" height="9" rx="2"/><path d="M12 28c1 4 4 6 8 6" fill="none" stroke="currentColor" stroke-width="2.5"/>' },
   quill: { name: 'Quill', role: 'Mind of the Core', face: '<path d="M24 5l17 10v18L24 43 7 33V15z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M12 24c6-9 18-9 24 0-6 9-18 9-24 0z"/><circle cx="24" cy="24" r="4" fill="var(--panel)"/>' },
@@ -122,10 +126,37 @@ export class Menu {
       if (m === first) b.classList.add('next');
       return b;
     }));
-    $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')),
+    $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')), this.siegeCard(),
       card('open', 'Open map', 'Free play. Choose which creatures come, and try each one out.', 'No score kept'));
     const d = $<HTMLDialogElement>('menu');
     if (!d.open) d.showModal();
+  }
+
+  private siegeCard() {
+    const b = el('button', 'card') as HTMLButtonElement, foot = el('i'), going = SIEGES.filter((m) => this.act.saved(m.id)), beat = SIEGES.filter((m) => (this.progress.best[m.id]?.score ?? 0) >= SIEGE.waves).length;
+    foot.textContent = going.length ? `Under way: ${going.map((m) => m.name).join(', ')}` : beat ? `${beat} of ${SIEGES.length} maps beaten` : `${SIEGES.length} maps`;
+    if (going.length) b.classList.add('going');
+    b.append(el('b', '', 'Tower Defense'), el('span', '', 'No drones, no mining. Buy turrets on high ground and stop the swarm before it reaches the Core.'), foot);
+    b.onclick = () => this.sieges();
+    return b;
+  }
+  /** Choosing a tower defense map. */
+  sieges() {
+    const d = $<HTMLDialogElement>('brief');
+    $('brief-title').textContent = 'Tower Defense';
+    $('brief-text').replaceChildren(el('p', '', `Creatures follow the lanes to your Core. Buy turrets with credits and place them on high ground. Every kill pays for more.`));
+    $('brief-goals').replaceChildren(...SIEGES.map((m) => {
+      const b = el('button', 'card') as HTMLButtonElement, w = this.act.saved(m.id);
+      b.append(el('b', '', m.name), el('span', '', m.about), el('i', '', [w ? `Under way, wave ${w.wave}` : '', this.best(m.id) || (w ? '' : 'No score yet')].filter(Boolean).join('. ')));
+      if (w) b.classList.add('going');
+      b.onclick = () => this.brief(m.id);
+      return b;
+    }));
+    $('brief-go').hidden = $('brief-new').hidden = true;
+    $('brief-back').onclick = () => d.close();
+    if (!d.open) d.showModal();
+    d.scrollTop = 0;
+    this.stopReading();
   }
 
   /** The game played last, if it is still under way. */
@@ -135,7 +166,7 @@ export class Menu {
       return s && this.act.saved(s) ? s : this.act.saved('open') ? 'open' : null;
     } catch { return null; }
   }
-  name(s: Slot) { return s === 'open' ? 'open map' : [...MISSIONS, ...MODES].find((m) => m.id === s)!.name; }
+  name(s: Slot) { return s === 'open' ? 'open map' : [...MISSIONS, ...ALL_MODES].find((m) => m.id === s)!.name; }
   private best(id: ModeId): string {
     const b = this.progress.best[id];
     if (!b || (id === 'weekly' && b.seed !== weekSeed(Date.now()))) return '';
@@ -143,7 +174,7 @@ export class Menu {
   }
 
   brief(id: Slot) {
-    const m = MISSIONS.find((o) => o.id === id), mode = MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
+    const m = MISSIONS.find((o) => o.id === id), mode = ALL_MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
     $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
     $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a new map, with ${WAVES.goal} waves to survive. Every map is different. You can carry on for as long as you like afterwards.`)]),
       ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : []));
@@ -151,6 +182,9 @@ export class Menu {
     const go = $('brief-go'), fresh = $('brief-new');
     go.textContent = w ? `Continue from ${clock(w.tick)}` : m ? 'Begin mission' : 'Start';
     go.onclick = () => (w ? this.act.resume(id) : this.act.begin(id));
+    go.hidden = false;
+    // From a tower defense map, back leads to the choice of maps.
+    $('brief-back').onclick = () => (isSiege(id) ? this.sieges() : d.close());
     fresh.hidden = !w;
     fresh.textContent = id === 'open' ? 'New map' : 'Start again';
     fresh.onclick = () => this.act.begin(id);
@@ -166,7 +200,7 @@ export class Menu {
 
   /** Shown when a game is won or lost. */
   ending(w: World, better: boolean) {
-    const m = missionOf(w), won = !w.lost, mode = MODES.find((o) => o.id === w.mode), k = m ? MISSIONS.indexOf(m) : -1, time = clock(w.tick), d = $<HTMLDialogElement>('end');
+    const m = missionOf(w), won = !w.lost, mode = ALL_MODES.find((o) => o.id === w.mode), k = m ? MISSIONS.indexOf(m) : -1, time = clock(w.tick), d = $<HTMLDialogElement>('end');
     this.hush();
     const says: Element[] = [], add = (t: string, cls = '') => says.push(el('p', cls, t));
     let title = won ? 'You held the line' : 'The Core is lost';
@@ -176,6 +210,9 @@ export class Menu {
     } else if (mode && onClock(mode.id)) {
       if (won) { title = time; add(mode.id === 'rush' ? `${WAVES.goal} waves beaten, with ${w.kills} kills.` : `${ORDER.count} ${NOUN[ORDER.res]} made.`); }
       else add(`You lasted ${time} and beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'}.`);
+    } else if (w.siege) {
+      title = won ? `${mode!.name} held` : beaten(w.cleared);
+      add(won ? `${SIEGE.waves} waves beaten with ${w.siege.lives} of ${SIEGE.lives} lives left, and ${w.kills} kills. You can play on for a higher score.` : `Too many got through. You lasted ${time}, with ${w.kills} kills.`);
     } else if (mode) { title = beaten(w.cleared); add(`The Core fell after ${time}, with ${w.kills} kills.`); }
     else if (won) add(`All ${WAVES.goal} waves beaten, with ${w.kills} kills. The swarm keeps growing if you want to see how far you get.`);
     else add(`You beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'} and killed ${w.kills} in ${time}. Survive ${WAVES.goal} waves to win.`);
@@ -188,7 +225,7 @@ export class Menu {
     next.hidden = !m || !won;
     next.textContent = follow ? `Next: ${follow.name}` : 'Play endless';
     next.onclick = () => { d.close(); this.open(); this.brief(follow?.id ?? 'endless'); };
-    $('end-go').hidden = !won || !!m || !!mode;
+    $('end-go').hidden = !won || !!m || (!!mode && !w.siege);
     $('end-same').textContent = m || mode ? (won ? 'Play again' : 'Try again') : 'Same map again';
     $('end-new').hidden = !!m || !!mode;
     if (!d.open) d.showModal();

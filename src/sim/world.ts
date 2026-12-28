@@ -1,5 +1,5 @@
 import type { MissionId } from './missions';
-import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type PartType, type Res } from './data';
+import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type RelicId, type PartType, type Res, type Upgrade3 } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -66,6 +66,9 @@ export interface Building {
   off?: boolean;
   /** Machines and labs: switched off by the player. They take nothing in and start nothing new. */
   paused?: boolean;
+  /** Tower defense: creatures killed or helped to kill, and what was picked at each rank. */
+  kills?: number;
+  ups?: Upgrade3[];
 }
 
 /** 0 right (+x), 1 down (+y), 2 left, 3 up. */
@@ -118,6 +121,13 @@ export interface Enemy {
   poison?: number;
   chill?: number;
   mark?: number;
+  /** Tower defense: which lane it is on, how far along, how far off the middle, and its full health. */
+  lane?: number;
+  gone?: number;
+  /** The turrets behind whatever it suffers from, and how strong that is. */
+  by?: Partial<Record<'burn' | 'poison' | 'chill' | 'mark', { id: number; power: number }>>;
+  side?: number;
+  max?: number;
 }
 
 /** Something heavy that drones carry together to a set place. `x` and `y` are its middle. */
@@ -137,13 +147,23 @@ export interface MissionState {
   /** When things happened, by name. */
   flags: Record<string, number>;
 }
-export type ModeId = 'endless' | 'rush' | 'order' | 'weekly';
+/** The last three are the tower defense maps. */
+export type ModeId = 'endless' | 'rush' | 'order' | 'weekly' | 'switchback' | 'fork' | 'crossfire';
+
+/** Tower defense: what the player has, and the creatures of launched waves that have not set out yet. */
+export interface SiegeState {
+  cash: number; lives: number;
+  /** What has been bought in the shop, swarm hearts to spend, and what one was spent on. */
+  goods: Record<GoodId, number>; hearts: number; relic?: RelicId;
+  queue: { type: EnemyType; wave: number; lane: number; at: number; side: number }[] }
 
 export interface World {
   /** Set in story missions. */
   mission?: MissionState;
   /** Set in games that count for a best score. */
   mode?: ModeId;
+  /** Set in tower defense. */
+  siege?: SiegeState;
   /** Everything machines have made, by item. */
   tally?: Amounts;
   version: number;
@@ -170,7 +190,7 @@ export interface World {
   enemies: Enemy[];
   /** Mortar shells in the air, following their target until it dies, and patches of burning ground. */
   shells: { x: number; y: number; to: number; turret: number; left: number }[];
-  fires: { x: number; y: number; left: number }[];
+  fires: { x: number; y: number; left: number; by?: { id: number; power: number } }[];
   /** Puddles left by bloaters. */
   goo: { x: number; y: number; left: number }[];
   /** Kinds of creatures the player has left out of the waves. */

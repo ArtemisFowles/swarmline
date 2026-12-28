@@ -160,6 +160,9 @@ export class Sound {
       // Losing a building is always heard, wherever you are looking.
       else if (e.type === 'destroyed') { this.call(BUILDINGS[e.building].turret ? 'turretLost' : 'lost'); this.play('destroyed', this.near(e.x, e.y).loud > 0.35 ? e : undefined, this.near(e.x, e.y).loud > 0.35 ? 1 : 0.35); }
       else if (e.type === 'broken') { this.play('broken'); this.call('broken'); }
+      else if (e.type === 'bought') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }
+      else if (e.type === 'ranked' || e.type === 'heart') this.play('goal');
+      else if (e.type === 'leak') { this.play('bite'); this.call('core'); }
       else if (e.type === 'wave') this.play('wave');
       else if (e.type === 'drone-built') this.call('drone');
       else if (e.type === 'built') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }

@@ -1,12 +1,13 @@
 import { CRAFTS_HELD,
   AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, PARTS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
-  amounts, type BuildingType, type EnemyType, type Res,
+  amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type GoodId, type RelicId,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { sendGroup, stepCombat } from './combat';
 import { LAB, TIERS, UPGRADES, allowed, blocked, bonus, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
+import { canBuildTower, siegeCommand, stepSiege } from './siege';
 import { missionOf, reserved, type Line } from './missions';
 import { landed, partDone, stepMission } from './story';
 import { centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Item, type World } from './world';
@@ -43,6 +44,9 @@ export type Command =
   | { type: 'research'; id: string }
   /** Brings the next wave at once. */
   | { type: 'call-wave' }
+  | { type: 'buy'; good: GoodId }
+  | { type: 'relic'; relic: RelicId }
+  | { type: 'upgrade'; id: number; pick: Upgrade3 }
   | { type: 'queue-drone' }
   | { type: 'cancel-drone' };
 
@@ -67,6 +71,13 @@ export type GameEvent =
   | { type: 'say'; lines: Line[] }
   /** A story machine broke down. */
   | { type: 'broken'; building: BuildingType }
+  /** Tower defense: a turret bought, and a creature that reached the Core. */
+  | { type: 'bought'; id: number }
+  /** A turret has earned a rank. */
+  | { type: 'ranked'; id: number }
+  /** The swarm heart has been won. */
+  | { type: 'heart' }
+  | { type: 'leak'; lives: number; x: number; y: number }
   | { type: 'won' }
   | { type: 'lost' };
 
@@ -156,6 +167,7 @@ export const passesUnder = (type: BuildingType) => {
 };
 
 export function canPlace(w: World, type: BuildingType, x: number, y: number): boolean {
+  if (w.siege) return canBuildTower(w, type, x, y);
   const d = BUILDINGS[type];
   if (type === 'workshop' && w.buildings.some((b) => b.type === 'workshop')) return false;
   if (!d.buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
@@ -238,6 +250,7 @@ function assignBuild(d: Drone, site: number) {
 }
 
 export function command(w: World, c: Command): GameEvent[] {
+  if (w.siege) return siegeCommand(w, c);
   const ev: GameEvent[] = [];
   if (w.lost) return ev;
   const notice = (text: string) => ev.push({ type: 'notice', text });
@@ -998,6 +1011,8 @@ export function step(w: World): GameEvent[] {
   if (w.lost) return ev;
   w.tick++;
 
+  if (w.siege) { stepSiege(w, ev); return w.lost ? ev : stepGoals(w, ev); }
+
   const core = getCore(w);
   if (core.queue > 0) {
     if (core.timer > 0) {
@@ -1027,6 +1042,10 @@ export function step(w: World): GameEvent[] {
 
   if (w.lost) return ev;
   stepMission(w, ev);
+  return stepGoals(w, ev);
+}
+
+function stepGoals(w: World, ev: GameEvent[]): GameEvent[] {
   const goals = goalsOf(w);
   while (w.objective < goals.length && goals[w.objective].progress(w) >= goals[w.objective].goal) {
     ev.push({ type: 'objective', index: w.objective });
@@ -1036,7 +1055,7 @@ export function step(w: World): GameEvent[] {
   // Surviving is what wins, even if some of the guiding goals were skipped.
   if (w.finishedTick === null && won(w)) {
     w.finishedTick = w.tick;
-    w.objective = goals.length;
+    if (!w.siege) w.objective = goals.length;
     ev.push({ type: 'won' });
   }
   return ev;

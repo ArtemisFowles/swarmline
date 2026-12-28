@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Res } from '../sim/data';
+import { LANE, groundOf, siegeMap, squeeze } from '../sim/siege';
 import { rng, type World } from '../sim/world';
 
 // The alien landscape: painted ground, crags, minerals and small plants. All of it follows from the map's seed.
@@ -69,6 +70,21 @@ export function groundTexture(w: World, px: number): THREE.CanvasTexture {
     pts.forEach(([x, y], i) => (i ? p.lineTo(x + dx, y + dy) : p.moveTo(x + dx, y + dy)));
     p.stroke();
   };
+  // Lanes: a trodden band with a dark edge, and chevrons that show which way they run.
+  const site = siegeMap(w);
+  if (site) {
+    const lanes = groundOf(site, n).lanes.map((l) => l.map((q) => [q.x, q.y]));
+    for (const [width, color] of [[LANE.half * 2 + 0.5, '#4c3349'], [LANE.half * 2, '#c79a84'], [LANE.half * 2 - 0.5, '#d6ab92']] as [number, string][]) for (const l of lanes) {
+      // In short pieces, because the lane narrows at the chokes.
+      for (let k = 0; k < l.length - 1; k += 2) line(l.slice(k, k + 4), width * (0.25 + 0.75 * squeeze(site, l[k][0], l[k][1])), color);
+    }
+    lanes.forEach((l) => {
+      for (let k = 24; k < l.length - 12; k += 14) {
+        const [x, y] = l[k], [ax, ay] = l[k + 2], d = Math.hypot(ax - x, ay - y) || 1, ux = (ax - x) / d, uy = (ay - y) / d;
+        line([[x - ux * 0.35 - uy * 0.45, y - uy * 0.35 + ux * 0.45], [x, y], [x - ux * 0.35 + uy * 0.45, y - uy * 0.35 - ux * 0.45]], 0.16, '#a9785f');
+      }
+    });
+  }
   // Cracks, each with a lit lower edge and a few branches.
   const crack = (x: number, y: number, a: number, len: number, width: number) => {
     const pts = [[x, y]];
@@ -128,6 +144,45 @@ function loft(rings: number[][][]) {
 /** Points around a circle, in the order that makes walls face out. */
 const ring = (n: number, r: (k: number) => number, y: (k: number) => number, x0 = 0, z0 = 0) =>
   Array.from({ length: n }, (_, k) => { const a = (-k / n) * Math.PI * 2; return [x0 + Math.cos(a) * r(k), y(k), z0 + Math.sin(a) * r(k)]; });
+
+/** High ground: flat tops that carry on the painted ground, worn cliffs around them, and a bright line along the edge. */
+export function plateau(high: Uint8Array, n: number, rise: number) {
+  const top: number[] = [], uv: number[] = [], sides: number[] = [], tint: number[] = [], rim: number[] = [], rand = rng(311);
+  const low = new THREE.Color('#4b3350'), hi = new THREE.Color('#a07c90');
+  const wall = (ax: number, ay: number, bx: number, by: number, ox: number, oy: number) => {
+    // Two layers, the lower one standing out a little, like the ledges of the crags.
+    const steps = [[0, 0.22 + rand() * 0.12], [rise * 0.55, 0.14], [rise * 0.6, 0.03], [rise, 0]];
+    for (let k = 0; k + 1 < steps.length; k++) {
+      const [y0, o0] = steps[k], [y1, o1] = steps[k + 1], light = 0.9 + rand() * 0.2;
+      const a = [ax + ox * o0, y0, ay + oy * o0], b = [bx + ox * o0, y0, by + oy * o0], c = [bx + ox * o1, y1, by + oy * o1], d = [ax + ox * o1, y1, ay + oy * o1];
+      sides.push(...a, ...b, ...c, ...a, ...c, ...d);
+      for (const y of [y0, y0, y1, y0, y1, y1]) low.clone().lerp(hi, y / rise).multiplyScalar(light).toArray(tint, tint.length);
+    }
+    rim.push(ax, rise + 0.03, ay, bx, rise + 0.03, by);
+  };
+  high.forEach((h, i) => {
+    if (!h) return;
+    const x = i % n, y = Math.floor(i / n), at = (a: number, b: number) => a >= 0 && b >= 0 && a < n && b < n && !!high[b * n + a];
+    for (const [px, py] of [[x, y], [x, y + 1], [x + 1, y + 1], [x, y], [x + 1, y + 1], [x + 1, y]]) { top.push(px, rise, py); uv.push(px / n, 1 - py / n); }
+    if (!at(x, y + 1)) wall(x, y + 1, x + 1, y + 1, 0, 1);
+    if (!at(x, y - 1)) wall(x + 1, y, x, y, 0, -1);
+    if (!at(x + 1, y)) wall(x + 1, y + 1, x + 1, y, 1, 0);
+    if (!at(x - 1, y)) wall(x, y, x, y + 1, -1, 0);
+  });
+  const geo = (p: number[]) => new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  const t = geo(top).setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)), s = geo(sides).setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  t.computeVertexNormals();
+  s.computeVertexNormals();
+  return { top: t, sides: s, rim: geo(rim) };
+}
+
+/** Where creatures climb out: a ring of broken rock around a dark hole. */
+export function burrow(): THREE.BufferGeometry {
+  const rand = rng(808), n = 14, r = Array.from({ length: n }, () => 0.9 + rand() * 0.25), h = Array.from({ length: n }, () => 0.35 + rand() * 0.45);
+  const rim = facets(loft([ring(n, (k) => 2.3 * r[k], () => 0), ring(n, (k) => 1.85 * r[k], (k) => h[k]), ring(n, (k) => 1.5 * r[k], (k) => h[k] * 0.9), ring(n, () => 1.2, () => 0.06)]), '#3a2440', '#b08d9c', 0.8, 0.2, rand);
+  const hole = facets(new THREE.CircleGeometry(1.45, n).rotateX(-Math.PI / 2).translate(0, 0.1, 0), '#120816', '#120816', 1, 0, rand);
+  return mergeGeometries([rim, hole])!;
+}
 
 /** A few shapes of rock: a leaning crag of worn layers, with smaller stones at its foot. */
 export function crags(): THREE.BufferGeometry[] {

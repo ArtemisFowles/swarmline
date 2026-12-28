@@ -5,10 +5,11 @@ import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { LANE, canRank, groundOf, siegeMap } from '../sim/siege';
 import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
-import { crags, crystalMaterial, crystals, groundTexture, plants } from './land';
+import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
@@ -116,7 +117,7 @@ function bugGeometry(type: EnemyType) {
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
+interface BuildingView { reach: number; type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
 /** `hp` is what its health bar shows: damage counts when the bullet lands. `hit` is when the last one did. */
 interface BugView { x: number; y: number; px: number; py: number; turn: number; hp: number; coming: number; hit: number }
 /** A bullet on its way. The rules decide the hit at the moment of firing, and this lets you see it get there. Times are game time. */
@@ -132,6 +133,10 @@ const RING_LIFE = 0.45;
 const HUE = { dirt: new THREE.Color('#8a6068'), acid: new THREE.Color('#8fd020'), bug: new THREE.Color(C.bug), fire: new THREE.Color('#ff7a1c'), ember: new THREE.Color('#d8480a'), hot: new THREE.Color('#ffdf7a'), toxic: new THREE.Color('#2fc060'), ice: new THREE.Color('#2f9fe0'), mark: new THREE.Color('#d0208a'), arc: new THREE.Color('#b070ff'), laser: new THREE.Color('#20e0c0') };
 
 export interface Area { x0: number; y0: number; x1: number; y1: number }
+type Label = { id: number; text: string; warn: boolean; health: number; meter?: number; good?: number; making?: boolean; tone?: string; x: number; y: number };
+/** How high the high ground of tower defense is. */
+const RISE = 1.1;
+
 export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
 
 export class Renderer {
@@ -173,7 +178,6 @@ export class Renderer {
   private welds: THREE.LineSegments;
   private range: THREE.LineLoop;
   private now = 0;
-  private extraRange = 0;
   private beltStraight: THREE.InstancedMesh;
   private beltCorner: THREE.InstancedMesh;
   private beltSplit: THREE.InstancedMesh;
@@ -296,7 +300,7 @@ export class Renderer {
     this.beams = [];
     this.rings = [];
     this.puffs = [];
-    const n = w.size, rand = rng(w.seed + 99);
+    const n = w.size, rand = rng(w.seed + 99), site = siegeMap(w), high = this.high = site ? groundOf(site, n).high : null;
 
     const sun = new THREE.DirectionalLight('#fff0dc', 2.6);
     sun.position.set(n / 2 - 22, 45, n / 2 - 14);
@@ -315,8 +319,22 @@ export class Renderer {
     ground.receiveShadow = true;
     this.map.add(ground);
 
+    if (site && high) {
+      const p = plateau(high, n, RISE);
+      const top = new THREE.Mesh(p.top, new THREE.MeshStandardMaterial({ map: tex, color: '#e6d2e2', emissive: '#5a4660', emissiveIntensity: 0.55, roughness: 1 })), sides = new THREE.Mesh(p.sides, solid);
+      top.receiveShadow = sides.receiveShadow = sides.castShadow = top.castShadow = true;
+      this.map.add(top, sides, new THREE.LineSegments(p.rim, new THREE.LineBasicMaterial({ color: '#ffe3b0' })));
+      for (const l of groundOf(site, n).lanes) {
+        const hole = new THREE.Mesh(burrow(), solid);
+        hole.position.set(l[0].x, 0, l[0].y);
+        hole.castShadow = hole.receiveShadow = true;
+        this.map.add(hole);
+      }
+    }
+
     const lines: number[] = [];
-    for (let i = 0; i <= n; i++) lines.push(i, 0.02, 0, i, 0.02, n, 0, 0.02, i, n, 0.02, i);
+    if (high) high.forEach((h, i) => { if (h) { const x = i % n, y = Math.floor(i / n), t = RISE + 0.02; lines.push(x, t, y, x + 1, t, y, x, t, y, x, t, y + 1); } });
+    else for (let i = 0; i <= n; i++) lines.push(i, 0.02, 0, i, 0.02, n, 0, 0.02, i, n, 0.02, i);
     this.grid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)),
       new THREE.LineBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.16 }));
@@ -328,13 +346,14 @@ export class Renderer {
     this.loads.clear();
     this.spots.clear();
     const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const onLane = (x: number, y: number) => groundOf(site!, n).lanes.some((l) => l.some((p) => Math.hypot(p.x - x, p.y - y) < LANE.half + 0.2));
     // Plants and stones stand on open ground only, and go when something is built on them.
     this.decorKey = '';
     this.decor = plants().map((geo) => {
       const slots: { tile: number; at: THREE.Matrix4 }[] = [];
       for (let k = 0; k < n * n * 0.026; k++) {
         const x = rand() * n, y = rand() * n, tile = Math.floor(y) * n + Math.floor(x), s = 0.8 + rand() * 0.7;
-        if (w.rocks[tile] || w.oreMax[tile]) continue;
+        if (w.rocks[tile] || w.oreMax[tile] || high?.[tile] || (site && onLane(x, y))) continue;
         slots.push({ tile, at: new THREE.Matrix4().compose(new THREE.Vector3(x, 0, y), q.setFromAxisAngle(up, rand() * 6.28), new THREE.Vector3(s, s, s)) });
       }
       const mesh = new THREE.InstancedMesh(geo, solid, Math.max(1, slots.length));
@@ -481,7 +500,7 @@ export class Renderer {
   }
 
   placeCamera(size: number) {
-    this.distance = Math.min(75, Math.max(12, this.distance));
+    this.distance = Math.min(this.high ? 105 : 75, Math.max(12, this.distance));
     this.target.x = Math.min(size, Math.max(0, this.target.x));
     this.target.y = Math.min(size, Math.max(0, this.target.y));
     const back = Math.sin(TILT) * this.distance;
@@ -543,7 +562,7 @@ export class Renderer {
         if (!v) continue;
         const p = v.g.position;
         v.aim = Math.atan2(p.x - e.x, p.z - e.y);
-        const kind = BUILDINGS[v.type].turret!.kind, raise = Math.max(0, v.lift);
+        const kind = BUILDINGS[v.type].turret!.kind, raise = Math.max(0, v.lift) + p.y;
         const muzzle = (out: number) => new THREE.Vector3(p.x - Math.sin(v.aim) * out, (v.head?.position.y ?? 0.5) + raise, p.z - Math.cos(v.aim) * out);
         const hit = new THREE.Vector3(e.x, 0.3, e.y);
         if (kind === 'gun' || kind === 'venom') {
@@ -568,7 +587,7 @@ export class Renderer {
         if (kind === 'venom') {
           this.rings.push({ x: e.x, y: e.y, reach: EFFECTS.venom.splash, color: HUE.toxic, born: this.now });
         }
-        if (kind === 'frost' || kind === 'beacon') this.rings.push({ x: p.x, y: p.z, reach: BUILDINGS[v.type].turret!.range + this.extraRange, color: kind === 'frost' ? HUE.ice : HUE.mark, born: this.now });
+        if (kind === 'frost' || kind === 'beacon') this.rings.push({ x: p.x, y: p.z, reach: v.reach, color: kind === 'frost' ? HUE.ice : HUE.mark, born: this.now });
         if (kind === 'laser') this.beams.push({ from: muzzle(1), to: new THREE.Vector3(e.x, 0.35, e.y), width: 0.16, color: HUE.laser, born: this.now, life: 0.14 });
         if (kind === 'arc') {
           let from = new THREE.Vector3(p.x, 1.25 + raise, p.z);
@@ -660,6 +679,20 @@ export class Renderer {
     return { x: p.x, y: p.z };
   }
 
+  /** High ground of a tower defense map, one entry per tile. */
+  private high: Uint8Array | null = null;
+  private rise(b: { type: BuildingType }) { return this.high && b.type !== 'core' ? RISE : 0; }
+  private up = new THREE.Plane(new THREE.Vector3(0, 1, 0), -RISE);
+  /** The place under a screen position, on top of high ground where there is some. `top`: as if it were high everywhere. */
+  spotAt(sx: number, sy: number, top = false): { x: number; y: number } {
+    const low = this.groundAt(sx, sy);
+    if (!this.high) return low;
+    const p = this.ray.ray.intersectPlane(this.up, new THREE.Vector3());
+    if (!p) return low;
+    const n = Math.sqrt(this.high.length), x = Math.floor(p.x), y = Math.floor(p.z);
+    return top || (x >= 0 && y >= 0 && x < n && y < n && this.high[y * n + x]) ? { x: p.x, y: p.z } : low;
+  }
+
   toScreen(x: number, y: number, height = 0): { x: number; y: number } {
     const v = new THREE.Vector3(x, height, y).project(this.camera);
     return { x: ((v.x + 1) / 2) * innerWidth, y: ((1 - v.y) / 2) * innerHeight };
@@ -687,7 +720,6 @@ export class Renderer {
     this.drawArea(w, area);
     this.flyBullets();
     this.drawBugs(w, alpha);
-    this.extraRange = bonus(w).range;
     this.drawEffects(w, alpha);
     for (const b of w.buildings) this.drawBuilding(w, b);
     for (const [id, v] of this.buildings) {
@@ -719,7 +751,7 @@ export class Renderer {
       g.visible = true;
       const { w: gw, h: gh } = BUILDINGS[ghost.type];
       const over = w.belts.some((t) => { const x = (t.tile % w.size) - ghost.x, y = Math.floor(t.tile / w.size) - ghost.y; return x >= 0 && y >= 0 && x < gw && y < gh; });
-      g.position.set(c.x, over && passesUnder(ghost.type) ? LIFT : 0.03, c.y);
+      g.position.set(c.x, over && passesUnder(ghost.type) ? LIFT : 0.03 + this.rise(ghost), c.y);
       this.paint(g, ghost.ok ? M.ghostOk : M.ghostBad);
       // A depot shows its ore colour in solid, so blue and red cannot be confused.
       if (ghost.ok && ghost.type === 'depot') {
@@ -739,9 +771,9 @@ export class Renderer {
       const c = centre(o), def = BUILDINGS[o.type];
       if (def.turret) {
         this.range.position.set(c.x, 0.06, c.y);
-        this.range.scale.setScalar(reach(w, o.type));
+        this.range.scale.setScalar(reach(w, o));
       }
-      this.outline.position.set(c.x, 0.05, c.y);
+      this.outline.position.set(c.x, 0.05 + this.rise(o), c.y);
       this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
     }
     this.gl.render(this.scene, this.camera);
@@ -912,7 +944,7 @@ export class Renderer {
     for (const [id, d] of this.dying) { const v = this.bugViews.get(id); if (v) { v.px = d.x; v.py = d.y; } }
     const waiting: Enemy[] = [...this.dying].map(([id, d]) => ({ id, type: d.type, x: d.x, y: d.y, hp: 0, timer: 0 }));
     for (const e of waiting.length ? w.enemies.concat(waiting) : w.enemies) {
-      const type = e.type ?? 'crawler', def = ENEMIES[type], mesh = this.bugs[type], big = def.size;
+      const type = e.type ?? 'crawler', def = ENEMIES[type], mesh = this.bugs[type], big = def.size, full = e.max ?? def.hp;
       if (n[type] >= 600) continue;
       alive.add(e.id);
       let v = this.bugViews.get(e.id);
@@ -937,9 +969,9 @@ export class Renderer {
       const skin = e.chill ? COLD_BUG : e.target !== undefined && type === 'crawler' ? ANGRY_BUG : CALM_BUG;
       mesh.setColorAt(n[type], this.now - v.hit < 0.06 ? tint.copy(skin).multiplyScalar(2.2) : skin);
       mesh.setMatrixAt(n[type]++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), size.setScalar(big)));
-      if (v.hp < def.hp - 0.01 && bar < 2998) {
+      if (v.hp < full - 0.01 && bar < 2998) {
         // Small and thin on the small ones, so that a crowd stays readable.
-        const len = Math.max(0.42, 0.5 * big), thin = def.hp >= 60 ? 1 : 0.62, share = Math.max(0.001, v.hp / def.hp), shift = this.toGround((-len * (1 - share)) / 2, 0), top = 0.85 * big + 0.15;
+        const len = Math.max(0.42, 0.5 * big), thin = def.hp >= 60 ? 1 : 0.62, share = Math.max(0.001, v.hp / full), shift = this.toGround((-len * (1 - share)) / 2, 0), top = 0.85 * big + 0.15;
         q.setFromAxisAngle(up, this.yaw);
         this.bars.setColorAt(bar, tint.set('#1a0d1f'));
         this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x, top, v.y), q, size.set(len + 0.05, 1, thin * 1.5)));
@@ -996,7 +1028,7 @@ export class Renderer {
       if (!from || n >= 60) continue;
       const total = EFFECTS.mortar.flight * TICKS_PER_SECOND, t = Math.min(1, Math.max(0, 1 - (s.left - alpha) / total));
       const x = from.x + (s.x - from.x) * t, z = from.z + (s.y - from.z) * t;
-      this.shellMesh.setMatrixAt(n++, m4.makeTranslation(x, 1 + Math.sin(t * Math.PI) * 4 - t * 0.8, z));
+      this.shellMesh.setMatrixAt(n++, m4.makeTranslation(x, from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * 4 - t * 0.8, z));
     }
     done(this.shellMesh, n);
 
@@ -1126,16 +1158,17 @@ export class Renderer {
     if (!v) {
       const g = new THREE.Group(), model = modelOf(b.type), ghost = modelOf(b.type), c = centre(b);
       this.paint(ghost, M.site);
-      g.position.set(c.x, 0, c.y);
+      g.position.set(c.x, this.rise(b), c.y);
       g.add(model, ghost);
       this.things.add(g);
       const signs: THREE.Mesh[] = [], glow: THREE.Object3D[] = [];
       model.traverse((o) => { if (o.name === 'sign') signs.push(o as THREE.Mesh); if (o.name === 'glow') glow.push(o); });
-      v = { type: b.type, g, model, ghost, signs, glow, aim: 0, movers: [], busy: 0, work: b.id * 0.37, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
+      v = { reach: 0, type: b.type, g, model, ghost, signs, glow, aim: 0, movers: [], busy: 0, work: b.id * 0.37, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
       model.traverse((o) => { if (o.userData.motion) v!.movers.push(o); });
       this.buildings.set(b.id, v);
     }
     if (passesUnder(b.type)) this.drawHousing(w, b, v);
+    if (BUILDINGS[b.type].turret) v.reach = reach(w, b);
     const def = BUILDINGS[b.type];
     v.ghost.visible = !b.done;
     v.model.visible = b.done || sum(b.delivered) > 0;
@@ -1215,7 +1248,12 @@ export class Renderer {
     }));
   }
 
-  labels(w: World): { id: number; text: string; warn: boolean; health: number; meter?: number; good?: number; making?: boolean; tone?: string; x: number; y: number }[] {
+  labels(w: World): Label[] {
+    // Turrets never run dry here, so all they show is their rank.
+    if (w.siege) { const c = centre(w.buildings[0]); return [...w.buildings.flatMap((b) => {
+      const up = canRank(b), ranks = b.ups?.length ?? 0, m = centre(b), down = this.toGround(0, BUILDINGS[b.type].h * 0.5 + 0.3);
+      return up || ranks ? [{ id: b.id, text: up ? 'Upgrade' : '★'.repeat(ranks), warn: up, health: 1, ...this.toScreen(m.x + down.x, m.y + down.y, RISE) }] : [];
+    }), { id: w.buildings[0].id, text: `${w.siege.lives} ${w.siege.lives === 1 ? 'life' : 'lives'} left`, warn: w.siege.lives <= 5, health: 1, ...this.toScreen(c.x, c.y + 2.2) }]; }
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
     const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
       id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,

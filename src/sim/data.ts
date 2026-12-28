@@ -43,7 +43,7 @@ export type SpecialTurret = 'mortar' | 'flame' | 'venom' | 'frost' | 'arc' | 'la
 
 export interface TurretDef {
   /** What it does when it fires. See stepTurret. */
-  kind: 'gun' | SpecialTurret;
+  kind: TurretKind;
   /** Items it can be loaded with, best first. */
   feeds: Res[];
   range: number; // tiles
@@ -301,3 +301,77 @@ export const SWARM = {
   /** When one is shot, others this close join it in going for the turret. */
   rallyRadius: 5,
 };
+
+// ---- Tower defense ----
+
+/** Everything about the difficulty and the money, in one place. */
+export const SIEGE = {
+  lives: 20, cash: 160, waves: 30, heartAfter: 15, firstSeconds: 40, everySeconds: 32,
+  /** Share of the price returned when a turret is sold. */
+  refund: 0.75,
+  /** Credits for a creature worth one crawler, for beating a wave, and for each second a wave is called early. */
+  kill: 4, beaten: (wave: number) => 15 + 3 * wave, early: 1,
+  /** How many crawlers' worth of creatures come, and how much tougher they are than usual. */
+  size: (wave: number) => 6 + 2.4 * wave,
+  tough: (wave: number, growth: number) => 1.1 * growth ** (wave - 1),
+};
+/** What turrets cost here, in the order of the build menu, and what they do in this kind of game. */
+export const TOWERS: Partial<Record<BuildingType, { cost: number; text: string }>> = {
+  turret: { cost: 50, text: 'Cheap and quick. Good against ordinary crawlers.' },
+  heavy: { cost: 120, text: 'Hits hard from far away. Beetles and brutes shrug off bullets.' },
+  frost: { cost: 90, text: 'Halves the speed of everything around it.' },
+  venom: { cost: 90, text: 'Poison ignores armour, and jumps to others when its victim dies.' },
+  flame: { cost: 100, text: 'Short reach. Sets the lane on fire. Best right beside a narrow stretch.' },
+  mortar: { cost: 150, text: 'Shells that hurt a whole crowd, best where a lane narrows. Cannot hit anything close.' },
+  arc: { cost: 170, text: 'Lightning that jumps along the line. Twice as strong against chilled creatures.' },
+  beacon: { cost: 150, text: 'Everything around it takes 50% more damage from all your turrets.' },
+  laser: { cost: 320, text: 'Burns through everything in a straight line. Put it where it looks along a lane.' },
+};
+export const TOWER_TYPES = Object.keys(TOWERS) as BuildingType[];
+
+export type TurretKind = 'gun' | SpecialTurret;
+/** What a turret does its harm with. */
+export type HarmKind = TurretKind;
+/** Tower defense: what works well against each creature, and what hardly does. Everything else does its usual damage. */
+export const MATCH = { weak: 1.7, resists: 0.4 };
+export const FOES: Partial<Record<EnemyType, { weak?: HarmKind; resists?: HarmKind }>> = {
+  runner: { weak: 'arc', resists: 'mortar' },
+  splitter: { weak: 'mortar' },
+  beetle: { weak: 'venom', resists: 'gun' },
+  brute: { weak: 'laser', resists: 'gun' },
+  bloater: { weak: 'flame', resists: 'venom' },
+  brood: { weak: 'venom', resists: 'laser' },
+};
+export const HARM_NAMES: Record<HarmKind, string> = { gun: 'bullets', mortar: 'shells', flame: 'fire', venom: 'poison', frost: 'cold', arc: 'lightning', laser: 'lasers', beacon: 'marks' };
+
+/** Turrets earn a rank with every so many kills, and the player picks what each one improves. */
+export type Upgrade3 = 'power' | 'rate' | 'range';
+export const RANKS = { kills: [10, 35, 90], power: 1.4, rate: 1.35, range: 1.15, colder: 0.8, mark: 0.2 };
+/** What can be improved. A cryo turret or a beacon gains nothing from working faster. */
+export const upgradesFor = (type: BuildingType): { id: Upgrade3; text: string }[] => {
+  const kind = BUILDINGS[type].turret!.kind;
+  return [
+    { id: 'power' as const, text: kind === 'frost' ? 'Slows more' : kind === 'beacon' ? 'Mark adds 20% more' : 'Damage +40%' },
+    ...(kind === 'frost' || kind === 'beacon' ? [] : [{ id: 'rate' as const, text: 'Fire rate +35%' }]),
+    { id: 'range' as const, text: 'Range +15%' },
+  ];
+};
+
+/** The shop. Goods are paid for in credits, help every turret, and can be bought again at a higher price. */
+export type GoodId = 'damage' | 'rate' | 'range' | 'bounty';
+export const GOODS: Record<GoodId, { name: string; text: string; cost: number }> = {
+  damage: { name: 'Sharper rounds', text: 'All turrets do 10% more damage', cost: 200 },
+  rate: { name: 'Faster loaders', text: 'All turrets fire 10% faster', cost: 200 },
+  range: { name: 'Better optics', text: 'All turrets reach 10% farther', cost: 160 },
+  bounty: { name: 'Salvage crews', text: 'Kills pay 10% more', cost: 120 },
+};
+export const SHOP = { most: 5, step: 0.1, dearer: 1.5 };
+/** The one big choice, paid for with the swarm heart. Each gives a lot and takes something away. */
+export type RelicId = 'longshot' | 'overdrive' | 'siege' | 'toxic';
+export const RELICS: Record<RelicId, { name: string; gain: string; loss: string }> = {
+  longshot: { name: 'Far sight', gain: 'All turrets reach twice as far', loss: 'They do half the damage' },
+  overdrive: { name: 'Overdrive', gain: 'All turrets fire twice as fast', loss: 'They reach a third less far' },
+  siege: { name: 'Heavy charges', gain: 'Whatever is left of each shot hits three times as hard', loss: 'Every shot first loses 6 damage. Ruins fast little guns, makes big ones monstrous' },
+  toxic: { name: 'Toxic payload', gain: 'All damage becomes poison: it ignores armour and tears up beetles and brood mothers', loss: 'Bloaters shrug it off, and no other weakness counts any more' },
+};
+export const RELIC = { far: 2, weak: 0.5, fast: 2, near: 0.67, less: 6, times: 3 };

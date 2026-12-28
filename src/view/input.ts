@@ -106,7 +106,7 @@ export class Input {
   }
 
   private tileAt(sx: number, sy: number): number {
-    const p = this.r.groundAt(sx, sy), n = this.world().size, x = Math.floor(p.x), y = Math.floor(p.y);
+    const p = this.r.spotAt(sx, sy), n = this.world().size, x = Math.floor(p.x), y = Math.floor(p.y);
     return x < 0 || y < 0 || x >= n || y >= n ? -1 : y * n + x;
   }
 
@@ -162,7 +162,7 @@ export class Input {
   private moveGhost(sx: number, sy: number) {
     const g = this.ghost;
     if (!g) return;
-    const p = this.r.groundAt(sx, sy), d = BUILDINGS[g.type], n = this.world().size;
+    const p = this.r.spotAt(sx, sy, true), d = BUILDINGS[g.type], n = this.world().size;
     g.x = Math.max(0, Math.min(n - d.w, Math.round(p.x - d.w / 2)));
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
     g.ok = canPlace(this.world(), g.type, g.x, g.y);
@@ -302,7 +302,7 @@ export class Input {
       const s = this.r.droneOnScreen(d), dist = Math.hypot(s.x - x, s.y - y);
       if (dist < best) { best = dist; drone = d.id; }
     }
-    const p = this.r.groundAt(x, y), b = buildingAt(w, Math.floor(p.x), Math.floor(p.y));
+    const p = this.r.spotAt(x, y), b = buildingAt(w, Math.floor(p.x), Math.floor(p.y));
     if (this.touch && this.selected.size) {
       // No right button on touch: with drones selected, tapping something useful is an order.
       const ore = w.ore[Math.floor(p.y) * w.size + Math.floor(p.x)] > 0;

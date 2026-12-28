@@ -160,3 +160,15 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #top #speed{grid-column:3;grid-row:1;justify-self:end;margin:0}
 @media(max-width:620px){#crew,#ores{display:grid;gap:0}#top .stat b{font-size:15px}#top .stat span{font-size:12px}#ores .stat{display:grid;grid-template-columns:auto auto;justify-content:start}#ores .stat b{font-size:17px}#top #speed button{min-width:30px}}
 #p-actions:has(#switch:not([hidden])){flex:1 1 auto}#switch:not([hidden]){margin-left:auto}
+/* Tower defense: only turrets to build, and lives and credits in the top bar. */
+.siege #tabs [role=tablist],.siege #swarm-open,.siege #labels-on{display:none!important}.siege #tabs{justify-content:flex-end}
+.lives b{color:var(--red)}.cash b{color:var(--hot)}
+.lives.hit{animation:hit .5s}@keyframes hit{0%{background:var(--red);border-radius:4px}}
+#brief-goals .card{width:100%}
+@media(prefers-reduced-motion:reduce){.lives.hit{animation:none}}
+.siege #w-row{flex-wrap:wrap}.siege #goal #w-row #w-mix{flex:1 1 100%;white-space:pre-line;font-size:15px;color:var(--ink)}
+#shop{width:min(1000px,calc(100vw - 32px));max-width:none}#shop header{display:flex;align-items:center;gap:18px}#shop h1{margin:0}#shop h2{margin:20px 0 8px;font-size:18px}#shop p{margin:0 0 10px}#shop p:empty{display:none}#shop-cash{color:var(--hot);font-size:19px}#shop-close{margin-left:auto}
+#shop .card:disabled{background:#36203c;color:var(--ink);cursor:default}#shop .card:not(:disabled){border-color:var(--hot)}#shop .card .gain{color:#c2f04a}#shop .card .loss{color:var(--red)}
+#build #tabs #shop-open.main{background:var(--hot);color:#2a1730}#build #tabs #shop-open.main span,#build #tabs #shop-open.main kbd{color:inherit}
+.siege #build{width:min(100%,1240px)}@media(min-width:1100px){.siege .group{flex-wrap:nowrap;justify-content:center}.siege #build .group button{padding:6px 24px 6px 10px;white-space:nowrap}}
+@media(min-width:900px){#shop .cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
