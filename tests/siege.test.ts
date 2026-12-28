@@ -300,7 +300,7 @@ describe('tower defense', () => {
     command(w, { type: 'relic', relic: 'siege' });
     expect([shotDamage(w, light), shotDamage(w, big)]).toEqual([0, 17 * 2.2]);
     command(w, { type: 'relic', relic: 'longshot' });
-    expect(w.siege!.relic).toBe('siege');
+    expect(w.siege!.relic).toBe('overdrive');
     const v = rich();
     v.siege!.hearts = 1;
     command(v, { type: 'relic', relic: 'longshot' });
@@ -323,9 +323,9 @@ describe('tower defense', () => {
 
   for (const m of SIEGE_MAPS) {
     it(`${m.name}: a good mix wins, and gets the heart`, () => {
-      const { w, log } = playSiege(m.id, MIX, { relic: 'siege' });
+      const { w, log } = playSiege(m.id, MIX, { relic: 'overdrive' });
       expect(w.finishedTick, log.join(' ')).not.toBeNull();
-      expect(w.siege!.relic).toBe('siege');
+      expect(w.siege!.relic).toBe('overdrive');
     });
     it(`${m.name}: a few turrets are not enough`, () => { expect(playSiege(m.id, MIX, { most: 4 }).w.lost).toBe(true); });
   }
