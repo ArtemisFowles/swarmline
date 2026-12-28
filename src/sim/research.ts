@@ -37,17 +37,17 @@ export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
   { name: 'Industry', upgrades: [
     { id: 'belts1', name: 'Fast belts', text: 'Belts carry 50% more', tier: 1, gives: { belt: 1.5 } },
     { id: 'furnaces', name: 'Hot furnaces', text: 'Every machine runs 50% faster', tier: 2, gives: { craft: 1.5 } },
-    { id: 'belts2', name: 'Express belts', text: 'Belts carry twice as much as at first', tier: 3, gives: { belt: 2 } },
+    { id: 'belts2', name: 'Express belts', text: 'Belts carry 100% more', tier: 3, gives: { belt: 2 } },
   ] },
   { name: 'Loading', upgrades: [
     { id: 'magazines', name: 'Bigger magazines', text: 'Turrets hold 50% more shots', tier: 1, gives: { shots: 1.5 } },
     { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire 50% faster', tier: 2, gives: { rate: 1.5 } },
-    { id: 'drums', name: 'Drum magazines', text: 'Turrets hold twice as many shots as at first', tier: 3, gives: { shots: 2 } },
+    { id: 'drums', name: 'Drum magazines', text: 'Turrets hold 100% more shots', tier: 3, gives: { shots: 2 } },
   ] },
   { name: 'Firepower', upgrades: [
     { id: 'damage1', name: 'Heavy rounds', text: 'Every shot does 25% more damage', tier: 1, gives: { damage: 1.25 } },
     { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', tier: 2, gives: { range: 2 } },
-    { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage than at first', tier: 3, gives: { damage: 1.6 } },
+    { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', tier: 3, gives: { damage: 1.6 } },
   ] },
   { name: 'Siege', upgrades: [
     { id: 'mortar', name: 'Mortar', text: 'New turret: shells that hit a whole area', tier: 1, gives: {}, unlocks: 'mortar' },
