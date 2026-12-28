@@ -1,4 +1,3 @@
-import { beltAt } from './belts';
 import { BUILDINGS, PARTS, TICKS_PER_SECOND, type PartType } from './data';
 import { missionOf, type Line } from './missions';
 import type { GameEvent } from './sim';
@@ -15,14 +14,15 @@ export function machine(w: World): Building[] | null {
   const all = m.parts!.map((p) => w.buildings.find((b) => b.type === p));
   return all.every((b) => b) ? (all as Building[]) : null;
 }
-/** Whether something is being mined too close to a machine that needs quiet. */
-export function noisy(w: World): boolean {
-  const reach = missionOf(w)?.run?.quiet, at = machine(w)?.[0];
+/** Whether a place is too close to dig to a machine that needs quiet. */
+export function hushed(w: World, x: number, y: number): boolean {
+  const reach = missionOf(w)?.run?.quiet, at = reach ? machine(w)?.[0] : undefined;
   if (!reach || !at) return false;
-  const c = centre(at), n = w.size, near = (x: number, y: number) => Math.hypot(x - c.x, y - c.y) <= reach;
-  return w.drones.some((d) => d.status === 'mining' && near(d.x, d.y))
-    || w.belts.some((b) => near((b.tile % n) + 0.5, Math.floor(b.tile / n) + 0.5) && [0, 1, -1, n, -n].some((o) => w.ore[b.tile + o] > 0 && !beltAt(w, b.tile + o)));
+  const c = centre(at);
+  return Math.hypot(x - c.x, y - c.y) <= reach;
 }
+/** Whether drones are mining too close to a machine that needs quiet. Belts there leave the crystals alone by themselves. */
+export const noisy = (w: World) => w.drones.some((d) => d.status === 'mining' && hushed(w, d.x, d.y));
 
 export function stepMission(w: World, ev: GameEvent[]) {
   const m = missionOf(w), s = w.mission;

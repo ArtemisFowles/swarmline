@@ -1243,7 +1243,7 @@ export class Renderer {
       } else if (def.device) {
         const all = machine(w);
         warn = !!b.off || (!!all && !b.timer);
-        text = b.off ? 'Broken: repair it' : b.timer ? 'Running' : !all ? 'In place' : noisy(w) ? 'Too loud: stop mining here' : 'Waiting';
+        text = b.off ? 'Broken: repair it' : b.timer ? 'Running' : !all ? 'In place' : noisy(w) ? 'Too loud: drones are mining here' : 'Waiting';
       } else if (b.type === 'station') text = def.name;
       else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
       else if (b.type === 'core') text = BASIC.filter((r) => def.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]}/${def.storage[r]} ${NOUN[r]}`).join(', ');

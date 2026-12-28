@@ -72,6 +72,25 @@ describe('story missions', () => {
     const quietTicks = w.mission!.ran - before;
     expect(quietTicks).toBeLessThan(20);
   });
+  it('let belts run past crystals near the resonator, where they no longer dig', () => {
+    const w = calm(startMission('quiet')), at = missionOf(w)!.spots!.resonator!, near = (i: number) => Math.hypot((i % 64) + 0.5 - at.x - 1, Math.floor(i / 64) + 0.5 - at.y - 1) < 11;
+    // A turret at the end of a belt that starts among the crystals.
+    const tile = w.ore.findIndex((o, i) => o > 0 && !w.red[i] && near(i) && w.ore[i + 1] > 0 && canPlace(w, 'turret', (i % 64) + 2, Math.floor(i / 64)));
+    const gun = add(w, 'turret', (tile % 64) + 2, Math.floor(tile / 64));
+    w.drones = [];
+    w.belts = [0, 1].map((k) => ({ tile: tile + k, dir: 0, items: [], dig: 0 }));
+    w.beltRev++;
+    const mined = w.mined.blue + w.mined.red;
+    run(w, 10);
+    const before = w.mined.blue + w.mined.red;
+    expect(before).toBeGreaterThan(mined);
+    add(w, 'resonator', at.x, at.y);
+    w.mission!.flags.resonator = 1;
+    gun.ammo = 0;
+    run(w, 10);
+    expect(w.mined.blue + w.mined.red).toBe(before);
+    expect(w.mission!.ran).toBeGreaterThan(195);
+  });
   it('open up buildings step by step', () => {
     expect(unlocked(startMission('touchdown'), 'smelter')).toBe(false);
     expect(unlocked(startMission('touchdown'), 'turret')).toBe(true);

@@ -1,6 +1,7 @@
 import { CRAFTS_HELD, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
 import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, getCore, inputsOf, intake, isStore, loadTurret, oreType, partNeed, passesUnder, perCraft, space } from './sim';
 import { bonus, craftTicks } from './research';
+import { hushed } from './story';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
 // Belts. The rules, for the player and for this code:
@@ -278,6 +279,8 @@ function load(w: World, n: Net, b: Belt, route: Route) {
       return;
     }
   }
+  // Near a machine that needs quiet, belts only carry.
+  if (hushed(w, (b.tile % w.size) + 0.5, Math.floor(b.tile / w.size) + 0.5)) return;
   const digTicks = Math.round((BELT.digSeconds * TICKS_PER_SECOND) / bonus(w).mining);
   if (b.dig < digTicks) b.dig++;
   if (b.dig < digTicks || !room) return;
