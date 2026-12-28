@@ -1,4 +1,4 @@
-:root{color-scheme:dark;--panel:#2a1730;--raised:#43294b;--line:#64456d;--ink:#fbf4fb;--soft:#d3bfd6;--ore:#6cc1ff;--red:#ff7a88;--hot:#ffc93c}
+:root{color-scheme:dark;--panel:#2a1730;--raised:#43294b;--line:#64456d;--ink:#fbf4fb;--soft:#d3bfd6;--ore:#6cc1ff;--red:#ff7a88;--hot:#ffc93c;--study:#c3adff}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
@@ -29,7 +29,7 @@ button[aria-disabled=true]{color:#a88fad}
 .stat{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
 .stat b{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums}
 .stat span{color:var(--soft);font-size:14px}
-.blue b{color:var(--ore)}.red b{color:var(--red)}.ammo b{color:var(--hot)}
+.blue b{color:var(--ore)}.red b{color:var(--red)}.ammo b{color:var(--hot)}.study b{color:var(--study)}
 #speed{margin-left:auto;display:flex;gap:4px}
 #speed button{padding:4px 11px}
 #goal{position:fixed;top:68px;left:12px;width:270px;padding:10px 14px 12px;background:var(--panel);border-radius:8px;pointer-events:none}
@@ -61,10 +61,27 @@ dt{font-weight:700;color:var(--ore)}dd{margin:0}
 dialog p{color:var(--soft)}
 dialog div{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:820px){#build button{font-size:15px}#build span{font-size:13px}#build{gap:4px}#build button{padding:6px 22px 6px 9px}#top{gap:14px}.stat span{font-size:13px}#mini{width:104px;height:104px}#goal{width:240px}}
-#build{display:grid;grid-template-columns:repeat(7,auto)}
-@media(max-width:1180px){#build{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));width:100%;max-width:940px;overflow:visible}#build button{align-content:start}}
+#build{display:grid;grid-template-columns:repeat(9,auto)}
+@media(max-width:1280px){#build{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));width:100%;max-width:940px;overflow:visible}#build button{align-content:start}}
 @media(max-width:620px),(pointer:coarse){kbd{display:none}#build button{padding-right:12px}}
 @media(max-width:620px){
 #top{flex-wrap:wrap;gap:2px 9px;padding:6px 10px}.stat{gap:4px}.stat b{font-size:15px}.stat span{font-size:12px}#speed{margin:0;width:100%}#speed button{flex:1}
 #goal,#side,#toasts{top:98px}#goal{left:8px;width:calc(100vw - 142px)}#side{right:8px}
-#toasts{top:270px}#dock{padding:0 6px 6px}#panel{width:100%}#build{gap:4px;padding:4px;grid-template-columns:repeat(5,minmax(0,1fr))}#build button{padding:5px 7px;font-size:15px}#build span{font-size:13px}}
+#toasts{top:270px}#dock{padding:0 6px 6px}#panel{width:100%}#build{gap:4px;padding:4px;grid-template-columns:none;grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-auto-columns:92px;overflow-x:auto}#build button{padding:5px 7px;font-size:15px}#build span{font-size:13px}}
+/* Research: a row per branch, a column per tier. */
+#research{width:min(1000px,calc(100vw - 32px));max-width:none;padding:18px 22px 22px}
+#research header{display:flex;align-items:center;gap:18px;margin-bottom:14px}
+#research h1{margin:0}#r-points{color:var(--study);font-size:19px}#r-close{margin-left:auto}
+#tree{display:grid;grid-template-columns:110px repeat(3,minmax(0,1fr));gap:10px 26px;align-items:stretch}
+#tree .tier{display:grid;gap:0;align-content:start}#tree .tier span{color:var(--soft);font-size:14px}
+#tree h2{margin:0;align-self:center;font-size:17px;line-height:1.15}
+.up{position:relative;display:grid;align-content:start;gap:1px;text-align:left;padding:8px 12px;border:2px solid transparent}
+.up span{font-size:15px;color:var(--soft);line-height:1.25}.up i{font-style:normal;font-size:14px;font-weight:700}
+.up.ready{border-color:var(--study)}.up.ready i{color:var(--study)}
+.up.done{background:var(--study);color:#24163f}.up.done span{color:#3d2b63}
+.up.tier,.up.earlier,.up.points{cursor:default}.up.tier,.up.earlier{background:#36203c}.up.tier i,.up.earlier i{color:var(--soft)}
+.up:disabled{color:var(--ink)}.up.done:disabled{color:#24163f}
+.up:not(:nth-child(4n+2))::before{content:"";position:absolute;right:calc(100% + 2px);top:50%;width:26px;border-top:3px solid var(--line)}
+@media(max-width:700px){#research{padding:14px}#research header{flex-wrap:wrap;gap:4px 12px}#research h1{font-size:25px}
+#tree{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px}#tree .corner{display:none}#tree h2{grid-column:1/-1;margin-top:6px}
+.up{padding:6px 7px}.up b{font-size:15px;line-height:1.15}.up span,#tree .tier span{font-size:13px}.up i{font-size:13px}.up::before{display:none}}

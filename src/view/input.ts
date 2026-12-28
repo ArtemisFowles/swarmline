@@ -94,7 +94,7 @@ export class Input {
 
   /** Changes what the depot being placed will hold. The choice sticks for later depots. */
   flipDepot() {
-    if (this.ghost?.type !== 'depot') return;
+    if ((this.ghost?.type !== 'depot' && this.ghost?.type !== 'lab')) return;
     this.depotFor = this.ghost.holds = nextRes(this.ghost.holds);
   }
 
@@ -144,7 +144,7 @@ export class Input {
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
     g.ok = canPlace(this.world(), g.type, g.x, g.y);
     const c = centre(g);
-    g.holds = this.depotFor ?? nearestPatch(this.world(), c.x, c.y);
+    g.holds = this.depotFor ?? (g.type === 'lab' ? 'blue' : nearestPatch(this.world(), c.x, c.y));
   }
 
   /** Zooms while keeping the point under the cursor in place. */

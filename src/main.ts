@@ -47,6 +47,14 @@ const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) =
 const pickAll = () => input.select(world.drones.map((d) => d.id));
 
 const toggleAuto = () => send({ type: 'auto-load', on: !world.autoLoad });
+const toggleRepair = () => send({ type: 'auto-repair', on: !world.autoRepair });
+/** The game waits while the research screen is open. */
+let before = 1;
+const drawTree = () => hud.research(world, (id) => { send({ type: 'research', id }); drawTree(); });
+const openResearch = () => {
+  before = speed; setSpeed(0);
+  drawTree();
+};
 const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
 function removeBelts(all: boolean) {
   if (input.belt === null) return;
@@ -64,6 +72,9 @@ function onKey(k: string) {
   if (k === '7') input.startPlacing('smelter');
   if (k === '8') input.startPlacing('factory');
   if (k === 'tab') input.flipDepot();
+  if (k === '9') input.startPlacing('lab');
+  if (k === 't') openResearch();
+  if (k === 'v') toggleRepair();
   if (k === 'r') toggleAuto();
   if (k === 'x' || k === 'delete') {
     if (input.belt !== null) removeBelts(true);
@@ -99,6 +110,17 @@ $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
 $('auto').onclick = toggleAuto;
+$('mend').onclick = toggleRepair;
+$('tree-open').onclick = openResearch;
+$('r-close').onclick = () => $<HTMLDialogElement>('research').close();
+// Other keys are ignored while a screen is open, so T closes this one here, before it could open it again.
+addEventListener('keydown', (e) => {
+  const d = $<HTMLDialogElement>('research');
+  if (!d.open || e.key.toLowerCase() !== 't' || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.stopImmediatePropagation();
+  if (!e.repeat) d.close();
+}, true);
+$('research').addEventListener('close', () => setSpeed(before));
 for (const r of RESOURCES) $(`holds-${r}`).onclick = () => input.assignDepot(r);
 $('place-ok').onclick = () => input.confirmPlace();
 $('place-no').onclick = () => { input.cancelTool(); };

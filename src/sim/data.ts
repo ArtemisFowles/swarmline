@@ -23,7 +23,7 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory';
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab';
 
 export interface TurretDef {
   range: number; // tiles
@@ -55,6 +55,8 @@ export interface BuildingDef {
   blurb: string;
   turret?: TurretDef;
   recipe?: Recipe;
+  /** Eats items for research points. */
+  lab?: boolean;
 }
 
 const NONE = amounts();
@@ -80,6 +82,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   factory: { name: 'Ammo factory', w: 3, h: 2, cost: amounts({ blue: 50, red: 20 }), storage: amounts({ plate: 12, ammo: 24 }), droneCap: 0, hp: 240, buildable: true,
     blurb: 'Turns a plate into 2 ammo. Ammo hits twice as hard as raw ore.',
     recipe: { from: 'plate', fromCount: 1, to: 'ammo', toCount: 2, seconds: 2 } },
+  lab: { name: 'Research lab', w: 2, h: 2, cost: amounts({ blue: 40, red: 5 }), storage: { blue: 20, red: 20, plate: 20, ammo: 20 }, droneCap: 0, hp: 200, buildable: true,
+    blurb: 'Eats items and turns them into research points. Choose what to feed it.', lab: true },
 };
 
 /** Multiplies the ore in every tile on the map. */
@@ -130,6 +134,12 @@ export const WAVES = {
   twoSidesFrom: 6,
 };
 
+/**
+ * Drones repair with blue ore. Idle ones look after anything damaged, and miners are borrowed for what is worse off.
+ * A drone posted at a building looks after everything within `radius` of it.
+ */
+export const DRONE_REPAIR = { hpPerSecond: 15, hpPerOre: 60, idleBelow: 0.95, borrowMinersBelow: 0.6, maxShareOfDrones: 0.34, crew: 3, radius: 9 };
+
 /** Damaged buildings mend by themselves once nothing has hit them for a while. */
 export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
 
@@ -139,7 +149,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { turret: 0, heavy: 0, smelter: 6, factory: 6, bay: 12, depot: 16, core: 24, pylon: 60 } satisfies Record<BuildingType, number>,
+  reluctance: { turret: 0, heavy: 0, smelter: 6, factory: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,

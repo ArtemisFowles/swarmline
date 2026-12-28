@@ -35,6 +35,8 @@ export const OBJECTIVES: Objective[] = [
     hint: 'Core short on ore? Run a belt from a depot to it.' },
   { title: 'Make 20 ammo', goal: 20, progress: (w) => w.made,
     hint: 'Belt blue ore into a smelter, plates into an ammo factory, and ammo to a depot near your turrets.' },
+  { title: 'Research an upgrade', goal: 1, progress: (w) => w.research.length,
+    hint: 'Build a research lab, feed it blue ore, then open Research to spend the points.' },
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,
     hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once.` },
 ];

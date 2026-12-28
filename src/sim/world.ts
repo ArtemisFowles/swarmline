@@ -13,10 +13,12 @@ export type Job =
   | { kind: 'feed'; machine: number }
   /** Moves out what a depot held before its type was changed. `loaded` once the cargo is from there. */
   | { kind: 'clear'; depot: number; loaded: boolean }
+  /** Mends a building with blue ore. When posted there, it stays and looks after everything around. */
+  | { kind: 'repair'; building: number; post: boolean }
   | { kind: 'move'; x: number; y: number };
 
 export type DroneStatus =
-  | 'idle' | 'moving' | 'mining' | 'delivering' | 'building' | 'ferrying' | 'supplying' | 'standing-by' | 'storage-full' | 'no-ore';
+  | 'idle' | 'moving' | 'mining' | 'delivering' | 'building' | 'ferrying' | 'supplying' | 'standing-by' | 'storage-full' | 'no-ore' | 'repairing';
 
 export interface Drone {
   id: number;
@@ -44,6 +46,7 @@ export interface Building {
   done: boolean;
   ore: Amounts;
   /** Depot only: the one ore it accepts. */
+  /** Depot: the item it stores. Lab: the item it is fed. */
   holds: Res;
   /** Drones waiting to be built (Core only). */
   queue: number;
@@ -125,6 +128,12 @@ export interface World {
   mined: Amounts;
   /** Ammo made so far. */
   made: number;
+  /** Research points to spend, items eaten by labs so far, and upgrades bought. */
+  points: number;
+  studied: Amounts;
+  research: string[];
+  /** Drones repair damaged buildings without being told. */
+  autoRepair: boolean;
   objective: number;
   finishedTick: number | null;
 }
@@ -135,7 +144,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 5;
+export const WORLD_VERSION = 6;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -163,6 +172,8 @@ const freshThreat = (tick: number) => ({
 });
 
 /** Brings a saved game up to date, or returns null if it cannot be used. */
+const freshResearch = () => ({ points: 0, studied: amounts(), research: [] as string[], autoRepair: true });
+
 export function migrate(saved: any): World | null {
   if (saved?.version === 1) {
     // Version 1 had no enemies and only blue ore. Keep the base, add red patches,
@@ -196,7 +207,11 @@ export function migrate(saved: any): World | null {
   if (saved?.version === 4) {
     // Version 4 had half as much ore in the ground.
     const twice = (a: number[]) => a.map((o) => o * 2);
-    return { ...saved, version: WORLD_VERSION, ore: twice(saved.ore), oreMax: twice(saved.oreMax) };
+    return migrate({ ...saved, version: 5, ore: twice(saved.ore), oreMax: twice(saved.oreMax) });
+  }
+  if (saved?.version === 5) {
+    // Version 5 had no research, no repairs, and one goal fewer.
+    return { ...saved, ...freshResearch(), version: WORLD_VERSION, objective: saved.objective + (saved.objective >= 11 ? 1 : 0) };
   }
   return saved?.version === WORLD_VERSION ? saved : null;
 }
@@ -263,7 +278,7 @@ export function createWorld(seed: number): World {
   const w: World = {
     version: WORLD_VERSION, seed, tick: 0, size, nextId: 1,
     rocks: new Array(n).fill(0), ore: new Array(n).fill(0), red: new Array(n).fill(0), oreMax: new Array(n).fill(0),
-    buildings: [], drones: [], ...freshThreat(0), ...freshBelts(), mined: amounts(), made: 0, links: [], objective: 0, finishedTick: null,
+    buildings: [], drones: [], ...freshThreat(0), ...freshBelts(), mined: amounts(), made: 0, links: [], ...freshResearch(), objective: 0, finishedTick: null,
   };
   const mid = size / 2;
   const core = makeBuilding(w.nextId++, 'core', Math.floor(mid) - 1, Math.floor(mid) - 1);

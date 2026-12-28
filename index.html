@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, smelts plates, makes ammo, and raises shield walls to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, smelts plates, makes ammo, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -17,6 +17,7 @@
   <div class="stat red"><b id="s-red"></b><span id="s-red-all"></span></div>
   <div class="stat"><b id="s-plate"></b><span>plates</span></div>
   <div class="stat ammo"><b id="s-ammo"></b><span>ammo</span></div>
+  <div class="stat study"><b id="s-points"></b><span>research</span></div>
   <div class="stat"><b id="s-drones"></b><span>drones</span></div>
   <div id="speed" role="group" aria-label="Game speed">
     <button data-speed="0" title="Pause (Space)">Pause</button>
@@ -47,7 +48,7 @@
     <p id="p-text"></p>
     <div id="p-actions">
       <button id="cancel-drone">Cancel a drone</button>
-      <span id="holds" role="group" aria-label="What the depot holds">
+      <span id="holds" role="group" aria-label="What it takes">
         <button id="holds-blue">Blue</button><button id="holds-red">Red</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button>
         <kbd id="holds-tab">Tab</kbd>
       </span>
@@ -63,6 +64,7 @@
     <button id="all"><b>All drones</b><span>select</span><kbd>G</kbd></button>
     <button id="drone"><b>Build drone</b><span id="drone-n"></span><kbd>B</kbd></button>
     <button id="auto"><b>Auto-load</b><span id="auto-n"></span><kbd>R</kbd></button>
+    <button id="mend"><b>Auto-repair</b><span id="mend-n"></span><kbd>V</kbd></button>
     <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
     <button data-build="bay"><b>Drone bay</b><span></span><kbd>2</kbd></button>
     <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
@@ -71,6 +73,8 @@
     <button id="shield"><b>Shield wall</b><span>5 blue a pylon</span><kbd>6</kbd></button>
     <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
     <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
+    <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
+    <button id="tree-open"><b>Research</b><span id="tree-n"></span><kbd>T</kbd></button>
     <button id="remove"><b>Remove</b><span>drag an area</span><kbd>X</kbd></button>
     <button id="help-open"><b>Controls</b><span>and new map</span><kbd>H</kbd></button>
   </div>
@@ -81,6 +85,11 @@
   <dl id="keys"></dl>
   <p>Your game saves in this browser as you play.</p>
   <div><button id="help-close">Back to game</button><button id="new-map">Start a new map</button></div>
+</dialog>
+
+<dialog id="research" aria-labelledby="r-title">
+  <header><h1 id="r-title">Research</h1><b id="r-points"></b><button id="r-close">Back to game</button></header>
+  <div id="tree"></div>
 </dialog>
 
 <dialog id="end">

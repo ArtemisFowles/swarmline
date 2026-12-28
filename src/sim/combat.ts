@@ -1,5 +1,6 @@
 import { beltAt } from './belts';
 import { AMMO, BELT, BUILDINGS, ENEMY, REPAIR, SWARM, TICKS_PER_SECOND, WAVES } from './data';
+import { bonus, reach as turretReach, shotTicks } from './research';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
 import { centre, rng, stamp, type Building, type Enemy, type World } from './world';
@@ -193,7 +194,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     if (Math.hypot(nx - e.x, ny - e.y) < 0.45) {
       if (++e.timer >= secs(ENEMY.biteSeconds)) {
         e.timer = 0;
-        if (shield) for (const p of pylons(w, shield)) hit(w, p, ENEMY.damage / 2, ev);
+        if (shield) for (const p of pylons(w, shield)) hit(w, p, (ENEMY.damage / 2) * bonus(w).shield, ev);
         else hit(w, b as Building, ENEMY.damage, ev);
       }
       return;
@@ -236,7 +237,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   if (b.timer > 0) { b.timer--; return; }
   if (!b.ammo) return;
   const c = centre(b);
-  let target: Enemy | undefined, best = t.range;
+  let target: Enemy | undefined, best = turretReach(w, b.type);
   for (const e of w.enemies) {
     const d = Math.hypot(e.x - c.x, e.y - c.y);
     if (e.hp > 0 && d <= best) { best = d; target = e; }
@@ -245,8 +246,8 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   b.ammo--;
   const good = b.good > 0;
   if (good) b.good--;
-  b.timer = secs(1 / t.shotsPerSecond) - 1;
-  let power = t.damage * (good ? AMMO.damage : 1);
+  b.timer = shotTicks(w, b) - 1;
+  let power = t.damage * bonus(w).damage * (good ? AMMO.damage : 1);
   ev.push({ type: 'shot', turret: b.id, x: target.x, y: target.y });
   provoke(w, target, b.id);
   for (let e: Enemy | undefined = target; e && power > 0;) {
@@ -274,5 +275,7 @@ export function stepCombat(w: World, ev: GameEvent[]) {
     const max = BUILDINGS[b.type].hp;
     if (b.done && b.hp < max && w.tick - b.hurt > secs(REPAIR.delaySeconds)) b.hp = Math.min(max, b.hp + REPAIR.hpPerSecond / TICKS_PER_SECOND);
   }
+  const mend = bonus(w).mend / TICKS_PER_SECOND;
+  if (mend) for (const b of w.buildings) if (b.type === 'pylon' && b.done) b.hp = Math.min(BUILDINGS.pylon.hp, b.hp + mend);
   if (!w.enemies.length) w.cleared = w.wave;
 }

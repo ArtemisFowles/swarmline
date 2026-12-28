@@ -12,7 +12,7 @@ function empty(): World {
   const w = createWorld(1);
   w.rocks.fill(0); w.ore.fill(0); w.oreMax.fill(0); w.red.fill(0);
   w.nextWave = 1e9;
-  w.autoLoad = false;
+  w.autoLoad = w.autoRepair = false;
   getCore(w).ore = amounts({ blue: 150 });
   return w;
 }

@@ -1,5 +1,6 @@
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, getBuilding, intake, loadTurret, loadable, oreType, passesUnder, space } from './sim';
+import { accepts, ammoRoom, buildingAt, canTake, feedOf, getBuilding, intake, loadTurret, loadable, oreType, passesUnder, space } from './sim';
+import { bonus } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
 // Belts. The rules, for the player and for this code:
@@ -16,7 +17,6 @@ import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } 
 
 export const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 const SPEED = BELT.speed / TICKS_PER_SECOND;
-const DIG_TICKS = BELT.digSeconds * TICKS_PER_SECOND;
 export const opposite = (d: Dir) => ((d + 2) % 4) as Dir;
 
 /** Neighbouring tile in a direction, or -1 at the map edge. */
@@ -177,12 +177,15 @@ function wanted(w: World, route: Route, r: Res): boolean {
 }
 
 const canHold = (b: Building, r: Res) => accepts(b, r)
-  || (b.done && (BUILDINGS[b.type].recipe?.from === r || (loadable(r) && !!BUILDINGS[b.type].turret)));
+  || (b.done && (feedOf(b) === r || (loadable(r) && !!BUILDINGS[b.type].turret)));
 
-function deliver(b: Building, r: Res): boolean {
+const labRoom = (b: Building) => intake(b, b.holds) > 0;
+function deliver(w: World, b: Building, r: Res): boolean {
+  // Labs eat anything that reaches them, so a belt never jams when they are told to study something else.
+  if (BUILDINGS[b.type].lab && b.done && r !== b.holds && labRoom(b)) { b.ore[r]++; return true; }
   if (space(b, r) > 0) { b.ore[r]++; return true; }
   if (intake(b, r) > 0) { b.ore[r]++; return true; }
-  if (loadable(r) && ammoRoom(b) >= 1) { loadTurret(b, r, 1); return true; }
+  if (loadable(r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
   return false;
 }
 
@@ -201,8 +204,9 @@ function load(w: World, n: Net, b: Belt, route: Route) {
       return;
     }
   }
-  if (b.dig < DIG_TICKS) b.dig++;
-  if (b.dig < DIG_TICKS || !room) return;
+  const digTicks = Math.round((BELT.digSeconds * TICKS_PER_SECOND) / bonus(w).mining);
+  if (b.dig < digTicks) b.dig++;
+  if (b.dig < digTicks || !room) return;
   const spots: [number, Dir][] = [[b.tile, opposite(b.dir)]];
   for (let s = 0 as Dir; s < 4; s++) spots.push([neighbour(w, b.tile, s), s]);
   for (const [t, from] of spots) {
@@ -216,16 +220,18 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (b: Building, r: Res) => space(b, r) > 0 || intake(b, r) > 0 || (loadable(r) && ammoRoom(b) >= 1);
+const receives = (w: World, b: Building, r: Res) => (BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || (loadable(r) && ammoRoom(w, b) >= 1);
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {
   const first = b.turn ?? 0;
+  // Leftovers that nothing ahead asked for go to a lab, if there is one.
+  const stray = !ports.some((p) => wanted(w, p.route, it.res));
   for (let k = 0; k < ports.length; k++) {
     const i = (first + k) % ports.length, p = ports[i];
-    if (!wanted(w, p.route, it.res)) continue;
+    if (stray ? !p.route.ends.some((id) => BUILDINGS[getBuilding(w, id)!.type].lab) : !wanted(w, p.route, it.res)) continue;
     const tail = p.belt?.items[p.belt.items.length - 1];
-    if (p.belt ? tail && tail.at < BELT.gap && n.held.has(p.belt) : !receives(getBuilding(w, p.into!)!, it.res)) continue;
+    if (p.belt ? tail && tail.at < BELT.gap && n.held.has(p.belt) : !receives(w, getBuilding(w, p.into!)!, it.res)) continue;
     it.to = p.dir;
     b.turn = (i + 1) % ports.length;
     return;
@@ -234,7 +240,7 @@ function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {
 
 export function stepBelts(w: World) {
   if (!w.belts.length) return;
-  const n = net(w);
+  const n = net(w), speed = SPEED * bonus(w).belt;
   for (const b of n.order) {
     const route = n.route.get(b)!, over = n.under.get(b), above = over === undefined ? undefined : getBuilding(w, over);
     const ports = n.ports.get(b)!, splits = ports.length > 1, front = b.items[0];
@@ -254,12 +260,12 @@ export function stepBelts(w: World) {
       else if (nb) limit = nb.items.length ? 1 + nb.items[nb.items.length - 1].at - BELT.gap : 2;
       // On a splitter, only the front item may go past the middle.
       if (splits && i > 0) limit = Math.min(limit, 0.5);
-      it.at = Math.max(it.at, Math.min(it.at + SPEED, limit));
+      it.at = Math.max(it.at, Math.min(it.at + speed, limit));
     }
     if (before !== undefined && b.items[b.items.length - 1].at === before) n.held.add(b); else n.held.delete(b);
     // A turret overhead takes what it needs from the middle of the belt onwards.
     if (above?.done && BUILDINGS[above.type].turret) {
-      const i = b.items.findIndex((it) => it.at >= 0.5 && deliver(above, it.res));
+      const i = b.items.findIndex((it) => it.at >= 0.5 && deliver(w, above, it.res));
       if (i >= 0) { b.items.splice(i, 1); w.belted++; }
     }
     if (front && front === b.items[0] && front.at >= 1 - 1e-9) {
@@ -272,7 +278,7 @@ export function stepBelts(w: World) {
           delete front.to;
           nb.items.push(front);
         }
-      } else if (port?.into !== undefined && deliver(getBuilding(w, port.into)!, front.res)) {
+      } else if (port?.into !== undefined && deliver(w, getBuilding(w, port.into)!, front.res)) {
         b.items.shift();
         w.belted++;
       }

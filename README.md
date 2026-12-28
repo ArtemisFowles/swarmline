@@ -22,6 +22,7 @@ npm run dev
 | `src/sim/data.ts` | **All balance numbers**: costs, speeds, storage, building sizes |
 | `src/sim/combat.ts` | Waves, enemy movement, turrets, damage |
 | `src/sim/belts.ts` | Conveyor belts |
+| `src/sim/research.ts` | Upgrades, what they change, and production rates |
 | `src/sim/shields.ts` | Shield walls between pylons |
 | `src/sim/objectives.ts` | The goals shown to the player |
 | `src/view/` | 3D drawing, mouse and touch input, on-screen panels |
@@ -57,6 +58,9 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters rank just below turrets. Shield pylons are only attacked when the shield is in the way.
 - Shoot one and it turns on that turret, along with others nearby (they turn orange). They go around obstacles, and break through only when walled off.
 - Drones fly, so the swarm ignores them.
+- Labs eat items and turn them into research points (blue 1, plate 4, ammo 4, red 5). Points are not a physical thing; they are spent on upgrades. Tier 2 opens after labs have studied 20 plates, tier 3 after 40 ammo.
+- Drones repair damaged buildings with blue ore. Idle ones do it by themselves while auto-repair is on, and miners help when something is badly hurt. Loading turrets comes first. A drone sent to a pylon or drone bay stays there and looks after everything around it.
+- Selecting a building or belt shows its rates at full speed, including upgrades. The game never balances a factory for the player.
 - Damaged buildings mend by themselves after 10 quiet seconds. Losing the Core ends the game.
 
 ## Roadmap
@@ -67,5 +71,6 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - [x] 4. Conveyor belts, automatic turret loading
 - [x] 5. Production: smelter, ammo factory, belts through buildings, splitters, shield walls
 - [ ] 6. Swarms, nests, attacks that react to expansion
-- [ ] 7. Research tree
+- [x] 7. Research tree
+- [ ] New turret types to research: chain lightning, laser, area damage
 - [ ] 8. Tutorial, balancing, polish

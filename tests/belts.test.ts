@@ -13,7 +13,7 @@ function empty(): World {
   const w = createWorld(1);
   w.rocks.fill(0); w.ore.fill(0); w.oreMax.fill(0); w.red.fill(0);
   w.nextWave = 1e9;
-  w.autoLoad = false;
+  w.autoLoad = w.autoRepair = false;
   getCore(w).ore = amounts({ blue: 100, red: 20 });
   return w;
 }
@@ -286,7 +286,7 @@ describe('belt upkeep', () => {
     expect(copy).toEqual(w);
     const old: any = JSON.parse(JSON.stringify(createWorld(2)));
     for (const k of ['belts', 'beltRev', 'belted', 'autoLoad']) delete old[k];
-    delete old.made;
+    delete old.made; delete old.points; delete old.studied; delete old.research; delete old.autoRepair;
     for (const b of old.buildings) { delete b.good; b.ore = { blue: 40, red: 5 }; }
     Object.assign(old, { version: 2, objective: 7 });
     old.buildings.push({ ...makeBuilding(50, 'turret', 5, 5), done: true, ammo: 40 });

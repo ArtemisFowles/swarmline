@@ -119,7 +119,7 @@ describe('construction', () => {
     expect(getCore(w).ore.blue).toBe(52);
     placeNearCore(w, 'depot');
     const depot = w.buildings[1];
-    Object.assign(depot, { done: true, ore: amounts({ blue: 100, red: 0 }) });
+    Object.assign(depot, { done: true, hp: 160, ore: amounts({ blue: 100, red: 0 }) });
     getCore(w).ore.blue = 100;
     command(w, { type: 'demolish', id: depot.id });
     expect(w.buildings).toContain(depot);
@@ -137,18 +137,18 @@ describe('drones', () => {
   });
   it('report progress on the drone being built', () => {
     const w = createWorld(1), core = getCore(w);
-    expect(craftProgress(core)).toBeUndefined();
+    expect(craftProgress(w, core)).toBeUndefined();
     command(w, { type: 'queue-drone' });
     run(w, DRONE.buildSeconds / 2);
-    expect(craftProgress(core)).toBeCloseTo(0.5, 1);
+    expect(craftProgress(w, core)).toBeCloseTo(0.5, 1);
     run(w, DRONE.buildSeconds);
-    expect(craftProgress(core)).toBeUndefined();
+    expect(craftProgress(w, core)).toBeUndefined();
   });
   it('ferry ore from a depot to the Core', () => {
     const w = createWorld(1);
     placeNearCore(w, 'depot');
     const depot = w.buildings[1];
-    Object.assign(depot, { done: true, ore: amounts({ blue: 40, red: 0 }) });
+    Object.assign(depot, { done: true, hp: 160, ore: amounts({ blue: 40, red: 0 }) });
     command(w, { type: 'order', drones: ids(w), target: { kind: 'building', id: depot.id } });
     run(w, 60);
     expect(depot.ore.blue).toBe(0);
@@ -193,7 +193,7 @@ describe('two ores', () => {
       w.autoLoad = false;
       placeNearCore(w, 'depot', []);
       const d = w.buildings[1];
-      Object.assign(d, { done: true, holds: 'blue', ore: amounts({ blue }) });
+      Object.assign(d, { done: true, hp: 160, holds: 'blue', ore: amounts({ blue }) });
       getCore(w).ore = amounts({ blue: core });
       return { w, d };
     };
@@ -283,7 +283,7 @@ describe('whole game', () => {
     const red: number[] = w.red;
     w.tick = 9000;
     for (const k of ['enemies', 'wave', 'cleared', 'nextWave', 'kills', 'lost']) delete w[k];
-    delete w.made; delete w.links;
+    delete w.made; delete w.points; delete w.studied; delete w.research; delete w.autoRepair; delete w.links;
     for (const k of ['hp', 'hurt', 'ammo', 'good']) delete w.buildings[0][k];
     for (const d of w.drones) delete d.cargoType;
     delete w.red;

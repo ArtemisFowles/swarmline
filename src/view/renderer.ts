@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
+import { LAB, bonus, maxShots, reach } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { BUILDINGS, RESOURCES, amounts, type BuildingType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
@@ -20,7 +21,7 @@ const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight do
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
 const HOVER = 1.7;
-const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', shield: '#7fe9ff', bad: '#ff3f55' };
+const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', shield: '#7fe9ff', study: '#b79bff', bad: '#ff3f55' };
 
 const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
@@ -32,6 +33,8 @@ const M = {
   ammo: mat(C.ammo, { roughness: 0.35, emissive: '#7a4300', emissiveIntensity: 0.5 }),
   glow: new THREE.MeshBasicMaterial({ color: '#ff9a3c' }),
   shield: new THREE.MeshBasicMaterial({ color: C.shield }),
+  study: new THREE.MeshBasicMaterial({ color: C.study }),
+  dome: mat('#5b4a78', { roughness: 0.25, metalness: 0.2 }),
   bug: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, flatShading: true }),
   spark: new THREE.MeshBasicMaterial({ color: C.bug }),
   rock: mat(C.rock, { roughness: 1 }),
@@ -134,6 +137,17 @@ const MODELS: Record<BuildingType, () => THREE.Group> = {
     }
     return g;
   },
+  lab() {
+    const g = new THREE.Group();
+    part(g, box(1.85, 0.25, 1.85), M.deep, 0, 0.12);
+    part(g, cyl(0.8, 0.86, 0.5, 12), M.white, 0, 0.5);
+    part(g, new THREE.SphereGeometry(0.66, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.dome, 0, 0.75);
+    part(g, new THREE.TorusGeometry(0.68, 0.06, 6, 20).rotateX(Math.PI / 2), M.study, 0, 0.78).name = 'glow';
+    part(g, cyl(0.04, 0.04, 0.7), M.grey, 0, 1.6);
+    part(g, new THREE.OctahedronGeometry(0.14), M.study, 0, 2.0);
+    for (const s of [-1, 1]) part(g, box(0.5, 0.2, 0.16), M.blue, 0, 0.36, s * 0.88).name = 'sign';
+    return g;
+  },
   factory() {
     const g = new THREE.Group();
     part(g, box(2.85, 0.25, 1.85), M.deep, 0, 0.12);
@@ -219,6 +233,8 @@ export class Renderer {
   private sparkMesh: THREE.InstancedMesh;
   private shots: { from: THREE.Vector3; to: THREE.Vector3; born: number }[] = [];
   private tracers: THREE.LineSegments;
+  /** Lines from drones to what they are repairing. */
+  private welds: THREE.LineSegments;
   private range: THREE.LineLoop;
   private now = 0;
   private beltStraight: THREE.InstancedMesh;
@@ -295,7 +311,9 @@ export class Renderer {
     this.range = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
       Array.from({ length: 72 }, (_, i) => new THREE.Vector3(Math.cos((i / 72) * 6.2832), 0, Math.sin((i / 72) * 6.2832)))),
       new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.8 }));
-    this.scene.add(this.routes, this.outline, this.bugs, this.sparkMesh, this.tracers, this.range);
+    this.welds = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#c2f04a' }));
+    this.welds.frustumCulled = false;
+    this.scene.add(this.welds, this.routes, this.outline, this.bugs, this.sparkMesh, this.tracers, this.range);
   }
 
   /** Builds everything that only changes with a new map. */
@@ -484,6 +502,18 @@ export class Renderer {
     }
     const lines: number[] = [];
     for (const d of w.drones) this.drawDrone(w, d, alpha, time, selected.has(d.id), lines);
+    const weld: number[] = [];
+    for (const d of w.drones) {
+      const v = this.drones.get(d.id);
+      if (d.status !== 'repairing' || !v) continue;
+      // Flickers around the spot under the drone.
+      for (let k = 0; k < 3; k++) {
+        const a = this.still.matches ? k * 2 : this.now * 9 + k * 2.1 + d.id;
+        weld.push(v.x, v.h - 0.1, v.y, v.x + Math.cos(a) * 0.35, 0.55, v.y + Math.sin(a * 1.3) * 0.35);
+      }
+    }
+    this.welds.geometry.dispose();
+    this.welds.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(weld, 3));
     this.routes.geometry.dispose();
     this.routes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 
@@ -516,7 +546,7 @@ export class Renderer {
       const c = centre(o), def = BUILDINGS[o.type];
       if (def.turret) {
         this.range.position.set(c.x, 0.06, c.y);
-        this.range.scale.setScalar(def.turret.range);
+        this.range.scale.setScalar(reach(w, o.type));
       }
       this.outline.position.set(c.x, 0.05, c.y);
       this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
@@ -560,7 +590,7 @@ export class Renderer {
       this.beltStraight.instanceMatrix.needsUpdate = this.beltCorner.instanceMatrix.needsUpdate = true;
     }
     // Arrows slide along with the belt while the game runs.
-    const phase = this.still.matches ? 0.5 : (((w.tick + alpha) / 20) * 2) % 1;
+    const phase = this.still.matches ? 0.5 : (((w.tick + alpha) / 20) * 2 * bonus(w).belt) % 1;
     let k = 0;
     const arrow = (b: { tile: number }, dir: Dir, from: Dir, t: number) => {
       if (k >= MAX_BELTS * 2) return;
@@ -762,7 +792,7 @@ export class Renderer {
       const t = v.aim - v.head.rotation.y;
       v.head.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * 0.35;
     }
-    if (v.fill && v.holds !== b.holds) {
+    if (v.signs.length && v.holds !== b.holds) {
       v.holds = b.holds;
       for (const m of v.signs) m.material = M[b.holds];
     }
@@ -810,7 +840,7 @@ export class Renderer {
     if (j.kind === 'move') to = j;
     else if (j.kind === 'mine') to = { x: (j.tile % w.size) + 0.5, y: Math.floor(j.tile / w.size) + 0.5 };
     else {
-      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.from);
+      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.kind === 'repair' ? j.building : j.from);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
@@ -826,22 +856,25 @@ export class Renderer {
     return loose.concat(w.buildings.flatMap((b) => {
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
       let text = '', warn = false, meter: number | undefined, good: number | undefined;
-      const craft = craftProgress(b);
+      const craft = craftProgress(w, b);
       if (!b.done) {
         const left = RESOURCES.filter((r) => b.delivered[r] < def.cost[r]);
         warn = crewOf(w, b.id) === 0;
         text = warn ? 'Needs a drone' : left.map((r) => `${b.delivered[r]}/${def.cost[r]} ${r}`).join(', ');
       } else if (def.turret) {
-        meter = b.ammo / def.turret.maxShots;
-        good = b.good / def.turret.maxShots;
+        meter = b.ammo / maxShots(w, b);
+        good = b.good / maxShots(w, b);
         warn = meter < 0.2;
-        text = `${b.ammo}/${def.turret.maxShots}`;
+        text = `${b.ammo}/${maxShots(w, b)}`;
       } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
       else if (def.recipe) {
         const { from, fromCount, to, toCount } = def.recipe;
         const full = b.ore[to] + toCount > def.storage[to];
         warn = !b.timer;
         text = b.timer ? `${b.ore[to]} ${NOUN[to]} ready` : full ? 'Output full' : b.ore[from] < fromCount ? `Needs ${NOUN[from]}` : '';
+      } else if (def.lab) {
+        warn = !b.timer;
+        text = b.timer ? `+${LAB.points[b.holds]} a second` : `Needs ${NOUN[b.holds]}`;
       } else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
       else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${NOUN[b.holds]}`;
       if (craft !== undefined) meter = craft;
