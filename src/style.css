@@ -90,3 +90,14 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:700px){#research{padding:14px}#research header{flex-wrap:wrap;gap:4px 12px}#research h1{font-size:25px}
 #tree{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px}#tree .corner{display:none}#tree h2{grid-column:1/-1;margin-top:6px}
 .up{padding:6px 7px}.up b{font-size:15px;line-height:1.15}.up span,#tree .tier span{font-size:13px}.up i{font-size:13px}.up::before{display:none}}
+/* The swarm: one card per creature. */
+#swarm{width:min(1000px,calc(100vw - 32px));max-width:none;padding:18px 22px 22px}
+#swarm header{display:flex;align-items:center;gap:18px;margin-bottom:14px}#swarm h1{margin:0}#swarm-close{margin-left:auto}
+#beasts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.beast{display:grid!important;grid-template-columns:84px minmax(0,1fr);gap:4px 12px!important;align-items:center;padding:10px;background:#36203c;border-radius:8px}
+.beast img{width:84px;height:84px}.beast .about{display:grid;gap:1px;align-content:start}
+.beast span{font-size:15px;line-height:1.25;color:var(--soft)}.beast i{font-style:normal;font-size:14px;color:var(--ink)}
+.beast .do{grid-column:2;gap:6px}.beast button{min-height:38px;padding:4px 12px}
+.beast button[aria-pressed=true]{background:var(--ink);color:#2a1730}.beast.out img{filter:grayscale(1);opacity:.5}
+#goal #w-mix{margin:-4px 0 9px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:14px}#wave{border:0!important;padding-bottom:0!important}
+@media(max-width:700px){#swarm{padding:14px}#beasts{grid-template-columns:minmax(0,1fr)}.beast .do{grid-column:1 / -1}}

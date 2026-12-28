@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { BUILDINGS, EFFECTS, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type Res } from '../sim/data';
+import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
@@ -288,8 +288,18 @@ const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
   cell: () => box(0.18, 0.28, 0.18),
 };
 
-/** One merged mesh per creature, drawn many times, so big swarms stay cheap. Faces -z. */
-function bugGeometry() {
+const TYPES = Object.keys(ENEMIES) as EnemyType[];
+/** Body, head and leg colours of each creature. */
+const SKIN: Record<EnemyType, [string, string, string]> = {
+  crawler: [C.bug, '#e9ffa0', '#2b1d33'], runner: ['#ffd23c', '#fff0a0', '#4a2a10'], splitter: ['#35c9a8', '#a8f5e0', '#143a38'],
+  brute: ['#5f7d3a', '#93b050', '#22300f'], beetle: ['#4a63b8', '#8ea4e8', '#1a2040'], spitter: ['#a8e04a', '#5a8a1c', '#2b3a10'],
+  breaker: ['#f0607a', '#ffd0d8', '#4a1020'], raider: ['#5cb8ff', '#d0ecff', '#16304a'], bloater: ['#d9c86a', '#f5edb0', '#4a4010'],
+  burrower: ['#b57a4a', '#e8b888', '#3a2010'], brood: ['#d8b0ee', '#f5e4ff', '#4a2a5a'], splitling: ['#35c9a8', '#a8f5e0', '#143a38'], hatchling: ['#d8b0ee', '#f5e4ff', '#4a2a5a'],
+};
+const LEGLESS: EnemyType[] = ['bloater'];
+
+/** One merged mesh per kind of creature, drawn many times, so big swarms stay cheap. Faces -z. */
+function bugGeometry(type: EnemyType) {
   const tint = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number, ry = 0, rz = 0) => {
     const o = (g.index ? g.toNonIndexed() : g).rotateZ(rz).rotateY(ry).translate(x, y, z), c = new THREE.Color(color);
     const n = o.attributes.position.count, a = new Float32Array(n * 3);
@@ -297,16 +307,65 @@ function bugGeometry() {
     o.deleteAttribute('uv');
     return o.setAttribute('color', new THREE.BufferAttribute(a, 3));
   };
-  const parts = [
-    tint(new THREE.IcosahedronGeometry(0.3).scale(1, 0.75, 1.25), C.bug, 0, 0.32, 0.12),
-    tint(new THREE.IcosahedronGeometry(0.18), '#e9ffa0', 0, 0.3, -0.3),
-    tint(box(0.06, 0.06, 0.22), '#2b1d33', -0.1, 0.24, -0.5, 0.35),
-    tint(box(0.06, 0.06, 0.22), '#2b1d33', 0.1, 0.24, -0.5, -0.35),
-  ];
-  for (const s of [-1, 1]) for (const z of [-0.2, 0.05, 0.3]) {
-    parts.push(tint(box(0.42, 0.06, 0.07), '#2b1d33', s * 0.38, 0.2, z * 1.2, s * z * -1.4, s * -0.55));
+  const [body, head, dark] = SKIN[type], ball = (r: number, x = 1, y = 1, z = 1, d = 0) => new THREE.IcosahedronGeometry(r, d).scale(x, y, z);
+  const spike = (r: number, h: number, tilt: number) => new THREE.ConeGeometry(r, h, 6).rotateX(tilt);
+  const parts: THREE.BufferGeometry[] = [];
+  const jaws = () => { for (const s of [-1, 1]) parts.push(tint(box(0.06, 0.06, 0.22), dark, s * 0.1, 0.24, -0.5, s * -0.35)); };
+  switch (type) {
+    case 'runner':
+      parts.push(tint(ball(0.24, 0.75, 0.7, 1.8), body, 0, 0.34, 0.12), tint(ball(0.15, 0.9, 0.9, 1.4), head, 0, 0.36, -0.42));
+      for (const s of [-1, 1]) parts.push(tint(spike(0.04, 0.4, 1.2), head, s * 0.1, 0.5, -0.4));
+      break;
+    case 'splitter':
+      // Three bodies in one: that is what it breaks into.
+      parts.push(tint(ball(0.21), body, 0, 0.32, -0.14), tint(ball(0.21), body, -0.17, 0.32, 0.2), tint(ball(0.21), body, 0.17, 0.32, 0.2), tint(ball(0.12), head, 0, 0.32, -0.4));
+      jaws();
+      break;
+    case 'brute':
+      parts.push(tint(ball(0.34, 1.05, 0.85, 1.15), body, 0, 0.36, 0.12), tint(ball(0.2), head, 0, 0.3, -0.32));
+      for (const s of [-1, 1]) parts.push(tint(spike(0.07, 0.34, -1.9), '#f0e6c8', s * 0.17, 0.36, -0.52));
+      for (const z of [-0.08, 0.14, 0.34]) parts.push(tint(spike(0.07, 0.18, 0.3), dark, 0, 0.66 - Math.abs(z) * 0.3, z));
+      break;
+    case 'beetle':
+      // A smooth shell in two halves.
+      for (const s of [-1, 1]) parts.push(tint(new THREE.SphereGeometry(0.36, 8, 5, s < 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2).rotateY(Math.PI / 2 * (s < 0 ? 2 : 2)).scale(1, 1, 1.2), body, s * 0.015, 0.2, 0.08));
+      parts.push(tint(box(0.03, 0.02, 0.8), '#cfe0ff', 0, 0.56, 0.08), tint(ball(0.17, 1.2, 0.8, 1), head, 0, 0.26, -0.4), tint(spike(0.06, 0.34, -1.1), '#cfe0ff', 0, 0.4, -0.55));
+      break;
+    case 'spitter':
+      parts.push(tint(ball(0.28, 1, 0.9, 1.1), body, 0, 0.32, 0.2), tint(cyl(0.08, 0.13, 0.5, 6).rotateX(-0.7), body, 0, 0.5, -0.12), tint(ball(0.14), head, 0, 0.7, -0.3),
+        tint(cyl(0.05, 0.08, 0.16, 6).rotateX(-1.4), dark, 0, 0.72, -0.44), tint(ball(0.16, 1, 1, 1), '#e4ff5a', 0, 0.5, 0.36));
+      break;
+    case 'breaker':
+      // A battering ram.
+      parts.push(tint(ball(0.28, 0.95, 0.8, 1.3), body, 0, 0.32, 0.16), tint(box(0.62, 0.3, 0.16), head, 0, 0.32, -0.42), tint(box(0.5, 0.18, 0.1), dark, 0, 0.32, -0.52));
+      break;
+    case 'raider':
+      parts.push(tint(ball(0.22, 0.9, 0.7, 1.2), body, 0, 0.28, 0.05), tint(ball(0.24, 1, 0.9, 1), '#8a6a4a', 0, 0.5, 0.2), tint(ball(0.14), head, 0, 0.28, -0.3));
+      for (const s of [-1, 1]) parts.push(tint(box(0.07, 0.07, 0.34), dark, s * 0.17, 0.26, -0.5, s * 0.5));
+      break;
+    case 'bloater':
+      parts.push(tint(ball(0.42, 1, 0.92, 1, 1), body, 0, 0.42, 0.05), tint(ball(0.13), head, 0, 0.3, -0.4));
+      for (const [x, y, z] of [[0.2, 0.7, 0.1], [-0.25, 0.62, -0.05], [0.05, 0.76, -0.12], [-0.1, 0.72, 0.25], [0.32, 0.5, -0.12]]) parts.push(tint(ball(0.09), '#8fd03c', x, y, z));
+      for (const s of [-1, 1]) for (const z of [-0.2, 0.28]) parts.push(tint(box(0.14, 0.12, 0.16), dark, s * 0.28, 0.06, z));
+      break;
+    case 'burrower':
+      parts.push(tint(ball(0.25, 1, 0.8, 1.5), body, 0, 0.3, 0.12), tint(spike(0.2, 0.42, -Math.PI / 2), '#e6dccf', 0, 0.28, -0.52));
+      for (const s of [-1, 1]) parts.push(tint(box(0.24, 0.06, 0.2), '#e6dccf', s * 0.34, 0.16, -0.34, s * 0.5));
+      for (const z of [0, 0.22, 0.42]) parts.push(tint(new THREE.TorusGeometry(0.22 - z * 0.12, 0.03, 4, 8), dark, 0, 0.3, z));
+      break;
+    case 'brood':
+      parts.push(tint(ball(0.2, 1, 0.8, 1.2), body, 0, 0.32, -0.16), tint(ball(0.15), head, 0, 0.36, -0.42), tint(ball(0.36, 1, 0.85, 1.2, 1), '#f3d9ff', 0, 0.4, 0.32));
+      for (const [x, y, z] of [[0.18, 0.62, 0.2], [-0.2, 0.58, 0.36], [0.02, 0.7, 0.42], [0.24, 0.48, 0.52], [-0.12, 0.6, 0.6]]) parts.push(tint(ball(0.08), '#b060d8', x, y, z));
+      jaws();
+      break;
+    default:
+      parts.push(tint(ball(0.3, 1, 0.75, 1.25), body, 0, 0.32, 0.12), tint(ball(0.18), head, 0, 0.3, -0.3));
+      jaws();
   }
-  return mergeGeometries(parts)!;
+  if (!LEGLESS.includes(type)) for (const s of [-1, 1]) for (const z of [-0.2, 0.05, 0.3]) {
+    parts.push(tint(box(type === 'brute' ? 0.36 : 0.42, 0.06, type === 'brute' ? 0.12 : 0.07), dark, s * 0.38, 0.2, z * 1.2, s * z * -1.4, s * -0.55));
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
 }
 
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
@@ -337,7 +396,7 @@ interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: n
 interface Beam { from: THREE.Vector3; to: THREE.Vector3; width: number; color: THREE.Color; born: number; life: number }
 interface Ring { x: number; y: number; reach: number; color: THREE.Color; born: number }
 const RING_LIFE = 0.45;
-const HUE = { bug: new THREE.Color(C.bug), fire: new THREE.Color('#ff7a1c'), ember: new THREE.Color('#d8480a'), hot: new THREE.Color('#ffdf7a'), toxic: new THREE.Color('#2fc060'), ice: new THREE.Color('#2f9fe0'), mark: new THREE.Color('#d0208a'), arc: new THREE.Color('#b070ff'), laser: new THREE.Color('#20e0c0') };
+const HUE = { dirt: new THREE.Color('#8a6068'), acid: new THREE.Color('#8fd020'), bug: new THREE.Color(C.bug), fire: new THREE.Color('#ff7a1c'), ember: new THREE.Color('#d8480a'), hot: new THREE.Color('#ffdf7a'), toxic: new THREE.Color('#2fc060'), ice: new THREE.Color('#2f9fe0'), mark: new THREE.Color('#d0208a'), arc: new THREE.Color('#b070ff'), laser: new THREE.Color('#20e0c0') };
 
 export interface Area { x0: number; y0: number; x1: number; y1: number }
 export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
@@ -353,7 +412,11 @@ export class Renderer {
   private things = new THREE.Group();
   private grid!: THREE.LineSegments;
   private oreMeshes: { mesh: THREE.InstancedMesh; slots: { tile: number; pos: THREE.Vector3; rot: number; size: number }[]; seen: number[]; res: Res }[] = [];
-  private bugs: THREE.InstancedMesh;
+  private bugs: Record<EnemyType, THREE.InstancedMesh>;
+  /** Dirt pushed up by burrowers, health bars of the bigger creatures, and puddles of goo. */
+  private mounds: THREE.InstancedMesh;
+  private bars: THREE.InstancedMesh;
+  private gooMesh: THREE.InstancedMesh;
   private bugViews = new Map<number, BugView>();
   private sparks: Spark[] = [];
   private sparkMesh: THREE.InstancedMesh;
@@ -437,25 +500,27 @@ export class Renderer {
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }), MAX_BELTS);
     this.items = Object.fromEntries(RESOURCES.map((r) => [r, many(ITEM_SHAPE[r](), M[r], MAX_ITEMS, true)])) as typeof this.items;
     this.scene.add(this.fields, this.planPosts, this.area);
-    this.bugs = new THREE.InstancedMesh(bugGeometry(), M.bug, 600);
+    this.bugs = Object.fromEntries(TYPES.map((t) => [t, many(bugGeometry(t), M.bug, 600, true)])) as typeof this.bugs;
     this.sparkMesh = new THREE.InstancedMesh(box(0.13, 0.13, 0.13), M.spark, 600);
-    this.bugs.castShadow = true;
     // Light is added to what is behind it, so fading to black fades it out.
     const light = () => new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
     this.beamMesh = many(box(1, 1, 1), light(), 500);
     this.ringMesh = many(new THREE.RingGeometry(0.93, 1, 56).rotateX(-Math.PI / 2), light(), 80);
     this.fireMesh = many(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), light(), EFFECTS.flame.groundMost);
     this.shellMesh = many(ITEM_SHAPE.shell().scale(1.6, 1.6, 1.6), M.shell, 60, true);
+    this.mounds = many(new THREE.DodecahedronGeometry(0.36).scale(1, 0.55, 1), mat('#6b4a50', { roughness: 1 }), 200, true);
+    this.bars = many(box(1, 0.03, 0.12), new THREE.MeshBasicMaterial(), 600);
+    this.gooMesh = many(new THREE.CircleGeometry(1, 22).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#8fbf2c', roughness: 0.15, transparent: true, opacity: 0.6, depthWrite: false }), 60);
     this.pips = many(new THREE.OctahedronGeometry(0.14), new THREE.MeshBasicMaterial(), 2400);
-    for (const m of [this.beamMesh, this.ringMesh, this.fireMesh, this.shellMesh, this.pips]) m.receiveShadow = false;
+    for (const m of [this.beamMesh, this.ringMesh, this.fireMesh, this.shellMesh, this.pips, this.bars]) m.receiveShadow = false;
     this.tracers = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#fff3c4' }));
-    for (const m of [this.bugs, this.sparkMesh, this.tracers]) m.frustumCulled = false;
+    for (const m of [this.sparkMesh, this.tracers]) m.frustumCulled = false;
     this.range = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
       Array.from({ length: 72 }, (_, i) => new THREE.Vector3(Math.cos((i / 72) * 6.2832), 0, Math.sin((i / 72) * 6.2832)))),
       new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.8 }));
     this.welds = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#c2f04a' }));
     this.welds.frustumCulled = false;
-    this.scene.add(this.welds, this.routes, this.outline, this.bugs, this.sparkMesh, this.tracers, this.range);
+    this.scene.add(this.welds, this.routes, this.outline, this.sparkMesh, this.tracers, this.range);
   }
 
   /** Builds everything that only changes with a new map. */
@@ -591,6 +656,31 @@ export class Renderer {
     return { x: x * c - y * s, y: x * s + y * c };
   }
 
+  private faces?: Partial<Record<EnemyType, string>>;
+  /** A small picture of every creature, drawn once. */
+  portraits(): Partial<Record<EnemyType, string>> {
+    if (this.faces) return this.faces;
+    const px = 168, gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }), scene = new THREE.Scene();
+    gl.setPixelRatio(1);
+    gl.setSize(px, px, false);
+    const cam = new THREE.PerspectiveCamera(28, 1, 0.1, 20), sun = new THREE.DirectionalLight('#fff0dc', 2.8);
+    cam.position.set(-1.6, 1.8, -2.3);
+    cam.lookAt(0, 0.32, 0);
+    sun.position.set(-2, 5, -3);
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), M.bug);
+    scene.add(new THREE.HemisphereLight('#fff1fb', '#6b4470', 1.9), sun, mesh);
+    this.faces = {};
+    for (const t of TYPES) {
+      mesh.geometry = this.bugs[t].geometry.clone();
+      gl.render(scene, cam);
+      this.faces[t] = gl.domElement.toDataURL();
+      mesh.geometry.dispose();
+    }
+    gl.dispose();
+    gl.forceContextLoss();
+    return this.faces;
+  }
+
   /** Shows the shots and deaths a tick produced. */
   effects(events: GameEvent[]) {
     for (const e of events) {
@@ -632,8 +722,13 @@ export class Renderer {
           }
         }
       }
+      if (e.type === 'spit') {
+        const from = new THREE.Vector3(e.fromX, 0.8, e.fromY), to = new THREE.Vector3(e.x, 0.5, e.y), mid = from.clone().lerp(to, 0.5).setY(2.4);
+        this.beams.push({ from, to: mid, width: 0.1, color: HUE.acid, born: this.now, life: 0.3 }, { from: mid, to, width: 0.1, color: HUE.acid, born: this.now, life: 0.3 });
+        for (let i = 0; i < 5; i++) this.spark({ x: e.x, y: 0.6, z: e.y }, (Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3, HUE.acid, 0.4);
+      }
       if (e.type === 'blast') {
-        const color = e.kind === 'shell' ? HUE.fire : HUE.toxic;
+        const color = e.kind === 'shell' ? HUE.fire : e.kind === 'goo' ? HUE.acid : HUE.toxic;
         this.rings.push({ x: e.x, y: e.y, reach: e.reach, color, born: this.now });
         for (let i = 0; i < 16; i++) {
           const a = Math.random() * 6.28, go = e.reach * (0.8 + Math.random() * 1.4);
@@ -644,7 +739,7 @@ export class Renderer {
         const n = e.type === 'destroyed' ? 24 : 7;
         for (let i = 0; i < n; i++) {
           const a = Math.random() * 6.28, s = 1 + Math.random() * 2.5;
-          this.spark({ x: e.x, y: 0.4, z: e.y }, Math.cos(a) * s, 2 + Math.random() * 3, Math.sin(a) * s, HUE.bug);
+          this.spark({ x: e.x, y: 0.4, z: e.y }, Math.cos(a) * s, 2 + Math.random() * 3, Math.sin(a) * s, e.type === 'killed' ? new THREE.Color(SKIN[e.enemy][0]) : HUE.bug);
         }
       }
     }
@@ -866,11 +961,13 @@ export class Renderer {
   }
 
   private drawBugs(w: World, alpha: number) {
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), size = new THREE.Vector3();
     const alive = new Set<number>();
-    let k = 0, pip = 0;
+    const n = Object.fromEntries(TYPES.map((t) => [t, 0])) as Record<EnemyType, number>, tint = new THREE.Color();
+    let pip = 0, dirt = 0, bar = 0;
     for (const e of w.enemies) {
-      if (k >= 600) break;
+      const type = e.type ?? 'crawler', def = ENEMIES[type], mesh = this.bugs[type], big = def.size;
+      if (n[type] >= 600) continue;
       alive.add(e.id);
       let v = this.bugViews.get(e.id);
       if (!v) this.bugViews.set(e.id, v = { x: e.x, y: e.y, px: e.x, py: e.y, turn: 0 });
@@ -882,22 +979,38 @@ export class Renderer {
       v.x = v.px + dx * alpha;
       v.y = v.py + dy * alpha;
       const hop = this.still.matches ? 0 : Math.abs(Math.sin(this.now * 9 + e.id)) * 0.06;
-      this.bugs.setColorAt(k, e.chill ? COLD_BUG : e.target === undefined ? CALM_BUG : ANGRY_BUG);
-      this.bugs.setMatrixAt(k++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), one));
+      if (e.under) {
+        if (dirt < 200) this.mounds.setMatrixAt(dirt++, m4.compose(at.set(v.x, 0.05, v.y), q.setFromAxisAngle(up, v.turn), one));
+        if (!this.still.matches && Math.random() < this.frame * 12) this.spark({ x: v.x, y: 0.2, z: v.y }, Math.random() - 0.5, 1.5, Math.random() - 0.5, HUE.dirt, 0.4);
+        continue;
+      }
+      // Ordinary crawlers turn orange. Others keep their own colours, so you can tell them apart.
+      mesh.setColorAt(n[type], e.chill ? COLD_BUG : e.target !== undefined && type === 'crawler' ? ANGRY_BUG : CALM_BUG);
+      mesh.setMatrixAt(n[type]++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), size.setScalar(big)));
+      if (def.hp >= 60 && e.hp < def.hp && bar < 598) {
+        const len = 0.5 * big, share = e.hp / def.hp, shift = this.toGround((-len * (1 - share)) / 2, 0), top = 0.85 * big + 0.15;
+        q.setFromAxisAngle(up, this.yaw);
+        this.bars.setColorAt(bar, tint.set('#1a0d1f'));
+        this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x, top, v.y), q, size.set(len + 0.06, 1, 1.4)));
+        this.bars.setColorAt(bar, tint.set('#ff5468'));
+        this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x + shift.x, top + 0.02, v.y + shift.y), q, size.set(len * share, 1, 1)));
+      }
       // A coloured gem over the creature for each thing it suffers from.
       const on = PIPS.filter(([key]) => e[key]);
       on.forEach(([, color], i) => {
         const side = this.toGround((i - (on.length - 1) / 2) * 0.3, 0);
         this.pips.setColorAt(pip, color);
-        this.pips.setMatrixAt(pip++, m4.makeTranslation(v.x + side.x, 0.85, v.y + side.y));
+        this.pips.setMatrixAt(pip++, m4.makeTranslation(v.x + side.x, 0.65 * big + (def.hp >= 60 ? 0.5 : 0.2), v.y + side.y));
       });
     }
-    this.bugs.count = k;
+    for (const [m, count] of [...TYPES.map((t) => [this.bugs[t], n[t]] as const), [this.mounds, dirt] as const, [this.bars, bar] as const]) {
+      m.count = count;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
     this.pips.count = pip;
     this.pips.instanceMatrix.needsUpdate = true;
     if (this.pips.instanceColor) this.pips.instanceColor.needsUpdate = true;
-    if (this.bugs.instanceColor) this.bugs.instanceColor.needsUpdate = true;
-    this.bugs.instanceMatrix.needsUpdate = true;
     for (const id of this.bugViews.keys()) if (!alive.has(id)) this.bugViews.delete(id);
   }
 
@@ -919,6 +1032,12 @@ export class Renderer {
       }
     });
     done(this.fireMesh, Math.min(w.fires.length, EFFECTS.flame.groundMost));
+
+    w.goo.slice(0, 60).forEach((g, k) => {
+      const age = ENEMY.goo.seconds * TICKS_PER_SECOND - g.left;
+      this.gooMesh.setMatrixAt(k, m4.compose(at.set(g.x, 0.07 + k * 0.001, g.y), q.identity(), size.setScalar(ENEMY.goo.reach * Math.min(1, 0.3 + age / 8, g.left / 20))));
+    });
+    done(this.gooMesh, Math.min(60, w.goo.length));
 
     let n = 0;
     for (const s of w.shells) {

@@ -1,5 +1,5 @@
 import { beltAt } from './belts';
-import { AMMO, BELT, BUILDINGS, EFFECTS, ENEMY, REPAIR, SWARM, TICKS_PER_SECOND, WAVES } from './data';
+import { AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { bonus, reach as turretReach, shotTicks } from './research';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
@@ -15,9 +15,10 @@ const secs = (s: number) => Math.round(s * TICKS_PER_SECOND);
 // So the cost does not grow with the size of the swarm. Maps are rebuilt only when the base changes.
 
 interface Field { dist: Float64Array }
-interface Fields { stamp: string; key: string; owner: Int32Array; maps: Map<number, Field> }
+interface Fields { stamp: string; key: string; owner: Int32Array; solid: Int32Array; maps: Map<number, Field> }
 const cache = new WeakMap<World, Fields>();
-const CALM = -1;
+/** Goals that are not a building: everything, any pylon, any belt, and everything as seen from underneath the shields. */
+const CALM = -1, PYLONS = -2, BELTS = -3, TUNNEL = -4;
 
 function fields(w: World): Fields {
   const now = stamp(w);
@@ -30,9 +31,10 @@ function fields(w: World): Fields {
     const d = BUILDINGS[b.type];
     for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) owner[y * w.size + x] = b.id;
   }
+  const solid = owner.slice();
   // A standing shield blocks like a building.
   for (const s of shields(w)) if (isUp(w, s)) for (const t of s.tiles) if (!w.rocks[t]) owner[t] = s.a;
-  f = { stamp: now, key, owner, maps: new Map() };
+  f = { stamp: now, key, owner, solid, maps: new Map() };
   cache.set(w, f);
   return f;
 }
@@ -40,6 +42,8 @@ function fields(w: World): Fields {
 function field(w: World, goal: number): Float64Array {
   const f = fields(w), known = f.maps.get(goal);
   if (known) return known.dist;
+  if ((goal === PYLONS && !w.buildings.some((b) => b.type === 'pylon' && b.done)) || (goal === BELTS && !w.belts.length)) return field(w, CALM);
+  const calm = goal === CALM || goal === TUNNEL, owner = goal === TUNNEL ? f.solid : f.owner;
   const n = w.size, dist = new Float64Array(n * n).fill(Infinity);
   // Efforts are whole numbers, so tiles can be sorted into one list per value.
   const lists: number[][] = [];
@@ -48,17 +52,17 @@ function field(w: World, goal: number): Float64Array {
     dist[i] = d;
     (lists[d] ??= []).push(i);
   };
-  const start = new Map(w.buildings.filter((b) => goal === CALM || b.id === goal)
-    .map((b) => [b.id, goal !== CALM ? 0 : b.done ? SWARM.reluctance[b.type] : SWARM.site]));
-  f.owner.forEach((id, i) => { const d = id ? start.get(id) : undefined; if (d !== undefined) reach(i, d); });
-  if (goal === CALM) for (const b of w.belts) reach(b.tile, SWARM.belt);
+  const start = new Map(w.buildings.filter((b) => calm || b.id === goal || (goal === PYLONS && b.type === 'pylon' && b.done))
+    .map((b) => [b.id, !calm ? 0 : b.done ? SWARM.reluctance[b.type] : SWARM.site]));
+  owner.forEach((id, i) => { const d = id ? start.get(id) : undefined; if (d !== undefined) reach(i, d); });
+  if (calm || goal === BELTS) for (const b of w.belts) if (calm || !owner[b.tile]) reach(b.tile, calm ? SWARM.belt : 0);
   for (let d = 0; d < lists.length; d++) for (const i of lists[d] ?? []) {
     if (dist[i] !== d) continue;
     const x = i % n, y = (i - x) / n;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy, j = ny * n + nx;
       if (nx < 0 || ny < 0 || nx >= n || ny >= n || w.rocks[j]) continue;
-      reach(j, d + (f.owner[j] ? SWARM.breakThrough : 1));
+      reach(j, d + (owner[j] ? SWARM.breakThrough : 1));
     }
   }
   f.maps.set(goal, { dist });
@@ -83,7 +87,7 @@ function nextTile(w: World, dist: Float64Array, owner: Int32Array, x: number, y:
 function provoke(w: World, victim: Enemy, turret: number) {
   const alive = (id?: number) => id !== undefined && w.buildings.some((b) => b.id === id);
   for (const e of w.enemies) {
-    if (Math.hypot(e.x - victim.x, e.y - victim.y) > SWARM.rallyRadius) continue;
+    if (ENEMIES[e.type ?? 'crawler'].stubborn || Math.hypot(e.x - victim.x, e.y - victim.y) > SWARM.rallyRadius) continue;
     if (!alive(e.target)) e.target = turret;
     else if (e === victim && e.target !== turret) {
       // Already after another turret: switch only if this one is easier to reach.
@@ -113,12 +117,36 @@ export function spawnPoint(w: World, angle: number): { x: number; y: number } {
   return { x: 1.5, y: 1.5 };
 }
 
-function launchWave(w: World, ev: GameEvent[]) {
-  w.wave++;
-  w.nextWave = w.tick + secs(WAVES.everySeconds);
-  const dist = field(w, CALM), { owner } = fields(w), rand = rng(w.seed * 977 + w.wave), angles = waveAngles(w, w.wave), size = WAVES.size(w.wave);
-  const points = angles.map((a) => spawnPoint(w, a));
-  for (let k = 0; k < size; k++) {
+/** What a wave is made of, so it can be shown in advance. Depends only on the map, the wave and what is left out. */
+export function waveMix(w: World, wave: number): { type: EnemyType; count: number }[] {
+  const rand = rng(w.seed * 389 + wave * 17), size = WAVES.size(wave);
+  const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
+  const kinds: EnemyType[] = [];
+  for (const most = Math.min(pool.length, WAVES.kinds, 1 + Math.floor(wave / 4)); kinds.length < most;) {
+    // Whatever is new this wave comes first, so each one gets an entrance.
+    const fresh = pool.findIndex((t) => ENEMIES[t].from === wave);
+    kinds.push(...pool.splice(fresh >= 0 ? fresh : Math.floor(rand() * pool.length), 1));
+  }
+  let left = size;
+  const mix = kinds.map((type) => {
+    const count = Math.max(1, Math.floor((size * WAVES.special) / kinds.length / ENEMIES[type].worth));
+    left -= count * ENEMIES[type].worth;
+    return { type, count };
+  });
+  return [{ type: 'crawler', count: Math.max(1, Math.round(left)) }, ...mix];
+}
+
+export function makeEnemy(w: World, type: EnemyType, x: number, y: number): Enemy {
+  const e: Enemy = { id: w.nextId++, x, y, hp: ENEMIES[type].hp, timer: 0 };
+  if (type !== 'crawler') e.type = type;
+  w.enemies.push(e);
+  return e;
+}
+
+/** Places a group around the points it comes from. */
+function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[], rand: () => number, wave?: number) {
+  const dist = field(w, CALM), { owner } = fields(w);
+  types.forEach((type, k) => {
     const p = points[k % points.length];
     let { x, y } = p;
     for (let tries = 0; tries < 8; tries++) {
@@ -127,9 +155,24 @@ function launchWave(w: World, ev: GameEvent[]) {
       const i = Math.floor(ty) * w.size + Math.floor(tx);
       if (!owner[i] && dist[i] < Infinity) { x = tx; y = ty; break; }
     }
-    w.enemies.push({ id: w.nextId++, x, y, hp: ENEMY.hp, timer: 0 });
-  }
-  ev.push({ type: 'wave', wave: w.wave });
+    const e = makeEnemy(w, type, x, y);
+    if (wave) e.wave = wave;
+  });
+}
+
+function launchWave(w: World, ev: GameEvent[]) {
+  const wave = w.wave + 1, mix = waveMix(w, wave), points = waveAngles(w, wave).map((a) => spawnPoint(w, a));
+  w.wave = wave;
+  w.nextWave = w.tick + secs(WAVES.everySeconds);
+  arrive(w, mix.flatMap((m) => Array<EnemyType>(m.count).fill(m.type)), points, rng(w.seed * 977 + wave), wave);
+  ev.push({ type: 'wave', wave });
+}
+
+/** A handful of one kind, about as strong as six crawlers. Returns how many. */
+export function sendGroup(w: World, type: EnemyType): number {
+  const n = Math.max(1, Math.round(6 / ENEMIES[type].worth));
+  arrive(w, Array<EnemyType>(n).fill(type), [spawnPoint(w, waveAngles(w, w.wave + 1)[0])], rng(w.nextId));
+  return n;
 }
 
 // ---- Fighting ----
@@ -161,18 +204,37 @@ function sortByTile(w: World): Crowd {
   return c;
 }
 
-/** Hurts a creature. Returns how much of the damage was used up. */
-function harm(w: World, e: Enemy, damage: number, ev: GameEvent[]): number {
-  if (e.hp <= 0 || damage <= 0) return 0;
+/** Whether anything can hit it. Burrowers are safe underground. */
+const open = (e: Enemy) => e.hp > 0 && !e.under;
+
+/** Hurts a creature. Returns how much of the damage was used up. Armour is ignored with `through`. */
+function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false): number {
+  if (e.hp <= 0 || full <= 0) return 0;
+  const type = e.type ?? 'crawler', armour = through ? 0 : ENEMIES[type].armour ?? 0;
+  const damage = Math.max(full * 0.2, full - armour), stopped = full - damage;
   const more = e.mark ? EFFECTS.mark.damage : 1, dealt = Math.min(e.hp, damage * more);
   e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
-  if (e.hp > 0) return damage;
+  if (e.hp > 0) return full;
   w.kills++;
-  ev.push({ type: 'killed', x: e.x, y: e.y });
+  ev.push({ type: 'killed', enemy: type, x: e.x, y: e.y });
+  if (type === 'splitter') {
+    for (let k = 0; k < ENEMY.splitsInto; k++) {
+      // Only onto open ground, so none is pushed inside a rock or through a wall.
+      const a = e.id + (k / ENEMY.splitsInto) * Math.PI * 2, x = e.x + Math.cos(a) * 0.4, y = e.y + Math.sin(a) * 0.4, t = Math.floor(y) * w.size + Math.floor(x);
+      const free = x > 0 && y > 0 && x < w.size && y < w.size && !w.rocks[t] && !fields(w).owner[t];
+      const small = makeEnemy(w, 'splitling', free ? x : e.x, free ? y : e.y);
+      if (e.target !== undefined) small.target = e.target;
+      if (e.wave) small.wave = e.wave;
+    }
+  }
+  if (type === 'bloater') {
+    w.goo.push({ x: e.x, y: e.y, left: secs(ENEMY.goo.seconds) });
+    ev.push({ type: 'blast', x: e.x, y: e.y, reach: ENEMY.goo.reach, kind: 'goo' });
+  }
   if (e.poison) for (const o of around(w, e, EFFECTS.venom.jump)) o.poison = Math.max(o.poison ?? 0, e.poison);
-  return dealt / more;
+  return stopped + dealt / more;
 }
-const around = (w: World, p: { x: number; y: number }, reach: number) => w.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= reach);
+const around = (w: World, p: { x: number; y: number }, reach: number) => w.enemies.filter((e) => open(e) && Math.hypot(e.x - p.x, e.y - p.y) <= reach);
 
 function ignite(w: World, e: Enemy, ev: GameEvent[]) {
   e.chill = 0;
@@ -181,7 +243,7 @@ function ignite(w: World, e: Enemy, ev: GameEvent[]) {
   const { damage, reach } = EFFECTS.toxicBlast;
   e.poison = 0;
   ev.push({ type: 'blast', x: e.x, y: e.y, reach, kind: 'toxic' });
-  for (const o of around(w, e, reach)) harm(w, o, damage * bonus(w).toxic, ev);
+  for (const o of around(w, e, reach)) harm(w, o, damage * bonus(w).toxic, ev, true);
 }
 
 /** Shells in the air, burning ground, and whatever each creature is suffering from. */
@@ -202,31 +264,96 @@ function stepEffects(w: World, ev: GameEvent[]) {
     for (const e of around(w, f, EFFECTS.flame.groundReach)) ignite(w, e, ev);
   }
   if (w.fires.length) w.fires = w.fires.filter((f) => f.left > 0);
+  for (const g of w.goo) g.left--;
+  if (w.goo.length) w.goo = w.goo.filter((g) => g.left > 0);
   const toxic = bonus(w).toxic / TICKS_PER_SECOND;
   for (const e of w.enemies) {
     if (e.hp <= 0) continue;
-    if (e.burn) { harm(w, e, EFFECTS.flame.perSecond * toxic, ev); e.burn--; }
-    if (e.poison) { harm(w, e, EFFECTS.venom.perSecond * toxic, ev); e.poison--; }
+    if (e.under) e.under--;
+    if (e.burn) { harm(w, e, EFFECTS.flame.perSecond * toxic, ev, true); e.burn--; }
+    if (e.poison) { harm(w, e, EFFECTS.venom.perSecond * toxic, ev, true); e.poison--; }
     if (e.chill) e.chill--;
     if (e.mark) e.mark--;
   }
 }
 
+const size = (e: Enemy) => ENEMIES[e.type ?? 'crawler'].size;
+/** Distance from a creature to the edge of a building. */
+const gap = (e: Enemy, b: Building) => {
+  const d = BUILDINGS[b.type];
+  return Math.hypot(Math.max(b.x - e.x, 0, e.x - b.x - d.w), Math.max(b.y - e.y, 0, e.y - b.y - d.h));
+};
+
+/** Special behaviour. Returns true if the creature stays where it is. */
+function stepSpecial(w: World, e: Enemy, pace: number, ev: GameEvent[]): boolean {
+  if (e.type === 'spitter') {
+    const { reach, everySeconds, times } = ENEMY.spit;
+    if ((e.count ?? 0) >= times) return false;
+    let at: Building | undefined, best = Infinity;
+    for (const b of w.buildings) {
+      const d = gap(e, b) - (b.id === e.target ? 100 : 0);
+      if (gap(e, b) <= reach && d < best) { best = d; at = b; }
+    }
+    if (!at) return false;
+    if ((e.timer += pace) >= secs(everySeconds)) {
+      const c = centre(at);
+      e.timer = 0;
+      e.count = (e.count ?? 0) + 1;
+      ev.push({ type: 'spit', fromX: e.x, fromY: e.y, x: c.x, y: c.y });
+      hit(w, at, ENEMIES.spitter.damage, ev);
+    }
+    return true;
+  }
+  if (e.type === 'brood') {
+    const { waitsAt, young, everySeconds } = ENEMY.brood;
+    if ((e.count ?? 0) >= young || !w.buildings.some((b) => gap(e, b) <= waitsAt)) return false;
+    if ((e.timer += pace) >= secs(everySeconds)) {
+      e.timer = 0;
+      e.count = (e.count ?? 0) + 1;
+      const young = makeEnemy(w, 'hatchling', e.x, e.y);
+      if (e.wave) young.wave = e.wave;
+    }
+    return true;
+  }
+  return false;
+}
+
 function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
   const pace = e.chill ? EFFECTS.chill.pace : 1;
   if (e.target !== undefined && !w.buildings.some((b) => b.id === e.target)) e.target = undefined;
-  const n = w.size, { owner } = fields(w), tx = Math.floor(e.x), ty = Math.floor(e.y);
+  if (e.hp <= 0 || stepSpecial(w, e, pace, ev)) return;
+  const type = e.type ?? 'crawler', def = ENEMIES[type], digs = type === 'burrower', eats = type === 'raider';
+  const n = w.size, all = fields(w), owner = digs ? all.solid : all.owner, tx = Math.floor(e.x), ty = Math.floor(e.y);
+  let goal = type === 'breaker' ? PYLONS : eats ? BELTS : digs ? TUNNEL : e.target ?? CALM;
+  // Out of reach: do what the others do.
+  if ((goal === PYLONS || goal === BELTS) && field(w, goal)[ty * n + tx] === Infinity) goal = CALM;
+  if (digs) {
+    // Look a few steps ahead for a shield to go under.
+    let t = ty * n + tx;
+    for (let k = 0; k <= ENEMY.burrow.ahead && t >= 0; k++) {
+      if (all.owner[t] && !all.solid[t]) { e.under = secs(ENEMY.burrow.seconds); break; }
+      t = nextTile(w, field(w, goal), owner, t % n, Math.floor(t / n));
+    }
+  }
   // Something may have been built on top of it. If that is a shield, it can simply step off.
-  const next = owner[ty * n + tx] && !shieldAt(w, ty * n + tx) ? -1 : nextTile(w, field(w, e.target ?? CALM), owner, tx, ty);
+  const next = owner[ty * n + tx] && !shieldAt(w, ty * n + tx) ? -1 : nextTile(w, field(w, goal), owner, tx, ty);
   const belt = next < 0 && !owner[ty * n + tx] ? beltAt(w, ty * n + tx) : undefined;
+  if (belt && eats && (e.count ?? 0) < ENEMY.raid.items && belt.items.length) {
+    if ((e.timer += pace) < secs(ENEMY.raid.everySeconds)) return;
+    e.timer = 0;
+    e.count = (e.count ?? 0) + 1;
+    belt.items.pop();
+    return;
+  }
   if (belt) {
     // Nothing better in reach than the belt it is standing on.
     if ((e.timer += pace) < secs(ENEMY.biteSeconds)) return;
     e.timer = 0;
-    belt.worn = (belt.worn ?? 0) + ENEMY.damage;
+    belt.worn = (belt.worn ?? 0) + def.damage;
     if (belt.worn >= BELT.hp) {
       w.belts.splice(w.belts.indexOf(belt), 1);
       w.beltRev++;
+      e.count = 0;
       ev.push({ type: 'belt-cut', x: tx + 0.5, y: ty + 0.5 });
     }
     return;
@@ -238,16 +365,18 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     gx = e.x + (e.x - c.x || 0.1);
     gy = e.y + (e.y - c.y || 0.1);
   } else if (owner[next]) {
-    const shield = shieldAt(w, next);
+    const shield = digs ? undefined : shieldAt(w, next);
     // For a shield, the thing to reach is the piece of it on that tile.
     const b = shield ? { x: next % n, y: Math.floor(next / n) } : w.buildings.find((o) => o.id === owner[next])!;
     const d = shield ? { w: 1, h: 1 } : BUILDINGS[(b as Building).type];
     const nx = Math.max(b.x, Math.min(b.x + d.w, e.x)), ny = Math.max(b.y, Math.min(b.y + d.h, e.y));
-    if (Math.hypot(nx - e.x, ny - e.y) < 0.45) {
+    if (Math.hypot(nx - e.x, ny - e.y) < 0.35 + def.size * 0.1) {
+      // It has to come up to bite.
+      if (e.under) e.under = 0;
       if ((e.timer += pace) >= secs(ENEMY.biteSeconds)) {
         e.timer = 0;
-        if (shield) for (const p of pylons(w, shield)) hit(w, p, (ENEMY.damage / 2) * bonus(w).shield, ev);
-        else hit(w, b as Building, ENEMY.damage, ev);
+        if (shield) for (const p of pylons(w, shield)) hit(w, p, (def.damage / 2) * bonus(w).shield, ev);
+        else hit(w, b as Building, def.damage, ev);
       }
       return;
     }
@@ -263,14 +392,14 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     const near = crowd.get(ty2 * n + tx2);
     // In a packed crowd a few neighbours are enough to push against.
     for (let i = 0; near && i < near.length && i < 6; i++) {
-      const o = near[i], dx = e.x - o.x, dy = e.y - o.y, dist = Math.hypot(dx, dy);
-      if (o === e || dist >= 0.6) continue;
-      const push = (0.6 - dist) * 2;
+      const o = near[i], dx = e.x - o.x, dy = e.y - o.y, dist = Math.hypot(dx, dy), apart = 0.3 * (def.size + size(o));
+      if (o === e || dist >= apart) continue;
+      const push = (apart - dist) * 2;
       vx += dist ? (dx / dist) * push : Math.cos(e.id);
       vy += dist ? (dy / dist) * push : Math.sin(e.id);
     }
   }
-  const v = Math.hypot(vx, vy) || 1, s = (ENEMY.speed * pace) / TICKS_PER_SECOND / Math.max(1, v);
+  const v = Math.hypot(vx, vy) || 1, s = (def.speed * pace) / TICKS_PER_SECOND / Math.max(1, v);
   const walk = (x: number, y: number) => {
     if (x < 0 || y < 0 || x >= n || y >= n) return false;
     const to = Math.floor(y) * n + Math.floor(x);
@@ -283,6 +412,12 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
   if (!walk(e.x + vx * s, e.y + vy * s) && !walk(e.x + vx * s, e.y)) walk(e.x, e.y + vy * s);
 }
 
+/** Turrets covered in goo fire slowly. */
+export const inGoo = (w: World, b: Building) => {
+  const c = centre(b);
+  return w.goo.some((g) => Math.hypot(g.x - c.x, g.y - c.y) <= ENEMY.goo.reach + BUILDINGS[b.type].w / 2);
+};
+
 function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   const t = BUILDINGS[b.type].turret;
   if (!t || !b.done) return;
@@ -293,7 +428,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   let target: Enemy | undefined, best = Infinity;
   for (const e of w.enemies) {
     const d = far(e);
-    if (e.hp <= 0 || d > range || (t.kind === 'mortar' && d < EFFECTS.mortar.closest)) continue;
+    if (!open(e) || d > range || (t.kind === 'mortar' && d < EFFECTS.mortar.closest)) continue;
     // Venom looks for one that is not poisoned yet.
     const rank = d + (t.kind === 'venom' && e.poison ? 100 : 0);
     if (rank < best) { best = rank; target = e; }
@@ -302,7 +437,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   b.ammo--;
   const good = b.good > 0;
   if (good) b.good--;
-  b.timer += shotTicks(w, b) - 1;
+  b.timer += shotTicks(w, b) / (inGoo(w, b) ? ENEMY.goo.slows : 1) - 1;
   const damage = t.damage * bonus(w).damage;
   if (t.kind !== 'mortar') provoke(w, target, b.id);
   const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y };
@@ -315,7 +450,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
         power -= harm(w, e, power, ev);
         if (e.hp > 0) break;
         const at: Enemy = e;
-        e = good ? w.enemies.find((o) => o.hp > 0 && Math.hypot(o.x - at.x, o.y - at.y) < AMMO.carryRadius) : undefined;
+        e = good ? w.enemies.find((o) => open(o) && Math.hypot(o.x - at.x, o.y - at.y) < AMMO.carryRadius) : undefined;
       }
       break;
     }
@@ -364,7 +499,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
         let near = a.reach;
         for (const o of w.enemies) {
           const d = Math.hypot(o.x - at.x, o.y - at.y);
-          if (o.hp > 0 && !struck.has(o) && d <= near) { near = d; e = o; }
+          if (open(o) && !struck.has(o) && d <= near) { near = d; e = o; }
         }
       }
       break;
@@ -373,7 +508,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
       const d = far(target) || 1, dx = (target.x - c.x) / d, dy = (target.y - c.y) / d;
       for (const e of around(w, c, range)) {
         const along = (e.x - c.x) * dx + (e.y - c.y) * dy, off = Math.abs((e.x - c.x) * dy - (e.y - c.y) * dx);
-        if (along > 0 && off <= EFFECTS.laser.width) harm(w, e, damage, ev);
+        if (along > 0 && off <= EFFECTS.laser.width + size(e) * 0.2) harm(w, e, damage, ev, true);
       }
       shot.x = c.x + dx * range;
       shot.y = c.y + dy * range;
@@ -398,5 +533,7 @@ export function stepCombat(w: World, ev: GameEvent[]) {
   }
   const mend = bonus(w).mend / TICKS_PER_SECOND;
   if (mend) for (const b of w.buildings) if (b.type === 'pylon' && b.done) b.hp = Math.min(BUILDINGS.pylon.hp, b.hp + mend);
-  if (!w.enemies.length) w.cleared = w.wave;
+  // A wave is beaten once all of its own creatures are dead, even if the next one has already arrived.
+  const oldest = w.enemies.reduce((n, e) => (e.hp > 0 ? Math.min(n, e.wave ?? Infinity) : n), w.wave + 1);
+  w.cleared = Math.max(w.cleared, oldest - 1);
 }

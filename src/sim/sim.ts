@@ -1,9 +1,9 @@
 import {
-  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, MINE_SEARCH_RADIUS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
-  amounts, type BuildingType, type Res,
+  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, MINE_SEARCH_RADIUS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
+  amounts, type BuildingType, type EnemyType, type Res,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
-import { stepCombat } from './combat';
+import { sendGroup, stepCombat } from './combat';
 import { LAB, TIERS, UPGRADES, blocked, bonus, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { OBJECTIVES } from './objectives';
@@ -31,6 +31,10 @@ export type Command =
   | { type: 'remove-belts'; tiles: number[] }
   | { type: 'auto-load'; on: boolean }
   | { type: 'auto-repair'; on: boolean }
+  /** Puts a kind of creature in the waves or leaves it out. */
+  | { type: 'use-enemy'; enemy: EnemyType; on: boolean }
+  /** Sends a few of one kind at once, to try them out. */
+  | { type: 'send-enemy'; enemy: EnemyType }
   | { type: 'research'; id: string }
   | { type: 'queue-drone' }
   | { type: 'cancel-drone' };
@@ -44,10 +48,12 @@ export type GameEvent =
   /** `hits`: for lightning, every creature it jumped to in turn. For a laser, `x` and `y` are where the beam ends. */
   | { type: 'shot'; turret: number; x: number; y: number; hits?: { x: number; y: number }[] }
   /** Something that spreads out from a point: a shell landing, or a poisoned creature blowing up. */
-  | { type: 'blast'; x: number; y: number; reach: number; kind: 'shell' | 'toxic' }
-  | { type: 'killed'; x: number; y: number }
+  | { type: 'blast'; x: number; y: number; reach: number; kind: 'shell' | 'toxic' | 'goo' }
+  | { type: 'killed'; enemy: EnemyType; x: number; y: number }
   | { type: 'attacked'; id: number }
   | { type: 'destroyed'; building: BuildingType; x: number; y: number }
+  /** A spitter hitting something from afar. */
+  | { type: 'spit'; fromX: number; fromY: number; x: number; y: number }
   | { type: 'belt-cut'; x: number; y: number }
   | { type: 'won' }
   | { type: 'lost' };
@@ -384,6 +390,15 @@ export function command(w: World, c: Command): GameEvent[] {
         b.ore[r] += n;
         back[r] -= n;
       }
+      break;
+    }
+    case 'use-enemy':
+      w.leftOut = w.leftOut.filter((t) => t !== c.enemy);
+      if (!c.on && c.enemy !== 'crawler') w.leftOut.push(c.enemy);
+      break;
+    case 'send-enemy': {
+      const n = sendGroup(w, c.enemy);
+      notice(`${n} × ${ENEMIES[c.enemy].name} on the way, from where the next wave will come`);
       break;
     }
     case 'auto-repair':

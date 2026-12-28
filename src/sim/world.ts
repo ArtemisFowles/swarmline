@@ -1,4 +1,4 @@
-import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type Res } from './data';
+import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type Res } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -91,6 +91,14 @@ export interface Enemy {
   y: number;
   hp: number;
   timer: number;
+  /** An ordinary crawler if missing. */
+  type?: EnemyType;
+  /** The wave it belongs to. Creatures sent on demand belong to none. */
+  wave?: number;
+  /** Raider: items eaten. Spitter: times it has spat. Brood mother: young laid. */
+  count?: number;
+  /** Burrower: ticks left underground. */
+  under?: number;
   /** The turret it is going after, once provoked. */
   target?: number;
   /** Ticks left on fire, poisoned, chilled and marked. */
@@ -126,6 +134,10 @@ export interface World {
   /** Mortar shells in the air, following their target until it dies, and patches of burning ground. */
   shells: { x: number; y: number; to: number; turret: number; left: number }[];
   fires: { x: number; y: number; left: number }[];
+  /** Puddles left by bloaters. */
+  goo: { x: number; y: number; left: number }[];
+  /** Kinds of creatures the player has left out of the waves. */
+  leftOut: EnemyType[];
   /** Waves launched so far, waves fully beaten, and the tick when the next one arrives. */
   wave: number;
   cleared: number;
@@ -151,7 +163,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 7;
+export const WORLD_VERSION = 8;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -175,7 +187,7 @@ export function makeBuilding(id: number, type: BuildingType, x: number, y: numbe
 const freshBelts = () => ({ belts: [] as Belt[], beltRev: 0, belted: 0, autoLoad: true });
 
 const freshThreat = (tick: number) => ({
-  enemies: [] as Enemy[], shells: [] as World['shells'], fires: [] as World['fires'], wave: 0, cleared: 0, nextWave: tick + WAVES.firstSeconds * TICKS_PER_SECOND, kills: 0, lost: false,
+  enemies: [] as Enemy[], shells: [] as World['shells'], fires: [] as World['fires'], goo: [] as World['goo'], leftOut: [] as EnemyType[], wave: 0, cleared: 0, nextWave: tick + WAVES.firstSeconds * TICKS_PER_SECOND, kills: 0, lost: false,
 });
 
 const freshResearch = () => ({ points: 0, studied: amounts(), research: [] as string[], autoRepair: true });
@@ -223,14 +235,16 @@ export function migrate(saved: any): World | null {
   if (saved?.version === 6) {
     // Version 6 had four kinds of items, guns with fewer and heavier shots, and one goal fewer.
     const shots: Partial<Record<BuildingType, number>> = { turret: 2, heavy: 4 };
-    return {
-      ...saved, version: WORLD_VERSION, shells: [], fires: [], mined: amounts(saved.mined), studied: amounts(saved.studied),
+    return migrate({
+      ...saved, version: 7, shells: [], fires: [], mined: amounts(saved.mined), studied: amounts(saved.studied),
       objective: saved.objective + (saved.objective >= 12 ? 1 : 0),
       buildings: saved.buildings.map((b: Building) => ({
         ...b, ore: amounts(b.ore), delivered: amounts(b.delivered), ammo: b.ammo * (shots[b.type] ?? 1), good: b.good * (shots[b.type] ?? 1),
       })),
-    };
+    });
   }
+  // Version 7 had only one kind of creature.
+  if (saved?.version === 7) return { ...saved, version: WORLD_VERSION, goo: [], leftOut: [], enemies: saved.enemies.map((e: Enemy) => ({ ...e, wave: saved.wave })) };
   return saved?.version === WORLD_VERSION ? saved : null;
 }
 

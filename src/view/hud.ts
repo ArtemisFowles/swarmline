@@ -1,8 +1,8 @@
 import { beltAt, destination } from '../sim/belts';
-import { spawnPoint, waveAngles } from '../sim/combat';
+import { inGoo, spawnPoint, waveAngles, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BASIC, BELT, BUILDINGS, DRONE, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType, type Res } from '../sim/data';
+import { BASIC, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, totalOre } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
@@ -33,6 +33,7 @@ const KEYS = {
     ['7, 8, 0', 'Smelter, ammo factory and assembler'],
     ['Z', 'Special turrets you have researched. Press again for the next one'],
     ['X', 'Remove what is selected. With nothing selected, drag over an area to clear it'],
+    ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
     ['9, T', 'Research lab, and the research screen'],
     ['R, V', 'Auto-load turrets, and automatic repairs, on or off'],
     ['F, G', 'Select idle drones, or all drones'],
@@ -115,6 +116,31 @@ export class Hud {
     $<HTMLDialogElement>('help').showModal();
   }
 
+  /** Draws the list of creatures, to try them out and choose which ones come. */
+  swarm(w: World, use: (t: EnemyType, on: boolean) => void, send: (t: EnemyType) => void) {
+    const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
+    const faces = this.r.portraits();
+    $('beasts').replaceChildren(...ENEMY_TYPES.map((t) => {
+      const d = ENEMIES[t], on = !w.leftOut.includes(t), card = el('div', `beast${on ? '' : ' out'}`), img = document.createElement('img'), text = el('div', 'about');
+      img.src = faces[t] ?? '';
+      img.alt = '';
+      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}. From wave ${d.from}`));
+      const keep = el('button', '', on ? 'In the waves' : 'Left out') as HTMLButtonElement, go = el('button', '', 'Send a few now') as HTMLButtonElement;
+      attr(keep, 'aria-pressed', on);
+      keep.setAttribute('aria-label', `${d.name}: in the waves`);
+      go.setAttribute('aria-label', `Send a few now: ${d.name}`);
+      keep.hidden = t === 'crawler';
+      keep.onclick = () => use(t, !on);
+      go.onclick = () => send(t);
+      const row = el('div', 'do');
+      row.append(keep, go);
+      card.append(img, text, row);
+      return card;
+    }));
+    const dialog = $<HTMLDialogElement>('swarm');
+    if (!dialog.open) dialog.showModal();
+  }
+
   /** Draws the research screen. */
   research(w: World, buy: (id: string) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
@@ -190,6 +216,7 @@ export class Hud {
   private wave(w: World) {
     const s = Math.max(0, Math.ceil((w.nextWave - w.tick) / TICKS_PER_SECOND));
     text('w-next', `Wave ${w.wave + 1} in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+    text('w-mix', waveMix(w, w.wave + 1).map((m) => `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}`).join(', '));
     text('w-now', w.enemies.length ? `${w.enemies.length} attacking` : '');
 
     // Markers at the edge of the screen: where the next wave will come from.
@@ -280,7 +307,7 @@ export class Hud {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
-        ? b.type === 'depot' ? depotText(w, b) : rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
+        ? b.type === 'depot' ? depotText(w, b) : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw ore (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? `${RESOURCES.reduce((n, r) => n + b.ore[r], 0)} items waiting. Points each: ${options(w, 'lab').map((r) => `${NOUN[r]} ${LAB.points[r]}`).join(', ')}.` : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
@@ -350,7 +377,7 @@ export class Hud {
       g.fillRect(b.x, b.y, d.w, d.h);
     }
     for (const d of w.drones) dot(d.x, d.y, 0.6, '#ffc93c');
-    for (const e of w.enemies) dot(e.x, e.y, 0.7, '#c2f04a');
+    for (const e of w.enemies) if (!e.under) dot(e.x, e.y, 0.7 * Math.max(0.8, ENEMIES[e.type ?? 'crawler'].size), '#c2f04a');
     for (const a of waveAngles(w, w.wave + 1)) {
       const p = spawnPoint(w, a);
       g.fillStyle = '#ffc93c';

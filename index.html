@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm with eleven kinds of creatures. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -31,6 +31,7 @@
 
 <section id="goal">
   <div id="wave"><strong id="w-next"></strong><span id="w-now"></span></div>
+  <p id="w-mix"></p>
   <div><strong id="g-title"></strong><span id="g-count"></span></div>
   <div class="bar"><i id="g-bar"></i></div>
   <p id="g-hint"></p>
@@ -70,6 +71,7 @@
       </div>
       <button id="remove">Remove<kbd>X</kbd></button>
       <button id="tree-open">Research <span id="tree-n"></span><kbd>T</kbd></button>
+      <button id="swarm-open">Swarm<kbd>N</kbd></button>
       <button id="help-open">Controls<kbd>H</kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="drones">
@@ -115,6 +117,11 @@
 <dialog id="research" aria-labelledby="r-title">
   <header><h1 id="r-title">Research</h1><b id="r-points"></b><button id="r-close">Back to game</button></header>
   <div id="tree"></div>
+</dialog>
+
+<dialog id="swarm" aria-labelledby="swarm-title">
+  <header><h1 id="swarm-title">The swarm</h1><button id="swarm-close">Back to game</button></header>
+  <div id="beasts"></div>
 </dialog>
 
 <dialog id="end">

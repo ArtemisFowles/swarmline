@@ -177,11 +177,56 @@ export const BELT = {
   digSeconds: 4, // each belt tile on or beside an ore patch digs one ore this often
 };
 
+export type EnemyType =
+  | 'crawler' | 'runner' | 'splitter' | 'brute' | 'beetle' | 'spitter' | 'breaker' | 'raider' | 'bloater' | 'burrower' | 'brood'
+  /** Never sent by themselves: what is left of a splitter, and what a brood mother lays. */
+  | 'splitling' | 'hatchling';
+
+export interface EnemyDef {
+  name: string;
+  text: string;
+  hp: number;
+  speed: number; // tiles per second
+  damage: number; // per bite
+  size: number; // 1 is an ordinary crawler
+  /** The first wave it can be part of. Without this, it is never sent by itself. */
+  from?: number;
+  /** How many crawlers one of these takes the place of in a wave. */
+  worth: number;
+  /** Taken off every direct hit, though a fifth always gets through. Fire, poison and lasers ignore it. */
+  armour?: number;
+  /** Goes for its own goal and cannot be drawn away by turrets. */
+  stubborn?: boolean;
+}
+export const ENEMIES: Record<EnemyType, EnemyDef> = {
+  crawler: { name: 'Crawler', text: 'The ordinary one. Goes for turrets first.', hp: 30, speed: 2, damage: 3, size: 1, from: 1, worth: 1 },
+  runner: { name: 'Runner', text: 'Fast and frail. Gets through while slow turrets are still aiming.', hp: 14, speed: 3.8, damage: 2, size: 0.75, from: 2, worth: 0.5 },
+  splitter: { name: 'Splitter', text: 'Breaks into three when killed. The three share its health between them.', hp: 30, speed: 1.7, damage: 4, size: 1.3, from: 3, worth: 1.6 },
+  brute: { name: 'Brute', text: 'Huge and slow, with bites that wreck a turret in seconds.', hp: 260, speed: 1.1, damage: 14, size: 2, from: 4, worth: 5 },
+  beetle: { name: 'Armoured beetle', text: 'Shrugs off small bullets. Use heavy turrets, lasers, fire or poison.', hp: 70, speed: 1.6, damage: 5, size: 1.3, from: 5, worth: 2.2, armour: 4 },
+  spitter: { name: 'Spitter', text: 'Spits acid over walls from just outside the reach of a basic turret. Charges when it runs out.', hp: 30, speed: 1.8, damage: 3, size: 1.1, from: 6, worth: 2 },
+  breaker: { name: 'Pylon breaker', text: 'Runs straight at your shield pylons and ignores everything else.', hp: 70, speed: 2.4, damage: 9, size: 1.3, from: 7, worth: 2, stubborn: true },
+  raider: { name: 'Belt raider', text: 'Eats items off your belts, then chews through the belt itself.', hp: 25, speed: 2.6, damage: 3, size: 0.9, from: 7, worth: 0.8, stubborn: true },
+  bloater: { name: 'Bloater', text: 'Bursts into goo when it dies. Turrets in the goo fire at half speed.', hp: 80, speed: 1.3, damage: 3, size: 1.6, from: 8, worth: 2 },
+  burrower: { name: 'Burrower', text: 'Tunnels under shield walls. Nothing can hit it down there.', hp: 45, speed: 1.8, damage: 5, size: 1.1, from: 9, worth: 1.5, stubborn: true },
+  brood: { name: 'Brood mother', text: 'Waits out of reach and lays ten young, then comes in herself.', hp: 200, speed: 1, damage: 8, size: 2, from: 10, worth: 6 },
+  splitling: { name: 'Splitling', text: '', hp: 10, speed: 2.8, damage: 2, size: 0.6, worth: 0.3 },
+  hatchling: { name: 'Hatchling', text: '', hp: 12, speed: 2.4, damage: 2, size: 0.6, worth: 0.5 },
+};
+/** The ones that can be sent in waves, in the order they first appear. */
+export const ENEMY_TYPES = (Object.keys(ENEMIES) as EnemyType[]).filter((t) => ENEMIES[t].from);
+
+/** Times are in seconds, distances in tiles. */
 export const ENEMY = {
-  hp: 30,
-  speed: 2, // tiles per second
-  damage: 3, // per bite
   biteSeconds: 1,
+  splitsInto: 3,
+  spit: { reach: 8, everySeconds: 2, times: 6 },
+  goo: { reach: 2.2, seconds: 8, slows: 0.5 },
+  /** Raiders swallow an item this often, and bite the belt after so many. */
+  raid: { everySeconds: 0.5, items: 10 },
+  /** A burrower digs when a shield is this many steps ahead, and stays down for a moment after passing it. */
+  burrow: { ahead: 3, seconds: 1.2 },
+  brood: { waitsAt: 15, young: 10, everySeconds: 2.5 },
 };
 
 export const WAVES = {
@@ -189,7 +234,10 @@ export const WAVES = {
   everySeconds: 75,
   /** Survive this many to win. Waves keep coming afterwards. */
   goal: 10,
-  size: (wave: number) => Math.round(2 + 2 * wave + 0.6 * wave * wave),
+  size: (wave: number) => Math.round(2 + 2 * wave + 0.75 * wave * wave),
+  /** The share of a wave made up of special creatures, and how many kinds there can be at once. */
+  special: 0.5,
+  kinds: 3,
   /** From this wave on, attacks come from two sides. */
   twoSidesFrom: 6,
 };
