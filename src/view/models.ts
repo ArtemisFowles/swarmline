@@ -86,8 +86,10 @@ function vent(k: Kit, x: number, y: number, z: number, w: number, d: number) {
 /** A roof fan in a round housing. */
 function fan(k: Kit, x: number, y: number, z: number, r: number) {
   k.add(tube(r, r * 1.1, 0.09, 14), 'slate', x, y, z).add(tube(r * 0.82, r * 0.82, 0.01, 14), 'dark', x, y + 0.088, z, flat3, false);
-  for (let i = 0; i < 3; i++) k.add(box(r * 1.5, 0.012, r * 0.26), 'steel', x, y + 0.105, z, [0, (i * PI) / 3 + 0.3, 0], false);
-  k.add(tube(r * 0.24, r * 0.24, 0.03, 8), 'amber', x, y + 0.1, z, flat3, false);
+  k.move({ how: 'spin', rate: 11 }, x, y + 0.105, z, (f) => {
+    for (let i = 0; i < 3; i++) f.add(box(r * 1.5, 0.012, r * 0.26), 'steel', 0, 0, 0, [0, (i * PI) / 3 + 0.3, 0], false);
+    f.add(tube(r * 0.24, r * 0.24, 0.03, 8), 'amber', 0, 0, 0, flat3, false);
+  });
 }
 /** Amber railing along x. */
 function rails(k: Kit, x: number, y: number, z: number, len: number, turn = 0) {
@@ -115,12 +117,16 @@ function windows(k: Kit, x: number, y: number, z: number, n: number, w = 0.2, h 
 /** A dish that listens to the sky. */
 function dish(k: Kit, x: number, y: number, z: number, r: number, turn: number) {
   k.add(tube(0.03, 0.05, 0.14, 6), 'slate', x, y, z);
-  k.put(x, y + 0.17, z, turn, () => { k.add(new THREE.SphereGeometry(r, 12, 4, 0, PI * 2, 0, PI * 0.32).scale(1, 0.8, 1).rotateX(PI * 0.75).translate(0, r * 0.35, -r * 0.5), 'white'); k.light(new THREE.IcosahedronGeometry(0.03, 0), 'red', 0, r * 0.75, r * 0.45); });
+  k.move({ how: 'sweep', rate: 0.9, far: 1.1 }, x, y + 0.17, z, (d) => d.add(new THREE.SphereGeometry(r, 12, 4, 0, PI * 2, 0, PI * 0.32).scale(1, 0.8, 1).rotateX(PI * 0.75).translate(0, r * 0.35, -r * 0.5), 'white').light(new THREE.IcosahedronGeometry(0.03, 0), 'red', 0, r * 0.75, r * 0.45), turn);
 }
 /** Black and amber stripes on the floor, along x. */
 function stripes(k: Kit, x: number, y: number, z: number, w: number, d: number, turn = 0) {
   k.put(x, y, z, turn, () => { thin(k, 0, 0, 0, w, d, 'amber'); const n = Math.round(w / 0.13); for (let i = 0; i < n; i++) k.add(box(0.05, 0.012, d * 1.02), 'dark', ((i + 0.5) / n - 0.5) * w, 0.003, 0, flat3, false); });
 }
+
+/** What was just made comes out of the door. */
+const product = (k: Kit, x: number, z: number, far: number) =>
+  k.move({ how: 'out', rate: 1, far }, x, 0.1, z, (p) => p.add(block(0.32, 0.07, 0.3, 0.05, 0.02), 'slate').name('sign', block(0.24, 0.17, 0.22, 0.05, 0.04), M.ammo, 0, 0.07, 0));
 
 /** Glass roof held by pale ribs, along x. */
 const skylight = (k: Kit, x: number, y: number, z: number, r: number, len: number) => {
@@ -193,7 +199,8 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
       stripes(k, 0, 0.1, 1.42, 0.8, 0.08);
       k.add(block(0.1, 0.2, 0.18, 0.02, 0.03), 'white', 0.46, 0.7, 0.8, [0, 0.5, 0]).add(block(0.1, 0.2, 0.18, 0.02, 0.03), 'white', -0.46, 0.7, 0.8, [0, -0.5, 0]);
     });
-    k.add(new THREE.OctahedronGeometry(0.1).scale(0.8, 1.4, 0.8), 'ice', 0, 1.74);
+    k.move({ how: 'pump', rate: 0.7, far: 0.16 }, 0, 1.74, 0, (c) => c.move({ how: 'spin', rate: 3 }, 0, 0, 0, (o) => o.add(new THREE.OctahedronGeometry(0.1).scale(0.8, 1.4, 0.8), 'ice')));
+    k.move({ how: 'spin', rate: 1.6 }, 0, 1.08, 0, (o) => { for (const a of SIDES) o.add(block(0.16, 0.1, 0.12, 0.03, 0.03), 'slate', Math.sin(a) * 0.86, 0, Math.cos(a) * 0.86, [0, a, 0]).light(box(0.08, 0.03, 0.06), 'amber', Math.sin(a) * 0.86, 0.105, Math.cos(a) * 0.86, [0, a, 0]); });
     return k.done();
   },
   depot() {
@@ -355,7 +362,15 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     // Silo yard: railing, a loading arm and marked floor.
     rails(k, -1.3, 0.2, 0.38, 0.95, PI / 2);
     rails(k, -1.03, 0.2, 0.92, 0.5);
-    k.add(tube(0.1, 0.12, 0.1), 'slate', -1.1, 0.18, 1.14).add(block(0.1, 0.34, 0.1, 0.02, 0.03), 'amber', -1.1, 0.27, 1.14, [0.25, 0, 0]).add(block(0.08, 0.3, 0.08, 0.02, 0.02), 'amber', -1.1, 0.58, 1.22, [1.9, 0, 0]).add(box(0.12, 0.06, 0.06), 'dark', -1.1, 0.46, 1.5 - 0.02);
+    k.add(tube(0.1, 0.12, 0.1), 'slate', -1.1, 0.18, 1.14);
+    k.move({ how: 'sweep', rate: 1.7, far: 1.0 }, -1.1, 0.27, 1.14, (a) => a.add(block(0.1, 0.34, 0.1, 0.02, 0.03), 'amber', 0, 0, 0, [0.25, 0, 0]).add(block(0.08, 0.3, 0.08, 0.02, 0.02), 'amber', 0, 0.31, 0.08, [1.9, 0, 0]).add(box(0.12, 0.06, 0.06), 'dark', 0, 0.19, 0.34), 0.5);
+    // A crane runs along the glass roof, with a tool that goes up and down.
+    for (const z of [-0.12, 0.68]) k.add(box(1.3, 0.05, 0.05), 'slate', 0.42, 0.92, z);
+    k.move({ how: 'slide', rate: 1.5, far: 0.42 }, 0.42, 0.94, 0.28, (c) => {
+      for (const z of [-0.4, 0.4]) c.add(block(0.16, 0.4, 0.07, 0.02, 0.03), 'amber', 0, 0, z);
+      c.add(block(0.14, 0.1, 0.92, 0.03, 0.03), 'amber', 0, 0.37, 0).add(block(0.24, 0.1, 0.24, 0.05, 0.03), 'slate', 0, 0.45, 0).light(box(0.1, 0.03, 0.1), 'cyan', 0, 0.56, 0);
+    });
+    product(k, -0.3, 1.02, 0.34);
     stripes(k, -0.3, 0.1, 1.42, 0.74, 0.07);
     stripes(k, 1.42, 0.1, 0.62, 0.5, 0.07, PI / 2);
     lamp(k, -0.86, 1.38);
@@ -381,6 +396,9 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     const k = new Kit();
     pad(k, 2, 2);
     k.add(block(1.6, 0.14, 1.6, 0.18, 0.03), 'slate', 0, 0.08).add(block(1.42, 0.72, 1.2, 0.2, 0.12, 0.05), 'white', 0, 0.18, 0.1);
+    k.move({ how: 'spin', rate: 2.6 }, 0, 1.13, 0.2, (o) => o.add(box(0.46, 0.04, 0.06), 'slate').add(tube(0.07, 0.08, 0.1, 10), 'steel'));
+    for (const s of [-1, 1]) k.move({ how: 'pump', rate: 1.1, far: 0.13, late: s < 0 ? 0 : 0.5 }, s * 0.6, 0.8, -0.12, (o) => o.add(tube(0.045, 0.045, 0.2, 8), 'steel').add(block(0.18, 0.09, 0.18, 0.05, 0.03), 'amber', 0, 0.18, 0));
+    product(k, 0, 0.72, 0.28);
     k.put(0, 0.1, 0.72, 0, () => {
       k.add(block(0.96, 0.68, 0.24, 0.16, 0.08, 0.05), 'slate').add(box(0.8, 0.08, 0.1), 'amber', 0, 0.56, 0.08).add(box(0.62, 0.36, 0.05), 'dark', 0, 0.26, 0.1, [0, 0, 0], false);
       k.name('glow', box(0.56, 0.3, 0.06), M.glow, 0, 0.26, 0.11);
@@ -409,8 +427,10 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     k.add(tube(0.18, 0.22, 0.08), 'white', 0, 1.17);
     antenna(k, 0, 1.24, 0, 0.42, 'violet');
     dish(k, 0.68, 0.7, -0.68, 0.2, 2.4);
+    k.move({ how: 'spin', rate: 2.2 }, 0, 0.74, 0, (o) => { for (let i = 0; i < 3; i++) { const a = (i / 3) * PI * 2; o.light(new THREE.IcosahedronGeometry(0.075, 1), 'ice', Math.sin(a) * 0.76, 0, Math.cos(a) * 0.76); } });
     for (const s of [-1, 1]) {
       windows(k, s * 0.83, 0.3, 0, 3, 0.2, 0.15, (s * PI) / 2);
+      k.move({ how: 'pump', rate: 0.9, far: 0.1, late: s < 0 ? 0 : 0.5 }, s * 0.42, 0.62, 0.72, (o) => o.light(tube(0.112, 0.112, 0.035, 10), 'violet'));
       k.add(tube(0.09, 0.1, 0.3, 10), 'violet', s * 0.42, 0.44, 0.72).add(tube(0.1, 0.1, 0.04, 10), 'slate', s * 0.42, 0.74, 0.72).add(tube(0.105, 0.105, 0.03, 10), 'white', s * 0.42, 0.56, 0.72, [0, 0, 0], false);
       k.add(pipe(0.03, [s * 0.42, 0.78, 0.72], [s * 0.4, 0.86, 0.62], [s * 0.3, 0.72, 0.56]), 'steel');
       vent(k, s * 0.36, 0.5, -0.76, 0.24, 0.12);
@@ -428,7 +448,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     skylight(k, -0.35, 0.78, -0.05, 0.36, 1.15);
     k.name('glow', vault(0.375, 0.32, 0.82), M.glow, -0.545, 0.85, -0.05).name('glow', vault(0.375, 0.32, 0.82), M.glow, -0.155, 0.85, -0.05);
     // Two great cartridges say what it makes.
-    for (const x of [0.32, 0.72]) k.add(tube(0.17, 0.17, 0.5), 'amber', x, 0.12, 0.72).add(tube(0.06, 0.17, 0.22), 'orange', x, 0.62, 0.72).add(tube(0.185, 0.185, 0.06), 'slate', x, 0.12, 0.72);
+    for (const x of [0.32, 0.72]) k.add(tube(0.205, 0.215, 0.12), 'slate', x, 0.12, 0.72).move({ how: 'pump', rate: 0.8, far: 0.16, late: x < 0.5 ? 0 : 0.5 }, x, 0.12, 0.72, (o) => o.add(tube(0.17, 0.17, 0.5), 'amber').add(tube(0.06, 0.17, 0.22), 'orange', 0, 0.5, 0));
     k.light(box(0.5, 0.05, 0.03), 'cyan', 0.52, 0.66, 0.6).add(box(0.05, 0.16, 0.8), 'glass', 1.15, 0.52, -0.05, [0, 0, 0], false);
     stack(k, 0.85, 0.72, -0.35, 0.9, 0.18);
     fan(k, 0.42, 0.78, -0.42, 0.14);
@@ -437,7 +457,9 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     windows(k, -1.17, 0.5, -0.05, 4, 0.2, 0.14, -PI / 2);
     // A press beside the gate, a rack of finished rounds, and crates to carry them.
     for (const s of [-1, 1]) k.add(box(0.05, 0.62, 0.05), 'slate', 0.03 + s * 0.13, 0.42, 0.7);
-    k.add(block(0.36, 0.12, 0.2, 0.04, 0.03), 'amber', 0.03, 0.68, 0.7).add(tube(0.045, 0.045, 0.28, 8), 'steel', 0.03, 0.42, 0.7).add(block(0.3, 0.12, 0.22, 0.03, 0.02), 'dark', 0.03, 0.12, 0.7);
+    k.move({ how: 'stamp', rate: 1.2, far: 0.3 }, 0.03, 0.42, 0.7, (o) => o.add(block(0.36, 0.12, 0.2, 0.04, 0.03), 'amber', 0, 0.26, 0).add(tube(0.045, 0.045, 0.28, 8), 'steel').add(block(0.18, 0.07, 0.16, 0.02, 0.02), 'slate', 0, -0.04, 0));
+    k.add(block(0.3, 0.12, 0.22, 0.03, 0.02), 'dark', 0.03, 0.12, 0.7);
+    product(k, -0.55, 0.62, 0.3);
     crate(k, 1.2, 0.1, 0.72, 0.24, 'amber', 0.2);
     crate(k, 1.28, 0.1, 0.44, 0.17, 'red');
     crate(k, -1.28, 0.1, 0.72, 0.2, 'blue', -0.2);

@@ -91,7 +91,16 @@ export function inkMany(mesh: THREE.InstancedMesh, geo = inkOf(mesh.geometry)): 
   return o;
 }
 
+/**
+ * How a part moves while its building works.
+ * spin: turns round, `rate` radians a second. sweep: turns to and fro by `far`. slide: goes to and fro along x by `far`.
+ * stamp: comes down by `far` with a bang, `rate` times a second. pump: goes up and down by `far`.
+ * out: slides out by `far` along z at the end of each craft, in the colour of what is made.
+ */
+export interface Motion { how: 'spin' | 'sweep' | 'slide' | 'stamp' | 'pump' | 'out'; rate: number; far?: number; late?: number }
+
 export class Kit {
+  private movers: THREE.Group[] = [];
   private at = new THREE.Matrix4();
   private solids: THREE.BufferGeometry[] = [];
   private lights: THREE.BufferGeometry[] = [];
@@ -126,6 +135,18 @@ export class Kit {
     this.lights.push(this.colour(this.place(geo, x, y, z, turn), LIGHT[light], LIGHT[light]));
     return this;
   }
+  /** A part that moves while the building works, built around its own origin. */
+  move(motion: Motion, x: number, y: number, z: number, make: (k: Kit) => void, turn = 0) {
+    const k = new Kit(), pivot = new THREE.Group(), inner = new THREE.Group();
+    make(k);
+    inner.add(...k.done().children);
+    inner.userData = { motion };
+    // Products only show once something is being made.
+    inner.visible = motion.how !== 'out';
+    this.at.clone().multiply(new THREE.Matrix4().makeRotationY(turn).setPosition(x, y, z)).decompose(pivot.position, pivot.quaternion, pivot.scale);
+    this.movers.push(pivot.add(inner));
+    return this;
+  }
   /** Parts the game shows, hides or recolours by name. */
   name(name: string, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, turn: [number, number, number] = [0, 0, 0]) {
     const n = this.named.get(name) ?? { geo: [], m };
@@ -146,6 +167,7 @@ export class Kit {
     mesh(this.lights, shine, 'shine', false);
     mesh(this.inks, ink, 'ink', false);
     for (const [name, n] of this.named) mesh(n.geo, n.m, name, false);
+    if (this.movers.length) g.add(...this.movers);
     return g;
   }
   /** One geometry with colours, for things drawn many times. */

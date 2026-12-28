@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "release": "npm run build && node -e \"fs.mkdirSync('docs',{recursive:true});fs.copyFileSync('dist/index.html','docs/index.html')\"",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run"

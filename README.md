@@ -5,14 +5,19 @@ You start by moving small loads around by hand and end up running a huge automat
 
 This is an early prototype: steps 1 to 4 of the roadmap. Survive 10 waves to win.
 
-## Run it
+## Play it
+
+`docs/index.html` is the whole game in one file. Download it and open it in a browser. It needs no installation.
+If GitHub Pages is turned on for this repository (Settings, Pages, branch `main`, folder `/docs`), it can also be played at the Pages address.
+
+## Run it from the source
 
 ```bash
 npm install
 npm run dev
 ```
 
-`npm test` runs the rules tests. `npm run build` writes the whole game to one file, `dist/index.html`.
+`npm test` runs the rules tests. `npm run build` writes the whole game to one file, `dist/index.html`, and `npm run release` also copies it to `docs/`.
 
 ## How the code is organised
 

@@ -8,6 +8,7 @@ import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesU
 import { crags, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf } from './models';
+import type { Motion } from './kit';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
@@ -114,7 +115,7 @@ function bugGeometry(type: EnemyType) {
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
+interface BuildingView { type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
 interface BugView { x: number; y: number; px: number; py: number; turn: number }
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number; color: THREE.Color; life: number; fall: number }
 /** A bright line that fades, and a ring that spreads out along the ground. */
@@ -174,6 +175,9 @@ export class Renderer {
   private itemAt = new WeakMap<BeltItem, { x: number; y: number }>();
   /** Seconds since the last picture. */
   private frame = 0;
+  /** Seconds of game time since the last picture: none while paused, more at higher speeds. */
+  private played = 0;
+  private playedTo = 0;
   private beltKey = '';
   private fields = new THREE.Group();
   private planPosts = new THREE.Group();
@@ -517,6 +521,9 @@ export class Renderer {
     wall: { points: number[]; ok: boolean } | null, area: Area | null) {
     this.frame = Math.min(0.1, Math.max(0, time - this.now));
     this.now = time;
+    const clock = (w.tick + alpha) / TICKS_PER_SECOND;
+    this.played = Math.min(0.4, Math.max(0, clock - this.playedTo));
+    this.playedTo = clock;
     this.placeCamera(w.size);
     this.drawOre(w);
     this.drawDecor(w);
@@ -919,6 +926,37 @@ export class Renderer {
     if (v.doomed) v.doomed.position.y = v.lift;
   }
 
+  /** Moves the machinery of a building that works. It winds up and down instead of starting with a jolt. */
+  private drawWork(w: World, b: Building, v: BuildingView) {
+    const on = b.done && b.timer > 0, calm = this.still.matches, progress = craftProgress(w, b) ?? 0;
+    v.busy += Math.sign(+on - v.busy) * Math.min(Math.abs(+on - v.busy), this.played * 2.5);
+    const before = v.work;
+    if (!calm) v.work += this.played * v.busy;
+    for (const o of v.movers) {
+      const { how, rate, far = 0, late = 0 } = o.userData.motion as Motion, t = v.work * rate + late, turn = t * Math.PI * 2;
+      if (how === 'spin') o.rotation.y = v.work * rate;
+      if (how === 'sweep') o.rotation.y = Math.sin(v.work * rate) * far;
+      if (how === 'slide') o.position.x = Math.sin(v.work * rate) * far;
+      if (how === 'pump') o.position.y = (0.5 - 0.5 * Math.cos(turn)) * far;
+      if (how === 'stamp') {
+        // Rises slowly, then drops.
+        const k = t % 1;
+        o.position.y = -far * (k < 0.7 ? 1 - k / 0.7 : ((k - 0.7) / 0.3) ** 3);
+        if (Math.floor(t) > Math.floor(before * rate) && on) for (let i = 0; i < 5; i++) {
+          const p = o.getWorldPosition(new THREE.Vector3());
+          this.spark({ x: p.x, y: 0.3, z: p.z }, (Math.random() - 0.5) * 2.5, 1 + Math.random() * 1.5, (Math.random() - 0.2) * 2.5, HUE.hot, 0.3);
+        }
+      }
+      if (how === 'out') {
+        const k = Math.max(0, (progress - 0.7) / 0.3);
+        o.visible = on && k > 0;
+        o.position.z = far * (1 - (1 - k) ** 2);
+      }
+    }
+    // The whole building breathes a little.
+    if (b.done) v.model.scale.y = 1 + Math.sin(v.work * 7) * 0.012 * v.busy;
+  }
+
   private drawBuilding(w: World, b: Building) {
     let v = this.buildings.get(b.id);
     if (!v) {
@@ -929,7 +967,8 @@ export class Renderer {
       this.things.add(g);
       const signs: THREE.Mesh[] = [], glow: THREE.Object3D[] = [];
       model.traverse((o) => { if (o.name === 'sign') signs.push(o as THREE.Mesh); if (o.name === 'glow') glow.push(o); });
-      v = { type: b.type, g, model, ghost, signs, glow, aim: 0, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
+      v = { type: b.type, g, model, ghost, signs, glow, aim: 0, movers: [], busy: 0, work: b.id * 0.37, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
+      model.traverse((o) => { if (o.userData.motion) v!.movers.push(o); });
       this.buildings.set(b.id, v);
     }
     if (passesUnder(b.type)) this.drawHousing(w, b, v);
@@ -938,8 +977,9 @@ export class Renderer {
     v.model.visible = b.done || sum(b.delivered) > 0;
     v.model.scale.y = b.done ? 1 : Math.max(0.05, sum(b.delivered) / sum(def.cost));
     for (const o of v.glow) o.visible = b.timer > 0;
-    if (b.done && b.timer > 0 && !this.still.matches && this.frame) for (const [x, y, z] of SMOKE[b.type] ?? []) {
-      if (Math.random() < this.frame * 2.5 && this.puffs.length < 300) this.puffs.push({ x: v.g.position.x + x, y, z: v.g.position.z + z, born: this.now, size: 0.7 + Math.random() * 0.6 });
+    if (v.movers.length) this.drawWork(w, b, v);
+    if (b.done && b.timer > 0 && !this.still.matches && this.played) for (const [x, y, z] of SMOKE[b.type] ?? []) {
+      if (Math.random() < this.played * 2.5 && this.puffs.length < 300) this.puffs.push({ x: v.g.position.x + x, y, z: v.g.position.z + z, born: this.now, size: 0.7 + Math.random() * 0.6 });
     }
     if (v.head) {
       const t = v.aim - v.head.rotation.y;
