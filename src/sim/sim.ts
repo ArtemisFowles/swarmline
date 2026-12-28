@@ -362,11 +362,14 @@ export function command(w: World, c: Command): GameEvent[] {
       const b = getBuilding(w, c.id);
       if (!b) break;
       if (BUILDINGS[b.type].makes) {
-        // What was being made is dropped, and its ingredients put back.
+        // It starts again empty. Everything in it goes to the Core, with the ingredients of what was being made.
+        // The Core squeezes in what it has no room for, so nothing is lost.
         if (!BUILDINGS[b.type].makes!.includes(c.holds) || c.holds === recipeOf(b)!.to) break;
         if (b.timer) for (const [r, n] of recipeOf(b)!.needs) b.ore[r] += n;
         b.timer = 0;
         b.holds = c.holds;
+        if (RESOURCES.some((r) => b.ore[r])) notice('What was inside went to the Core');
+        empty(w, b, RESOURCES);
         break;
       }
       if (b.type !== 'depot' && !BUILDINGS[b.type].lab) break;
@@ -948,6 +951,10 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
 }
 
 /** Machines take their input at the start and hand over the result at the end, waiting while it has no room. */
+/** Moves items out of a machine into the Core. */
+function empty(w: World, b: Building, items: Res[]) {
+  for (const r of items) { getCore(w).ore[r] += b.ore[r]; b.ore[r] = 0; }
+}
 function stepMachine(w: World, b: Building, ev: GameEvent[]) {
   if (b.type === 'workshop') {
     // It always works on the next part the mission asks for.
@@ -973,6 +980,8 @@ function stepMachine(w: World, b: Building, ev: GameEvent[]) {
     return;
   }
   if (!recipe || !b.done) return;
+  // Clears out leftovers in games saved before machines were emptied on a change.
+  empty(w, b, RESOURCES.filter((r) => r !== recipe.to && b.ore[r] && !inputsOf(b).includes(r)));
   if (b.timer && --b.timer === 0) {
     b.ore[recipe.to] += recipe.toCount;
     if (recipe.to === 'ammo') w.made += recipe.toCount;

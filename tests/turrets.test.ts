@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, EFFECTS, RECIPES, RESOURCES, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
 import { LAB, UPGRADES, options, rates, recipeOf } from '../src/sim/research';
-import { canTake, command, getCore, step, totalOre } from '../src/sim/sim';
+import { command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, type Enemy, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
 
@@ -57,20 +57,19 @@ describe('production', () => {
     run(w, 60);
     expect(a.ore.sprocket).toBeGreaterThan(8);
   });
-  it('a machine set to something else gives back what it no longer needs', () => {
-    const w = empty({ blue: 60, red: 30 }), s = add(w, 'smelter', 42, 31);
+  it('a machine set to something else starts again empty, with everything in it moved to the Core', () => {
+    const w = empty({ blue: 60, red: 30 }), s = add(w, 'smelter', 42, 31), core = getCore(w).ore;
     lay(w, [33, 32], [42, 32]);
     run(w, 12);
-    const all = () => totalOre(w, 'blue') + s.ore.blue + w.belts.reduce((n, b) => n + b.items.filter((i) => i.res === 'blue').length, 0);
-    expect(recipeOf(s)!.to).toBe('plate');
-    const plates = s.ore.plate;
+    const plates = s.ore.plate, inside = s.ore.blue + (s.timer ? 2 : 0), blue = core.blue, moving = w.belts.reduce((n, b) => n + b.items.length, 0);
+    expect(plates).toBeGreaterThan(0);
     command(w, { type: 'assign-depot', id: s.id, holds: 'flux' });
-    const blue = getCore(w).ore.blue + s.ore.blue + w.belts.reduce((n, b) => n + b.items.length, 0);
+    expect([s.timer, ...Object.values(s.ore)].every((n) => n === 0)).toBe(true);
+    expect([core.plate, core.blue]).toEqual([plates, blue + inside]);
+    // Cyrium still on the belt goes on to the Core too, so it never blocks the emberite.
     run(w, 40);
     expect(s.ore.flux).toBeGreaterThan(10);
-    expect([s.ore.plate, canTake(s, 'plate'), canTake(s, 'blue'), canTake(s, 'red')]).toEqual([plates, true, true, false]);
-    expect(getCore(w).ore.blue + s.ore.blue).toBe(blue);
-    expect(all()).toBeGreaterThan(0);
+    expect([s.ore.blue, core.blue]).toEqual([0, blue + inside + moving]);
     command(w, { type: 'assign-depot', id: s.id, holds: 'cell' });
     expect(recipeOf(s)!.to).toBe('flux');
   });

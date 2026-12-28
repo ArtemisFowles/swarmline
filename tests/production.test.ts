@@ -362,3 +362,73 @@ describe('small ingredient buffers', () => {
     expect(made).toBeGreaterThan(44);
   });
 });
+
+describe('one belt with two ingredients, split between machines', () => {
+  const feed = (holds: Res, second: BuildingType = 'assembler') => {
+    const w = empty(), a = add(w, 'assembler', 24, 10, {}, holds), b = add(w, second, 18, 15, {}, second === 'factory' ? 'ammo' : holds), core = getCore(w);
+    Object.assign(core, { x: 8, y: 9 });
+    lay(w, [11, 10], [24, 10]);
+    lay(w, [19, 10], [19, 15]);
+    /** Runs with a full Core, and takes away what is made. */
+    const made = (seconds: number) => {
+      const got = [0, 0];
+      for (let i = 0; i < seconds; i++) {
+        core.ore = amounts({ flux: 100, screw: 100, plate: 100 });
+        run(w, 1);
+        [a, b].forEach((m, k) => { for (const r of ['coil', 'sprocket', 'ammo'] as Res[]) { got[k] += m.ore[r]; m.ore[r] = 0; } });
+      }
+      return got;
+    };
+    return { w, a, b, made };
+  };
+  it('keeps every machine going', () => {
+    for (const [holds, second] of [['coil', 'assembler'], ['sprocket', 'assembler'], ['sprocket', 'factory']] as [Res, BuildingType][]) {
+      const { made } = feed(holds, second);
+      made(20);
+      // 60 seconds are 30 crafts.
+      for (const n of made(60)) expect(n, `${holds} ${second}`).toBeGreaterThan(24);
+    }
+  });
+  it('still does after one or both of them are set to something else', () => {
+    for (const both of [true, false]) {
+      const { w, a, b, made } = feed('coil');
+      made(30);
+      for (const m of both ? [a, b] : [a]) command(w, { type: 'assign-depot', id: m.id, holds: 'sprocket' });
+      made(20);
+      for (const n of made(60)) expect(n).toBeGreaterThan(20);
+      expect(a.ore.flux + a.ore.coil).toBe(0);
+    }
+  });
+  it('works from separate depots, with a different recipe on each branch', () => {
+    const w = empty(), core = getCore(w), a = add(w, 'assembler', 24, 10, {}, 'coil'), b = add(w, 'assembler', 18, 15, {}, 'coil');
+    const from = [add(w, 'depot', 9, 10, {}, 'flux'), add(w, 'depot', 12, 6, {}, 'screw'), add(w, 'depot', 14, 6, {}, 'plate')];
+    lay(w, [10, 10], [24, 10]);
+    lay(w, [12, 8], [12, 10]);
+    lay(w, [14, 8], [14, 10]);
+    lay(w, [19, 10], [19, 15]);
+    let got = [0, 0];
+    const go = (seconds: number) => {
+      got = [0, 0];
+      for (let i = 0; i < seconds; i++) {
+        for (const d of from) d.ore[d.holds] = 100;
+        core.ore = amounts({ blue: 50 });
+        run(w, 1);
+        [a, b].forEach((m, k) => { got[k] += m.ore[m.holds]; m.ore[m.holds] = 0; });
+      }
+    };
+    for (const holds of ['sprocket', 'coil', 'sprocket'] as Res[]) {
+      go(40);
+      command(w, { type: 'assign-depot', id: a.id, holds });
+      go(30);
+      go(100);
+      for (const n of got) expect(n, `${holds}: ${got}`).toBeGreaterThan(25);
+    }
+  });
+  it('clears a line that is already jammed with one ingredient', () => {
+    const { w, a, b, made } = feed('coil');
+    for (const m of [a, b]) m.ore.screw = 20;
+    for (const q of w.belts) q.items = [{ res: 'screw', at: 0.5, from: 2 }];
+    made(40);
+    for (const n of made(60)) expect(n).toBeGreaterThan(24);
+  });
+});
