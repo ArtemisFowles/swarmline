@@ -138,10 +138,11 @@ function onKey(k: string) {
   if (k === 'o') flip();
   if (k === 'v') toggleRepair();
   if (k === 'r') toggleAuto();
-  if (k === 'x' || k === 'delete') {
+  // X only ever picks up the remove tool, so it can't destroy whatever happens to be selected.
+  if (k === 'x') input.use('remove');
+  if (k === 'delete') {
     if (input.belt !== null) removeBelts(true);
-    else if (input.building !== null) demolish();
-    else input.use('remove');
+    else demolish();
   }
   if (k === 'f') pickIdle();
   if (k === 'g') pickAll();
