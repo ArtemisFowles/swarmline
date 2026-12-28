@@ -28,7 +28,7 @@ const KEYS = {
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, change what it will hold'],
     ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw off or across a belt to split it'],
-    ['6', 'Shield wall: click each corner in turn. Click a pylon to join it. Right-click to end'],
+    ['6', 'Shield wall: click each corner in turn, at any angle. Click a pylon to join it. Right-click to end'],
     ['7, 8', 'Smelter and ammo factory'],
     ['X', 'Remove what is selected. With nothing selected, drag over an area to clear it'],
     ['R', 'Auto-load turrets on or off'],

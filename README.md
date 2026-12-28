@@ -52,7 +52,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
   - drawn on through a depot or machine, it goes in one side and comes out of the other with the finished product
   - it only picks up what its last stop can hold, so it does not jam itself
 - A smelter turns 2 blue ore into 1 plate, and an ammo factory turns 1 plate into 2 ammo. Turrets still accept raw blue ore, but ammo does twice the damage (the bar under a turret is yellow for ammo and blue for ore) and spare damage carries into the next enemy.
-- Shield walls stand between two pylons in the same row or column, up to 7 tiles apart. Every hit on a shield is split between its two pylons, and it falls when either is lost. Turret fire, drones and belts pass through.
+- Shield walls stand between two pylons up to 8 tiles apart, at any angle. Every hit on a shield is split between its two pylons, and it falls when either is lost. Turret fire, drones and belts pass through.
 - Waves arrive on a timer from a side announced in advance, and from two sides from wave 6.
 - The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters rank just below turrets. Shield pylons are only attacked when the shield is in the way.
 - Shoot one and it turns on that turret, along with others nearby (they turn orange). They go around obstacles, and break through only when walled off.

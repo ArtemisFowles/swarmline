@@ -604,9 +604,10 @@ export class Renderer {
       if (!s) return;
       const [p, q] = pylons(w, s), up = isUp(w, s), a = centre(p), b = centre(q);
       const health = Math.min(p.hp / BUILDINGS.pylon.hp, q.hp / BUILDINGS.pylon.hp), struck = w.tick - Math.max(p.hurt, q.hurt) < 6;
-      const height = up ? 1.15 : 0.06, flat = a.y === b.y;
+      const height = up ? 1.15 : 0.06;
       m.position.set((a.x + b.x) / 2, height / 2 + 0.05, (a.y + b.y) / 2);
-      m.scale.set(flat ? Math.abs(a.x - b.x) : 0.1, height, flat ? 0.1 : Math.abs(a.y - b.y));
+      m.scale.set(Math.hypot(a.x - b.x, a.y - b.y), height, 0.1);
+      m.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x);
       m.material.color.set(C.bad).lerp(new THREE.Color(C.shield), up ? health : 1);
       m.material.opacity = struck ? 0.75 : 0.42 + (this.still.matches ? 0 : Math.sin(this.now * 2.5 + i) * 0.06);
     });
@@ -624,7 +625,8 @@ export class Renderer {
       if (k % 2 === 0) { m.position.set(x, 0.6, y); return; }
       const dx = (next % n) + 0.5 - x, dy = Math.floor(next / n) + 0.5 - y;
       m.position.set(x + dx / 2, 0.4, y + dy / 2);
-      m.scale.set(Math.abs(dx) || 0.08, 1, Math.abs(dy) || 0.08);
+      m.scale.set(Math.hypot(dx, dy), 1, 0.08);
+      m.rotation.y = -Math.atan2(dy, dx);
     });
   }
 

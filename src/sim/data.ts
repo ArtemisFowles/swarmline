@@ -93,8 +93,8 @@ export const MINE_SEARCH_RADIUS = 3;
 /** Real ammo against raw ore. Damage left over after a kill carries on into the next enemy behind. */
 export const AMMO = { damage: 2, carryRadius: 1.5 };
 
-/** Most open tiles one shield can span between two pylons. */
-export const SHIELD = { maxGap: 7 };
+/** The farthest apart two linked pylons can be, in tiles, at any angle. */
+export const SHIELD = { maxSpan: 8 };
 
 /** Building sites are flimsy until they are finished. */
 export const SITE_HEALTH = 0.15;

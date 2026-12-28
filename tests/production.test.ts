@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
 import { canPlace, command, getCore, step } from '../src/sim/sim';
 import { openings } from '../src/sim/belts';
-import { isUp, planShield, shields } from '../src/sim/shields';
+import { between, isUp, planShield, shields } from '../src/sim/shields';
 import { createWorld, makeBuilding, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
 
@@ -130,11 +130,44 @@ describe('shield walls', () => {
     expect(shields(w).every((s) => isUp(w, s))).toBe(true);
     expect(getCore(w).ore.blue).toBe(150 - 8 * BUILDINGS.pylon.cost.blue);
   });
-  it('follow the grid, and refuse to pass through buildings', () => {
+  it('refuse to pass through buildings or to span too far', () => {
     const w = empty();
-    expect(planShield(w, at(10, 10), at(15, 12)).points).toEqual([at(10, 10), at(15, 10)]);
     expect(planShield(w, at(28, 32), at(36, 32)).ok).toBe(false); // the Core is in between
-    expect(command(w, { type: 'place-shield', points: [at(5, 5), at(9, 9)], drones: [] })[0].type).toBe('notice');
+    expect(command(w, { type: 'place-shield', points: [at(5, 5), at(12, 12)], drones: [] })[0].type).toBe('notice');
+  });
+  it('stand at any angle without gaps, the same from either end', () => {
+    const w = empty();
+    for (let dx = -8; dx <= 8; dx++) for (let dy = -8; dy <= 8; dy++) {
+      if (!dx && !dy) continue;
+      const a = at(20, 20), b = at(20 + dx, 20 + dy), path = [a, ...(a < b ? between(w, a, b) : between(w, a, b).reverse()), b];
+      expect(between(w, a, b)).toEqual(between(w, b, a));
+      path.slice(1).forEach((t, i) => expect(Math.abs((t % N) - (path[i] % N)) + Math.abs(Math.floor(t / N) - Math.floor(path[i] / N))).toBe(1));
+    }
+    for (const to of [at(50, 7), at(3, 60), at(21, 21)]) {
+      const plan = planShield(w, at(20, 20), to);
+      expect(plan.ok).toBe(true);
+      expect([plan.points[0], plan.points.at(-1)]).toEqual([at(20, 20), to]);
+    }
+  });
+  it('a slanted ring keeps a crowd out until a pylon falls', () => {
+    const w = empty();
+    wall(w, [32, 22], [42, 30], [37, 42], [25, 41], [22, 29], [32, 22]);
+    finish(w);
+    const before = shields(w).length;
+    for (let i = 0; i < 40; i++) { const a = (i / 40) * Math.PI * 2; bug(w, 32.5 + Math.cos(a) * 16, 32.5 + Math.sin(a) * 16); }
+    // Which tiles are inside: flood out from the Core.
+    const wallTiles = new Set([...shields(w).flatMap((s) => s.tiles), ...posts(w).map((p) => at(p.x, p.y))]);
+    const inside = new Set([at(32, 32)]);
+    for (const t of inside) for (const o of [t + 1, t - 1, t + N, t - N]) if (!wallTiles.has(o)) inside.add(o);
+    expect(inside.size).toBeLessThan(400);
+    let bites = 0;
+    while (shields(w).length === before && bites++ < 6000) {
+      step(w);
+      if (shields(w).length === before) for (const e of w.enemies) expect(inside.has(at(Math.floor(e.x), Math.floor(e.y)))).toBe(false);
+    }
+    expect(shields(w).length).toBeLessThan(before);
+    run(w, 40);
+    expect(getCore(w).hp).toBeLessThan(600);
   });
   it('pass each hit on to both pylons, and fall when one is lost', () => {
     const w = empty();
