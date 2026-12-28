@@ -154,3 +154,8 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #vol{align-items:center;gap:10px 26px!important}#vol label{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600}#vol input{width:160px;height:32px;accent-color:var(--ore);cursor:pointer}#vol-off{min-width:104px}
 .line{transition:opacity .2s}#brief-text:has(.talking) .line:not(.talking),#end-text:has(.talking) .line:not(.talking){opacity:.62}.talking .face{outline:2px solid currentColor}
 @media(max-width:620px){#vol label{width:100%;justify-content:space-between}#vol input{flex:1;max-width:240px}}
+/* Top bar: crew on the left, ore in the middle, speed on the right. */
+#top{display:grid!important;grid-template-columns:1fr auto 1fr!important;align-items:center}
+#crew,#ores{display:flex;gap:22px}#ores .stat b{font-size:25px}#ores .stat span{font-size:15px}
+#top #speed{grid-column:3;grid-row:1;justify-self:end;margin:0}
+@media(max-width:620px){#crew,#ores{display:grid;gap:0}#top .stat b{font-size:15px}#top .stat span{font-size:12px}#ores .stat{display:grid;grid-template-columns:auto auto;justify-content:start}#ores .stat b{font-size:17px}#top #speed button{min-width:30px}}

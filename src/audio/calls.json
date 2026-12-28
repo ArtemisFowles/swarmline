@@ -1,0 +1,15 @@
+{
+  "drone": ["New drone ready.", "Drone online.", "New drone, standing by."],
+  "limit": ["Drone limit reached."],
+  "warn": ["Swarm approaching.", "Wave incoming.", "Movement detected."],
+  "cleared": ["Wave cleared.", "Area secure."],
+  "attack": ["We are under attack.", "Base under attack."],
+  "core": ["Alert. The base Core is under attack."],
+  "turretLost": ["Turret lost.", "We have lost a turret."],
+  "lost": ["Building lost.", "Structure destroyed."],
+  "empty": ["Turret out of ammo.", "Turret empty."],
+  "belt": ["Belt line severed.", "Conveyor broken."],
+  "broken": ["Machine down. Repairs needed."],
+  "upgrade": ["Upgrade installed.", "Research complete."],
+  "ore": ["Crystal patch exhausted."]
+}

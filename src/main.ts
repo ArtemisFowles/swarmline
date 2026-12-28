@@ -49,6 +49,8 @@ const renderer = new Renderer($<HTMLCanvasElement>('view'));
 const input = new Input(renderer, () => world, send, $('box'), onKey);
 const hud = new Hud(renderer, input);
 const sound = new Sound(renderer, () => world);
+renderer.onHit = (x, y) => sound.play('hit', { x, y });
+renderer.onDeath = (x, y) => sound.play('splat', { x, y });
 const menu = new Menu(progress, sound, {
   saved: (s) => { const w = s === slot ? world : loadSave(s); return w && !over(w) ? w : null; },
   resume: (s) => { if (s === slot) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
@@ -63,7 +65,7 @@ const menu = new Menu(progress, sound, {
 });
 
 function handle(events: GameEvent[]) {
-  renderer.effects(events);
+  renderer.effects(events, world.tick / TICKS_PER_SECOND);
   sound.events(events);
   for (const e of events) {
     if (e.type === 'notice') hud.toast(e.text);

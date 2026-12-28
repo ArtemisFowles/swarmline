@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
@@ -12,13 +12,15 @@ import { crags, crystalMaterial, crystals, groundTexture, plants } from './land'
 import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
-import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
+import { type Enemy, centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
 // Sim (x, y) is ground (x, z) here; one tile is one unit.
 
 const MAX_BELTS = 4096, MAX_ITEMS = 8192;
 /** Provoked creatures turn orange, so you can see them going for a turret. */
+/** Yellow for ammo and blue for raw cyrium, as on the turret labels. */
+const ROUND = { ammo: new THREE.Color('#ffe27a'), raw: new THREE.Color('#a8e0ff') };
 const CALM_BUG = new THREE.Color('#ffffff'), ANGRY_BUG = new THREE.Color('#ff8a5a').multiplyScalar(1.5);
 /** The colour of each thing a creature can suffer from, and of the turret that does it. */
 const PIP = { burn: '#ff8a2a', poison: '#5fe08a', chill: '#8fe4ff', mark: '#ff6ad0' };
@@ -115,7 +117,13 @@ const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; px: number; py: number; x: number; y: number; h: number }
 interface BuildingView { type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
-interface BugView { x: number; y: number; px: number; py: number; turn: number }
+/** `hp` is what its health bar shows: damage counts when the bullet lands. `hit` is when the last one did. */
+interface BugView { x: number; y: number; px: number; py: number; turn: number; hp: number; coming: number; hit: number }
+/** A bullet on its way. The rules decide the hit at the moment of firing, and this lets you see it get there. Times are game time. */
+interface Bullet { from: THREE.Vector3; to: THREE.Vector3; enemy: number; hp: number; born: number; lands: number; kind: 'light' | 'heavy' | 'venom'; good: boolean }
+/** Tiles a second. */
+const BULLET_SPEED = { light: 26, heavy: 22, venom: 15 };
+const BULLET_LOOK = { light: [0.42, 0.085], heavy: [0.6, 0.15], venom: [0.3, 0.22] } as const;
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number; color: THREE.Color; life: number; fall: number }
 /** A bright line that fades, and a ring that spreads out along the ground. */
 interface Beam { from: THREE.Vector3; to: THREE.Vector3; width: number; color: THREE.Color; born: number; life: number }
@@ -147,8 +155,13 @@ export class Renderer {
   private bugViews = new Map<number, BugView>();
   private sparks: Spark[] = [];
   private sparkMesh: THREE.InstancedMesh;
-  private shots: { from: THREE.Vector3; to: THREE.Vector3; born: number }[] = [];
-  private tracers: THREE.LineSegments;
+  private bullets: Bullet[] = [];
+  private bulletMesh: THREE.InstancedMesh;
+  /** Creatures that are already dead, but whose last bullet has not reached them yet. */
+  private dying = new Map<number, { type: EnemyType; x: number; y: number; at: number }>();
+  /** Told when a bullet lands and when a creature is seen to die, for the sounds. */
+  onHit = (_x: number, _y: number) => {};
+  onDeath = (_x: number, _y: number) => {};
   private beams: Beam[] = [];
   private rings: Ring[] = [];
   private beamMesh: THREE.InstancedMesh;
@@ -244,18 +257,19 @@ export class Renderer {
     this.shellMesh = inked(ITEM_SHAPE.shell().scale(1.6, 1.6, 1.6), M.shell, 60);
     this.puffMesh = many(new THREE.IcosahedronGeometry(0.2, 1), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#8a88a0', transparent: true, opacity: 0.55, depthWrite: false }), 300);
     this.mounds = many(new THREE.DodecahedronGeometry(0.36).scale(1, 0.55, 1), mat('#6b4a50', { roughness: 1 }), 200, true);
-    this.bars = many(box(1, 0.03, 0.12), new THREE.MeshBasicMaterial(), 600);
+    this.bars = many(box(1, 0.03, 0.12), new THREE.MeshBasicMaterial(), 3000);
     this.gooMesh = many(new THREE.CircleGeometry(1, 22).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#8fbf2c', roughness: 0.15, transparent: true, opacity: 0.6, depthWrite: false }), 60);
     this.pips = many(new THREE.OctahedronGeometry(0.14), new THREE.MeshBasicMaterial(), 2400);
     for (const m of [this.beamMesh, this.ringMesh, this.fireMesh, this.shellMesh, this.pips, this.bars]) m.receiveShadow = false;
-    this.tracers = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#fff3c4' }));
-    for (const m of [this.sparkMesh, this.tracers]) m.frustumCulled = false;
+    this.bulletMesh = many(new THREE.OctahedronGeometry(0.5, 1), new THREE.MeshBasicMaterial(), 1200);
+    this.bulletMesh.receiveShadow = false;
+    for (const m of [this.sparkMesh, this.bulletMesh]) m.frustumCulled = false;
     this.range = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
       Array.from({ length: 72 }, (_, i) => new THREE.Vector3(Math.cos((i / 72) * 6.2832), 0, Math.sin((i / 72) * 6.2832)))),
       new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.8 }));
     this.welds = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#c2f04a' }));
     this.welds.frustumCulled = false;
-    this.scene.add(this.welds, this.routes, this.outline, this.sparkMesh, this.tracers, this.range);
+    this.scene.add(this.welds, this.routes, this.outline, this.sparkMesh, this.range);
   }
 
   /** Builds everything that only changes with a new map. */
@@ -275,7 +289,8 @@ export class Renderer {
     this.bugViews.clear();
     this.beltKey = '';
     this.sparks = [];
-    this.shots = [];
+    this.bullets = [];
+    this.dying.clear();
     this.beams = [];
     this.rings = [];
     this.puffs = [];
@@ -516,9 +531,12 @@ export class Renderer {
   }
 
   /** Shows the shots and deaths a tick produced. */
-  effects(events: GameEvent[]) {
+  effects(events: GameEvent[], clock: number) {
+    // When the bullet lands that caused whatever comes next.
+    let landing: number | null = null;
     for (const e of events) {
       if (e.type === 'shot') {
+        landing = null;
         const v = this.buildings.get(e.turret);
         if (!v) continue;
         const p = v.g.position;
@@ -526,7 +544,18 @@ export class Renderer {
         const kind = BUILDINGS[v.type].turret!.kind, raise = Math.max(0, v.lift);
         const muzzle = (out: number) => new THREE.Vector3(p.x - Math.sin(v.aim) * out, (v.head?.position.y ?? 0.5) + raise, p.z - Math.cos(v.aim) * out);
         const hit = new THREE.Vector3(e.x, 0.3, e.y);
-        if (kind === 'gun') this.shots.push({ from: muzzle(0.7), to: hit, born: this.now });
+        if (kind === 'gun' || kind === 'venom') {
+          const heavy = v.type === 'heavy', from = muzzle(heavy ? 1.4 : 0.8), side = (this.barrel = -this.barrel) * 0.25;
+          // The two barrels of a heavy turret take turns.
+          if (heavy) { from.x += Math.cos(v.aim) * side; from.z -= Math.sin(v.aim) * side; }
+          const look = kind === 'venom' ? 'venom' : heavy ? 'heavy' : 'light';
+          landing = clock + from.distanceTo(hit) / BULLET_SPEED[look];
+          this.bullets.push({ from, to: hit, enemy: e.enemy, hp: e.hp, born: clock, lands: landing, kind: look, good: e.good });
+          const bug = this.bugViews.get(e.enemy);
+          if (bug) bug.coming++;
+          // A flash at the mouth of the barrel for every single shot.
+          this.spark(from, 0, 0, 0, kind === 'venom' ? HUE.toxic : HUE.hot, 0.07, 0);
+        }
         if (kind === 'flame') {
           const from = muzzle(0.6), d = Math.hypot(e.x - from.x, e.y - from.z);
           for (let i = 0; i < 9; i++) {
@@ -535,7 +564,6 @@ export class Renderer {
           }
         }
         if (kind === 'venom') {
-          this.beams.push({ from: muzzle(0.6), to: hit, width: 0.12, color: HUE.toxic, born: this.now, life: 0.18 });
           this.rings.push({ x: e.x, y: e.y, reach: EFFECTS.venom.splash, color: HUE.toxic, born: this.now });
         }
         if (kind === 'frost' || kind === 'beacon') this.rings.push({ x: p.x, y: p.z, reach: BUILDINGS[v.type].turret!.range + this.extraRange, color: kind === 'frost' ? HUE.ice : HUE.mark, born: this.now });
@@ -569,14 +597,54 @@ export class Renderer {
           this.spark({ x: e.x, y: 0.3, z: e.y }, Math.cos(a) * go, 1.5 + Math.random() * 3, Math.sin(a) * go, i % 3 ? color : HUE.hot, 0.55);
         }
       }
-      if (e.type === 'killed' || e.type === 'destroyed' || e.type === 'belt-cut') {
+      if (e.type === 'killed') {
+        if (landing !== null) this.dying.set(e.id, { type: e.enemy, x: e.x, y: e.y, at: landing });
+        else this.burst(e.enemy, e.x, e.y);
+      }
+      if (e.type === 'destroyed' || e.type === 'belt-cut') {
         const n = e.type === 'destroyed' ? 24 : 7;
         for (let i = 0; i < n; i++) {
           const a = Math.random() * 6.28, s = 1 + Math.random() * 2.5;
-          this.spark({ x: e.x, y: 0.4, z: e.y }, Math.cos(a) * s, 2 + Math.random() * 3, Math.sin(a) * s, e.type === 'killed' ? new THREE.Color(SKIN[e.enemy][0]) : HUE.bug);
+          this.spark({ x: e.x, y: 0.4, z: e.y }, Math.cos(a) * s, 2 + Math.random() * 3, Math.sin(a) * s, HUE.bug);
         }
       }
     }
+  }
+  private barrel = 1;
+  private burst(type: EnemyType, x: number, y: number) {
+    const color = new THREE.Color(SKIN[type][0]);
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * 6.28, s = 1 + Math.random() * 2.5;
+      this.spark({ x, y: 0.4, z: y }, Math.cos(a) * s, 2 + Math.random() * 3, Math.sin(a) * s, color);
+    }
+    this.onDeath(x, y);
+  }
+  /** Moves bullets along, and deals with the ones that arrive. */
+  private flyBullets() {
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), at = new THREE.Vector3(), size = new THREE.Vector3(), along = new THREE.Vector3(1, 0, 0), clock = this.playedTo;
+    let n = 0;
+    this.bullets = this.bullets.filter((b) => {
+      const v = this.bugViews.get(b.enemy);
+      // It follows its target, which keeps walking.
+      if (v) b.to.set(v.x, 0.3, v.y);
+      if (clock >= b.lands) {
+        if (v) { v.coming--; v.hp = Math.min(v.hp, b.hp); v.hit = this.now; }
+        for (let i = 0; i < (b.kind === 'heavy' ? 3 : 1); i++) this.spark({ x: b.to.x, y: 0.4, z: b.to.z }, (Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3, b.kind === 'venom' ? HUE.toxic : HUE.hot, 0.18);
+        this.onHit(b.to.x, b.to.z);
+        return false;
+      }
+      if (n < 1200) {
+        const [long, wide] = BULLET_LOOK[b.kind], t = Math.max(0, (clock - b.born) / (b.lands - b.born));
+        q.setFromUnitVectors(along, size.subVectors(b.to, b.from).normalize());
+        this.bulletMesh.setColorAt(n, b.kind === 'venom' ? HUE.toxic : b.good ? ROUND.ammo : ROUND.raw);
+        this.bulletMesh.setMatrixAt(n++, m4.compose(at.lerpVectors(b.from, b.to, t), q, size.set(long, wide, wide)));
+      }
+      return true;
+    });
+    this.bulletMesh.count = n;
+    this.bulletMesh.instanceMatrix.needsUpdate = true;
+    if (this.bulletMesh.instanceColor) this.bulletMesh.instanceColor.needsUpdate = true;
+    for (const [id, d] of this.dying) if (clock >= d.at) { this.dying.delete(id); this.bugViews.delete(id); this.burst(d.type, d.x, d.y); }
   }
 
   private spark(p: { x: number; y: number; z: number }, vx: number, vy: number, vz: number, color: THREE.Color, life = 0.6, fall = 7) {
@@ -615,6 +683,7 @@ export class Renderer {
     this.drawBelts(w, alpha, plan, planOk);
     this.drawShields(w, wall);
     this.drawArea(w, area);
+    this.flyBullets();
     this.drawBugs(w, alpha);
     this.extraRange = bonus(w).range;
     this.drawEffects(w, alpha);
@@ -833,12 +902,17 @@ export class Renderer {
     const alive = new Set<number>();
     const n = Object.fromEntries(TYPES.map((t) => [t, 0])) as Record<EnemyType, number>, tint = new THREE.Color();
     let pip = 0, dirt = 0, bar = 0;
-    for (const e of w.enemies) {
+    // They stand still for their last moment.
+    for (const [id, d] of this.dying) { const v = this.bugViews.get(id); if (v) { v.px = d.x; v.py = d.y; } }
+    const waiting: Enemy[] = [...this.dying].map(([id, d]) => ({ id, type: d.type, x: d.x, y: d.y, hp: 0, timer: 0 }));
+    for (const e of waiting.length ? w.enemies.concat(waiting) : w.enemies) {
       const type = e.type ?? 'crawler', def = ENEMIES[type], mesh = this.bugs[type], big = def.size;
       if (n[type] >= 600) continue;
       alive.add(e.id);
       let v = this.bugViews.get(e.id);
-      if (!v) this.bugViews.set(e.id, v = { x: e.x, y: e.y, px: e.x, py: e.y, turn: 0 });
+      if (!v) this.bugViews.set(e.id, v = { x: e.x, y: e.y, px: e.x, py: e.y, turn: 0, hp: e.hp, coming: 0, hit: -1 });
+      // With no bullet on its way, the bar shows the plain truth.
+      if (v.coming <= 0) { v.coming = 0; if (e.hp > 0) v.hp = e.hp; }
       const dx = e.x - v.px, dy = e.y - v.py;
       if (Math.abs(dx) + Math.abs(dy) > 0.005) {
         const t = Math.atan2(-dx, -dy) - v.turn;
@@ -853,15 +927,18 @@ export class Renderer {
         continue;
       }
       // Ordinary crawlers turn orange. Others keep their own colours, so you can tell them apart.
-      mesh.setColorAt(n[type], e.chill ? COLD_BUG : e.target !== undefined && type === 'crawler' ? ANGRY_BUG : CALM_BUG);
+      // A blink for every hit.
+      const skin = e.chill ? COLD_BUG : e.target !== undefined && type === 'crawler' ? ANGRY_BUG : CALM_BUG;
+      mesh.setColorAt(n[type], this.now - v.hit < 0.06 ? tint.copy(skin).multiplyScalar(2.2) : skin);
       mesh.setMatrixAt(n[type]++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), size.setScalar(big)));
-      if (def.hp >= 60 && e.hp < def.hp && bar < 598) {
-        const len = 0.5 * big, share = e.hp / def.hp, shift = this.toGround((-len * (1 - share)) / 2, 0), top = 0.85 * big + 0.15;
+      if (v.hp < def.hp - 0.01 && bar < 2998) {
+        // Small and thin on the small ones, so that a crowd stays readable.
+        const len = Math.max(0.42, 0.5 * big), thin = def.hp >= 60 ? 1 : 0.62, share = Math.max(0.001, v.hp / def.hp), shift = this.toGround((-len * (1 - share)) / 2, 0), top = 0.85 * big + 0.15;
         q.setFromAxisAngle(up, this.yaw);
         this.bars.setColorAt(bar, tint.set('#1a0d1f'));
-        this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x, top, v.y), q, size.set(len + 0.06, 1, 1.4)));
+        this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x, top, v.y), q, size.set(len + 0.05, 1, thin * 1.5)));
         this.bars.setColorAt(bar, tint.set('#ff5468'));
-        this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x + shift.x, top + 0.02, v.y + shift.y), q, size.set(len * share, 1, 1)));
+        this.bars.setMatrixAt(bar++, m4.compose(at.set(v.x + shift.x, top + 0.02, v.y + shift.y), q, size.set(len * share, 1, thin)));
       }
       // A coloured gem over the creature for each thing it suffers from.
       const on = PIPS.filter(([key]) => e[key]);
@@ -951,10 +1028,6 @@ export class Renderer {
     });
     done(this.ringMesh, this.rings.length);
 
-    this.shots = this.shots.filter((s) => this.now - s.born < 0.09);
-    this.tracers.geometry.dispose();
-    this.tracers.geometry = new THREE.BufferGeometry().setFromPoints(this.shots.flatMap((s) => [s.from, s.to]));
-    this.tracers.visible = this.shots.length > 0;
   }
 
   private drawDecor(w: World) {
@@ -1172,6 +1245,7 @@ export class Renderer {
         text = b.off ? 'Broken: repair it' : b.timer ? 'Running' : !all ? 'In place' : noisy(w) ? 'Too loud: stop mining here' : 'Waiting';
       } else if (b.type === 'station') text = def.name;
       else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
+      else if (b.type === 'core') text = BASIC.filter((r) => def.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]}/${def.storage[r]} ${NOUN[r]}`).join(', ');
       else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${NOUN[b.holds]}`;
       if (craft !== undefined) meter = craft;
       if (!text && (health < 1 || craft !== undefined)) text = def.name;

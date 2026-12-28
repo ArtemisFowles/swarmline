@@ -38,7 +38,7 @@ npm run dev
 | `src/sim/story.ts` | Runs a mission: special machines, heavy loads, who speaks when |
 | `src/audio/` | Sound effects made in code, playback, and the story's recorded lines |
 | `assets/sound/` | Put a file here to replace a sound effect. Its README says how |
-| `assets/voice/` | Computer-generated dialogue. Run `tools/voices.py` after changing what anyone says |
+| `assets/voice/` | Computer-generated dialogue and announcer calls. Run `tools/voices.py` after changing what anyone says, or `src/audio/calls.json` |
 | `src/progress.ts` | Stars and best scores kept on the device |
 | `src/view/` | 3D drawing, mouse and touch input, on-screen panels |
 | `tests/` | Rules tests, including scripted players that check the balance on 10 maps and play every mission to the end |

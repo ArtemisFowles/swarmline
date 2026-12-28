@@ -235,7 +235,7 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
   e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
   if (e.hp > 0) return full;
   w.kills++;
-  ev.push({ type: 'killed', enemy: type, x: e.x, y: e.y });
+  ev.push({ type: 'killed', id: e.id, enemy: type, x: e.x, y: e.y });
   if (type === 'splitter') {
     for (let k = 0; k < ENEMY.splitsInto; k++) {
       // Only onto open ground, so none is pushed inside a rock or through a wall.
@@ -462,7 +462,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   b.timer += shotTicks(w, b) / (inGoo(w, b) ? ENEMY.goo.slows : 1) - 1;
   const damage = t.damage * bonus(w).damage;
   if (t.kind !== 'mortar') provoke(w, target, b.id);
-  const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y };
+  const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y, enemy: target.id, hp: target.hp, good };
   ev.push(shot);
 
   switch (t.kind) {
@@ -474,6 +474,7 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
         const at: Enemy = e;
         e = good ? w.enemies.find((o) => open(o) && Math.hypot(o.x - at.x, o.y - at.y) < AMMO.carryRadius) : undefined;
       }
+      shot.hp = target.hp;
       break;
     }
     case 'mortar':

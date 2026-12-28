@@ -13,12 +13,14 @@
 <div id="box" hidden></div>
 
 <header id="top">
-  <div class="stat blue"><b id="s-blue"></b><span id="s-blue-all"></span></div>
-  <div class="stat red"><b id="s-red"></b><span id="s-red-all"></span></div>
-  <div class="stat"><b id="s-plate"></b><span>plates</span></div>
-  <div class="stat ammo"><b id="s-ammo"></b><span>ammo</span></div>
-  <div class="stat study"><b id="s-points"></b><span>research</span></div>
-  <div class="stat"><b id="s-drones"></b><span>drones</span></div>
+  <div id="crew">
+    <div class="stat"><b id="s-drones"></b><span>drones</span></div>
+    <div class="stat study"><b id="s-points"></b><span>research</span></div>
+  </div>
+  <div id="ores" title="Everything you have, in the Core and in depots">
+    <div class="stat blue"><b id="s-blue"></b><span>cyrium</span></div>
+    <div class="stat red"><b id="s-red"></b><span>emberite</span></div>
+  </div>
   <div id="speed" role="group" aria-label="Game speed">
     <button data-speed="0" title="Pause (Space)" aria-label="Pause"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2 1h3.6v12H2zM8.4 1H12v12H8.4z" fill="currentColor"/></svg><span>Pause</span></button>
     <button data-speed="1">1x</button>

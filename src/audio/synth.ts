@@ -88,6 +88,7 @@ export const SOUNDS = {
   // Fighting
   bite: [bite(0), bite(1), bite(2)],
   shield: [0, 1].map((k) => () => { const h = band(101 + k, () => 2300 + k * 300, 0.25); return finish(make(0.42, (t) => (Math.sin(TAU * (640 + k * 70) * t + 5 * Math.sin(TAU * 97 * t) * fall(t, 0.1)) * 0.8 + h(t) * 1.2) * fall(t, 0.075)), 0.45); }),
+  hit: [0, 1, 2].map((k) => () => { const h = band(65 + k, () => 1300 + k * 350, 0.6), a = sweep(420 + k * 60, 160, 0.03); return finish(make(0.07, (t) => h(t) * fall(t, 0.008) * 1.6 + a(t) * fall(t, 0.012)), 0.4); }),
   splat: [splat(0), splat(1), splat(2)],
   spit: [() => { const a = band(111, (t) => 700 + t * 3000, 0.4); return finish(make(0.26, (t) => a(t) * Math.sin(Math.PI * Math.min(1, t / 0.26))), 0.4); }],
   snap: [() => { const h = band(121, () => 2800, 0.7), a = sweep(700, 140, 0.05); return finish(make(0.22, (t) => h(t) * fall(t, 0.012) * 2 + a(t) * fall(t, 0.03) + clank(t, 520, 0.03) * 0.5), 0.5); }],

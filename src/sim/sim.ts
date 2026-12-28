@@ -51,10 +51,11 @@ export type GameEvent =
   | { type: 'objective'; index: number }
   | { type: 'wave'; wave: number }
   /** `hits`: for lightning, every creature it jumped to in turn. For a laser, `x` and `y` are where the beam ends. */
-  | { type: 'shot'; turret: number; x: number; y: number; hits?: { x: number; y: number }[] }
+  /** `enemy` is the one aimed at, `hp` what the shot left it with, and `good` whether it was real ammo. */
+  | { type: 'shot'; turret: number; x: number; y: number; enemy: number; hp: number; good: boolean; hits?: { x: number; y: number }[] }
   /** Something that spreads out from a point: a shell landing, or a poisoned creature blowing up. */
   | { type: 'blast'; x: number; y: number; reach: number; kind: 'shell' | 'toxic' | 'goo' }
-  | { type: 'killed'; enemy: EnemyType; x: number; y: number }
+  | { type: 'killed'; id: number; enemy: EnemyType; x: number; y: number }
   | { type: 'attacked'; id: number }
   | { type: 'destroyed'; building: BuildingType; x: number; y: number }
   /** A spitter hitting something from afar. */

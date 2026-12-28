@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RATE, SOUNDS } from '../src/audio/synth';
-import { recordingOf } from '../src/audio/voice';
+import CALLS from '../src/audio/calls.json';
+import { callsOf, recordingOf, type Call } from '../src/audio/voice';
 import type { Speaker } from '../src/sim/missions';
 import script from '../src/sim/missions.ts?raw';
 
@@ -21,5 +22,8 @@ describe('sound', () => {
     const lines = [...script.matchAll(/\b(tarr|quill|roe)\('([^']*)'\)/g)].map((m) => ({ who: m[1] as Speaker, text: m[2] }));
     expect(lines.length).toBeGreaterThan(70);
     expect(lines.filter((l) => !recordingOf(l))).toEqual([]);
+  });
+  it('every call of the announcer is recorded', () => {
+    expect((Object.keys(CALLS) as Call[]).flatMap(callsOf).filter((l) => !recordingOf(l))).toEqual([]);
   });
 });
