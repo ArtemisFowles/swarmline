@@ -64,7 +64,7 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
       if (!b.done || (b.type === 'workshop' && !b.part)) continue;
       // Ammo only from plates to spare, and only as much as is useful.
       const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && totalOre(w, 'blue') < 60);
-      if (idle) { for (const d of w.drones) if (d.job?.kind === 'feed' && d.job.machine === b.id && !d.cargo) d.job = null; continue; }
+      if (idle) { for (const d of w.drones) if (d.job?.kind === 'feed' && d.job.machine === b.id) d.job = null; continue; }
       const on = w.drones.filter((d) => (d.job?.kind === 'feed' && d.job.machine === b.id) || (d.prev?.kind === 'feed' && d.prev.machine === b.id)).length;
       if (on >= (b.type === 'workshop' ? 2 : 1)) continue;
       const free = w.drones.filter((d) => !d.job || d.job.kind === 'mine');
@@ -144,6 +144,8 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
       if (red && (flags.home ?? 0) < 60 && w.drones.filter((d) => d.job?.kind === 'ferry').length < 2) { const d = w.drones.find((o) => !o.job || o.job.kind === 'mine'); if (d) send([d.id], { kind: 'building', id: red.id }); }
     }
     const redMiners = w.drones.filter((d) => d.job?.kind === 'mine' && w.red[d.job.tile]).length, redWant = id === 'touchdown' ? 0 : totalOre(w, 'red') < 40 ? (id === 'seam' ? (all('depot').some((b) => b.holds === 'red' && b.done) ? 2 : 0) : 2) : 0;
+    // Out of emberite with everyone on cyrium: move one over.
+    if (!redMiners && redWant && ore(home, 1, avoid) >= 0 && !w.drones.some((d) => !d.job)) { const d = w.drones.find((o) => o.job?.kind === 'mine'); if (d) d.job = null; }
     for (const d of w.drones) {
       if (d.job && !(avoid && d.job.kind === 'mine' && Math.hypot((d.job.tile % w.size) - avoid.x, Math.floor(d.job.tile / w.size) - avoid.y) < avoid.r)) continue;
       const wantRed = redMiners < redWant && ore(home, 1, avoid) >= 0;

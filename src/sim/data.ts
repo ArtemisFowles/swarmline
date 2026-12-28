@@ -108,7 +108,10 @@ export const HAUL_SPEED = 1.5;
 
 const NONE = amounts();
 /** Machines keep a little of everything they work with. */
+/** Room for finished items in a machine. */
 const BUFFER = each(20);
+/** Machines and labs hold ingredients for this many crafts, so that little is tied up in them. */
+export const CRAFTS_HELD = 3;
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { ...each(50), blue: 150 }, droneCap: 4, hp: 600, buildable: false,

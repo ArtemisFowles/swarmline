@@ -335,3 +335,30 @@ describe('switching machines off', () => {
     expect([w.points, lab.ore.blue, gun.paused, getCore(w).paused]).toEqual([0, 10, undefined, undefined]);
   });
 });
+
+describe('small ingredient buffers', () => {
+  it('hold three crafts of each ingredient, whoever brings them', () => {
+    for (const [type, holds, res, most] of [['smelter', 'plate', 'blue', 6], ['smelter', 'screw', 'blue', 3], ['factory', 'ammo', 'plate', 3], ['lab', 'blue', 'blue', 3]] as [BuildingType, Res, Res, number][]) {
+      for (const belt of [true, false]) {
+        const w = empty(), m = add(w, type, 16, 10, {}, holds);
+        add(w, 'depot', 10, 10, { [res]: 100 }, res);
+        if (belt) lay(w, [12, 10], [16, 10]);
+        else command(w, { type: 'order', drones: w.drones.map((d) => d.id), target: { kind: 'building', id: m.id } });
+        let top = 0;
+        for (let i = 0; i < 40 * TICKS_PER_SECOND; i++) { step(w); top = Math.max(top, m.ore[res]); }
+        expect(top, `${type} ${holds} ${belt}`).toBe(most);
+      }
+    }
+  });
+  it('do not block a belt that carries two ingredients, nor hoard one that comes alone', () => {
+    const w = empty(), m = add(w, 'assembler', 18, 9, {}, 'sprocket'), a = add(w, 'depot', 8, 10, { plate: 100 }, 'plate'), b = add(w, 'depot', 10, 14, {}, 'screw');
+    lay(w, [10, 10], [18, 10]);
+    lay(w, [11, 13], [11, 10]);
+    run(w, 40);
+    expect(a.ore.plate).toBe(97);
+    b.ore.screw = 100;
+    let made = 0;
+    for (let i = 0; i < 100 * TICKS_PER_SECOND; i++) { step(w); made += m.ore.sprocket; m.ore.sprocket = 0; }
+    expect(made).toBeGreaterThan(44);
+  });
+});

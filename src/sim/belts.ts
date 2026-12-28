@@ -1,5 +1,5 @@
-import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, inputsOf, intake, loadTurret, oreType, partNeed, passesUnder, space } from './sim';
+import { CRAFTS_HELD, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
+import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, inputsOf, intake, loadTurret, oreType, partNeed, passesUnder, perCraft, space } from './sim';
 import { bonus } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
@@ -182,13 +182,21 @@ const canHold = (b: Building, r: Res) => accepts(b, r)
 
 /** After a machine is set to something else, what was already on its way still goes in, however much it is, and can be taken out again. Nothing new is sent. */
 const leftover = (b: Building, r: Res) => b.done && !!BUILDINGS[b.type].makes && !inputsOf(b).includes(r);
+/** The most of one ingredient on its way to a machine at a time. */
+const MOST_COMING = 20;
+/**
+ * A line can bring more of one ingredient than fits while the other is still stuck behind it. It is let in, or the
+ * line would block for good.
+ */
+const unblocks = (b: Building, r: Res) => b.done && !!BUILDINGS[b.type].makes && b.ore[r] < MOST_COMING && inputsOf(b).includes(r)
+  && inputsOf(b).some((k) => k !== r && b.ore[k] < perCraft(b, k));
 const labRoom = (b: Building) => intake(b, b.holds) > 0;
 function deliver(w: World, b: Building, r: Res): boolean {
   if (b.paused) return false;
   // Labs eat anything that reaches them, so a belt never jams when they are told to study something else.
   if (BUILDINGS[b.type].lab && b.done && r !== b.holds && labRoom(b)) { b.ore[r]++; return true; }
   if (space(b, r) > 0) { b.ore[r]++; return true; }
-  if (intake(b, r) > 0 || leftover(b, r)) { b.ore[r]++; return true; }
+  if (intake(b, r) > 0 || leftover(b, r) || unblocks(b, r)) { b.ore[r]++; return true; }
   if (feeds(b, r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
   // A workshop keeps whatever is still on its way, so the next part never waits behind the last one's items.
   if (b.type === 'workshop' && b.done) { b.ore[r]++; return true; }
@@ -212,9 +220,11 @@ function supply(w: World, n: Net, route: Route, r: Res): number {
       for (const it of b.items) m[it.res] = (m[it.res] ?? 0) + 1;
     }
   }
-  const have = end.ore[r] + (n.coming.to.get(end.id)?.[r] ?? 0);
+  const count = (k: Res) => end.ore[k] + (n.coming.to.get(end.id)?.[k] ?? 0), have = count(r);
   if (shop) return have >= partNeed(end, r) ? Infinity : have / partNeed(end, r);
-  return have >= BUILDINGS[end.type].storage[r] ? Infinity : have;
+  // Never further ahead of the other ingredient than fits inside, or it would block the line for it.
+  const ahead = have / perCraft(end, r) - Math.min(...inputsOf(end).filter((k) => k !== r).map((k) => count(k) / perCraft(end, k)));
+  return ahead >= CRAFTS_HELD || have >= MOST_COMING ? Infinity : have;
 }
 function sent(n: Net, route: Route, r: Res) {
   for (const id of route.ends) { const m = n.coming.to.get(id); if (m) m[r] = (m[r] ?? 0) + 1; }
@@ -258,7 +268,7 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (w: World, b: Building, r: Res) => !b.paused && ((BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done));
+const receives = (w: World, b: Building, r: Res) => !b.paused && ((BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || unblocks(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done));
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {

@@ -1,4 +1,4 @@
-import {
+import { CRAFTS_HELD,
   AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, PARTS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
   amounts, type BuildingType, type EnemyType, type Res,
 } from './data';
@@ -100,12 +100,14 @@ export const inputsOf = (b: Building): Res[] => (b.part ? PARTS[b.part].needs.ma
 export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || (!!BUILDINGS[b.type].makes && !inputsOf(b).includes(r)));
 /** How many of an item the workshop needs for the part it is making. */
 export const partNeed = (b: Building, r: Res) => (b.part ? PARTS[b.part].needs.find(([k]) => k === r)?.[1] ?? 0 : 0);
+/** How many of an ingredient one craft takes. */
+export const perCraft = (b: Building, r: Res) => (BUILDINGS[b.type].lab ? 1 : recipeOf(b)?.needs.find(([k]) => k === r)?.[1] ?? 0);
 /** Room for an item a machine or lab works with. */
 export function intake(b: Building, r: Res): number {
   const def = BUILDINGS[b.type];
   if (!b.done || b.paused || !inputsOf(b).includes(r)) return 0;
   if (b.type === 'workshop') return Math.max(0, partNeed(b, r) - b.ore[r]);
-  return def.lab ? Math.max(0, LAB.buffer - RESOURCES.reduce((n, k) => n + b.ore[k], 0)) : Math.max(0, def.storage[r] - b.ore[r]);
+  return Math.max(0, CRAFTS_HELD * perCraft(b, r) - (def.lab ? RESOURCES.reduce((n, k) => n + b.ore[k], 0) : b.ore[r]));
 }
 /** Whether a turret can be loaded with an item. */
 export const feeds = (b: Building, r: Res) => !!BUILDINGS[b.type].turret?.feeds.includes(r);
@@ -608,14 +610,24 @@ function stepFeed(w: World, d: Drone, id: number) {
     return;
   }
   const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r));
+  const shop = m.type === 'workshop', several = !shop && needs.length > 1;
+  const crew = shop ? [] : w.drones.filter((o) => o !== d && o.job?.kind === 'feed' && o.job.machine === id);
+  const held = (of: Drone[], r: Res) => of.reduce((n, o) => n + (o.cargoType === r ? o.cargo : 0), 0);
+  const waiting = crew.filter((o) => o.cargo && Math.hypot(o.x - c.x, o.y - c.y) < 4);
+  const coming = (r: Res) => held(crew, r), most = (r: Res) => CRAFTS_HELD * perCraft(m, r);
+  // Little fits inside, so drones set off early and wait beside it with the next load, up to one more fill of it.
   // Whatever it is shortest of comes first.
-  const short = needs.filter((r) => intake(m, r) >= (m.type === 'workshop' ? 1 : carry(w))).sort((a, b) => m.ore[a] - m.ore[b]);
-  const next = short.find((r) => source(r));
+  const short = needs.filter((r) => (shop ? intake(m, r) >= 1 : 2 * most(r) - m.ore[r] - held(waiting, r) >= perCraft(m, r)))
+    .sort((a, b) => m.ore[a] + coming(a) - m.ore[b] - coming(b));
+  const ready = short.filter((r) => source(r));
+  // Drones that set out together each fetch something different.
+  const next = ready[crew.filter((o) => !o.cargo && o.id < d.id).length % ready.length] as Res | undefined;
   if (d.cargo) {
     const room = intake(m, d.cargoType);
     if (room < 1) {
       // Full of this one. Put it away if there is something better to do.
-      if (next) unload(w, d, undefined, true);
+      const stuck = shop ? next : ready.find((r) => m.ore[r] < perCraft(m, r) && !coming(r));
+      if (stuck) unload(w, d, undefined, true);
       else { d.status = 'standing-by'; flyToBuilding(w, d, m); }
       return;
     }
@@ -633,7 +645,7 @@ function stepFeed(w: World, d: Drone, id: number) {
   }
   d.status = 'supplying';
   const from = source(next)!;
-  if (flyToBuilding(w, d, from)) pickUp(d, from, next, m.type === 'workshop' ? Math.min(carry(w), intake(m, next)) : carry(w));
+  if (flyToBuilding(w, d, from)) pickUp(d, from, next, shop ? Math.min(carry(w), intake(m, next)) : several ? Math.min(carry(w), most(next)) : carry(w));
 }
 
 /** Several drones lift a heavy load together. It moves only while enough of them hold it. */

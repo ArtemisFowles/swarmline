@@ -57,7 +57,7 @@ const toward = (x: number, y: number) => Math.atan2(y - 32, x - 32);
 const NORTH = -Math.PI / 2, SOUTH = Math.PI / 2, EAST = 0, WEST = Math.PI;
 
 /** How many creatures come, compared with the numbers written below. The one place to make a mission easier or harder. */
-export const TOUGH: Record<MissionId, number> = { touchdown: 1, seam: 1.5, fire: 1.7, trail: 1.7, quiet: 2, landing: 2 };
+export const TOUGH: Record<MissionId, number> = { touchdown: 1, seam: 1.5, fire: 1.7, trail: 1.7, quiet: 1.5, landing: 1.5 };
 const raid = (w: World, n: number, mix: Mix, from: number[]) => sendRaid(w, n, Object.fromEntries(Object.entries(mix).map(([t, k]) => [t, Math.round(k * TOUGH[w.mission!.id])])), from);
 
 /** Waves from a list. After the last one they grow a little each time. */

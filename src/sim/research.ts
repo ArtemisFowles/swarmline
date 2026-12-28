@@ -6,7 +6,7 @@ import type { Building, World } from './world';
 // spent on upgrades. Higher tiers open once the labs have studied enough of a better item.
 
 /** What one item is worth. A plate is two blue ore, and makes two ammo. */
-export const LAB = { secondsPerItem: 1, buffer: 20, points: { blue: 1, red: 5, plate: 4, ammo: 4, screw: 1, flux: 4, sprocket: 7, coil: 8, shell: 6, chem: 3, cell: 12 } satisfies Amounts };
+export const LAB = { secondsPerItem: 1, points: { blue: 1, red: 5, plate: 4, ammo: 4, screw: 1, flux: 4, sprocket: 7, coil: 8, shell: 6, chem: 3, cell: 12 } satisfies Amounts };
 
 export type Tier = 1 | 2 | 3;
 /** What has to be studied to open a tier. */

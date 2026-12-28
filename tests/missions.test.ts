@@ -14,7 +14,7 @@ const calm = (w: World) => { w.nextWave = 1e9; return w; };
 
 describe('story missions', () => {
   // Minutes the robot may take. A person reading along will need a little longer.
-  const span = { touchdown: [6, 12], seam: [9, 15], fire: [10, 18], trail: [11, 20], quiet: [12, 24], landing: [18, 30] };
+  const span = { touchdown: [6, 12], seam: [9, 15], fire: [9, 18], trail: [11, 20], quiet: [12, 24], landing: [18, 30] };
   for (const m of MISSIONS) {
     it(`${m.name}: can be won, in about the planned time`, () => {
       const { w, log, minutes } = playMission(m.id);
