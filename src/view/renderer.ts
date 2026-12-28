@@ -799,7 +799,7 @@ export class Renderer {
   }
 
   /** Text shown under buildings. `health` is 0 to 1. */
-  labels(w: World): { id: number; text: string; warn: boolean; health: number; meter?: number; making?: boolean; x: number; y: number }[] {
+  labels(w: World): { id: number; text: string; warn: boolean; health: number; meter?: number; good?: number; making?: boolean; x: number; y: number }[] {
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
     const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
       id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,
@@ -807,7 +807,7 @@ export class Renderer {
     }));
     return loose.concat(w.buildings.flatMap((b) => {
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
-      let text = '', warn = false, meter: number | undefined;
+      let text = '', warn = false, meter: number | undefined, good: number | undefined;
       const craft = craftProgress(b);
       if (!b.done) {
         const left = RESOURCES.filter((r) => b.delivered[r] < def.cost[r]);
@@ -815,6 +815,7 @@ export class Renderer {
         text = warn ? 'Needs a drone' : left.map((r) => `${b.delivered[r]}/${def.cost[r]} ${r}`).join(', ');
       } else if (def.turret) {
         meter = b.ammo / def.turret.maxShots;
+        good = b.good / def.turret.maxShots;
         warn = meter < 0.2;
         text = `${b.ammo}/${def.turret.maxShots}`;
       } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
@@ -828,7 +829,7 @@ export class Renderer {
       if (!text && (health < 1 || craft !== undefined)) text = def.name;
       if (!text) return [];
       const down = this.toGround(0, def.h * 0.68 + 0.35);
-      return [{ id: b.id, text, warn, health, meter, making: craft !== undefined, ...this.toScreen(c.x + down.x, c.y + down.y) }];
+      return [{ id: b.id, text, warn, health, meter, good, making: craft !== undefined, ...this.toScreen(c.x + down.x, c.y + down.y) }];
     }));
   }
 }

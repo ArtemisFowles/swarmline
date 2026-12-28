@@ -211,7 +211,7 @@ export class Hud {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
-        ? (b.type === 'depot' ? (filled ? `${b.ore[b.holds]} of ${d.storage[b.holds]} ${NOUN[b.holds]}. Empty it to change what it holds.` : 'Empty. Holds 100 of one item:') : d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded, ${b.good} of them real ammo. ` : '') + (b.type === 'depot' ? '' : d.blurb)
+        ? (b.type === 'depot' ? (filled ? `${b.ore[b.holds]} of ${d.storage[b.holds]} ${NOUN[b.holds]}. Empty it to change what it holds.` : 'Empty. Holds 100 of one item:') : d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded: ${b.good} ammo (yellow), ${b.ammo - b.good} raw ore (blue). ` : '') + (b.type === 'depot' ? '' : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${r}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);
@@ -232,7 +232,8 @@ export class Hud {
       let e = this.labels.get(l.id);
       if (!e) { e = document.createElement('span'); $('labels').append(e); this.labels.set(l.id, e); }
       if (e.textContent !== l.text) e.textContent = l.text;
-      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}${l.meter === undefined ? '' : ' meter'}${l.making ? ' making' : ''}`;
+      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}${l.meter === undefined ? '' : ' meter'}${l.making ? ' making' : ''}${l.good === undefined ? '' : ' shots'}`;
+      e.style.setProperty('--good', `${(l.good ?? 0) * 100}%`);
       e.style.setProperty('--fill', `${(l.meter ?? 0) * 100}%`);
       e.style.setProperty('--hp', `${l.health * 100}%`);
       e.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) translate(-50%,0)`;

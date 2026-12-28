@@ -1,4 +1,4 @@
-import { BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type Res } from './data';
+import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type Res } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -128,7 +128,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 4;
+export const WORLD_VERSION = 5;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -169,7 +169,7 @@ export function migrate(saved: any): World | null {
       drones: saved.drones.map((d: Drone) => ({ ...makeDrone(d.id, d.x, d.y), ...d })),
       mined: amounts({ blue: saved.mined }), red: new Array(saved.size * saved.size).fill(0),
     };
-    addRedPatches(w);
+    addRedPatches(w, 1); // the last upgrade below doubles it with the rest
     return migrate(w);
   }
   if (saved?.version === 2) {
@@ -181,10 +181,15 @@ export function migrate(saved: any): World | null {
   }
   if (saved?.version === 3) {
     // Version 3 had only the two ores, and one goal fewer.
-    return {
-      ...saved, version: WORLD_VERSION, made: 0, links: [], mined: amounts(saved.mined), objective: saved.objective + (saved.objective >= 10 ? 1 : 0),
+    return migrate({
+      ...saved, version: 4, made: 0, links: [], mined: amounts(saved.mined), objective: saved.objective + (saved.objective >= 10 ? 1 : 0),
       buildings: saved.buildings.map((b: Building) => ({ ...b, good: 0, ore: amounts(b.ore), delivered: amounts(b.delivered) })),
-    };
+    });
+  }
+  if (saved?.version === 4) {
+    // Version 4 had half as much ore in the ground.
+    const twice = (a: number[]) => a.map((o) => o * 2);
+    return { ...saved, version: WORLD_VERSION, ore: twice(saved.ore), oreMax: twice(saved.oreMax) };
   }
   return saved?.version === WORLD_VERSION ? saved : null;
 }
@@ -215,7 +220,7 @@ function blob(size: number, rand: Rand, cx: number, cy: number, count: number, o
 }
 
 /** Red is rare: a few small patches, none right beside the Core, kept clear of blue ore. */
-function addRedPatches(w: World) {
+function addRedPatches(w: World, scale = ORE_RICHNESS) {
   const n = w.size, rand = rng(w.seed * 53 + 7), mid = n / 2;
   const built = new Set<number>();
   for (const b of w.buildings) {
@@ -236,7 +241,7 @@ function addRedPatches(w: World) {
         if (blob(n, rand, mid + Math.cos(a) * r, mid + Math.sin(a) * r, tiles, clear, (i) => spots.push(i)) < tiles) continue;
         for (const i of spots) {
           w.red[i] = 1;
-          w.ore[i] = w.oreMax[i] = Math.round(richness * (0.8 + rand() * 0.4));
+          w.ore[i] = w.oreMax[i] = Math.round(richness * scale * (0.8 + rand() * 0.4));
         }
         break;
       }
@@ -270,7 +275,7 @@ export function createWorld(seed: number): World {
       const r = dist + (rand() - 0.5) * 3;
       blob(size, rand, c.x + Math.cos(a) * r, c.y + Math.sin(a) * r, tiles,
         (i) => distToCore(i) > 4 && !w.ore[i],
-        (i) => { w.ore[i] = w.oreMax[i] = Math.round(richness * (0.8 + rand() * 0.4)); });
+        (i) => { w.ore[i] = w.oreMax[i] = Math.round(richness * ORE_RICHNESS * (0.8 + rand() * 0.4)); });
     }
   };
   ring(1, 9, 10, 15, 0);

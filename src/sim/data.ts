@@ -82,6 +82,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     recipe: { from: 'plate', fromCount: 1, to: 'ammo', toCount: 2, seconds: 2 } },
 };
 
+/** Multiplies the ore in every tile on the map. */
+export const ORE_RICHNESS = 2;
 export const START_ORE = 40;
 /** Share of the cost returned when a finished building is removed. Unfinished sites return everything. */
 export const DEMOLISH_REFUND = 0.5;

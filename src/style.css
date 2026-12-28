@@ -12,6 +12,9 @@ body{background:#38233f;color:var(--ink);font:500 16px/1.35 "Saira Semi Condense
 /* A bar under the label: ammo in turrets, progress in buildings that make things. Health goes above it when damaged. */
 #labels .meter{--tone:var(--hot);min-width:58px;text-align:center;padding-bottom:9px;background-image:linear-gradient(var(--tone),var(--tone)),linear-gradient(#1a0d1f,#1a0d1f);background-repeat:no-repeat;background-position:0 100%;background-size:var(--fill) 7px,100% 7px}
 #labels .making{--tone:var(--ore)}
+/* Turrets: yellow for ammo, blue for raw ore. Ammo is fired first. */
+#labels .shots{--tone:var(--ore)}
+#labels .shots::after{content:'';position:absolute;left:0;bottom:0;height:7px;width:var(--good);background:var(--hot)}
 #labels .meter.warn{background-color:var(--red)}
 #labels .meter.hurt{padding-top:6px;background-image:linear-gradient(var(--tone),var(--tone)),linear-gradient(#1a0d1f,#1a0d1f),linear-gradient(#c2f04a,#c2f04a),linear-gradient(#1a0d1f,#1a0d1f);background-position:0 100%,0 100%,0 0,0 0;background-size:var(--fill) 7px,100% 7px,var(--hp) 4px,100% 4px}
 #marks span{position:fixed;z-index:2;left:0;top:0;padding:3px 10px;border-radius:5px;background:var(--hot);color:#2a1730;font-weight:700;font-size:15px;white-space:nowrap;pointer-events:none}

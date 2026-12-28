@@ -52,7 +52,7 @@ export const getBuilding = (w: World, id: number) => w.buildings.find((b) => b.i
 export const getCore = (w: World) => w.buildings.find((b) => b.type === 'core')!;
 export const isStore = (b: Building) => b.done && (b.type === 'core' || b.type === 'depot');
 export const accepts = (b: Building, r: Res) => isStore(b) && (b.type !== 'depot' || b.holds === r);
-export const space = (b: Building, r: Res) => (accepts(b, r) ? BUILDINGS[b.type].storage[r] - b.ore[r] : 0);
+export const space = (b: Building, r: Res) => (accepts(b, r) ? Math.max(0, BUILDINGS[b.type].storage[r] - b.ore[r]) : 0);
 /** Whether drones and belts may take an item from a building: anything in storage, but only finished goods from a machine. */
 export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || BUILDINGS[b.type].recipe?.to === r);
 /** Room for an item a machine works with. */
@@ -396,13 +396,18 @@ function dig(w: World, d: Drone, job: { tile: number }): boolean {
 }
 
 /** Carries cargo to the nearest storage that takes it and has room. */
-function unload(w: World, d: Drone, only?: Building) {
+/**
+ * Puts cargo into storage. With `squeeze`, leftovers go in even when storage is full, so that a drone with
+ * something else to do never gets stuck holding them.
+ */
+function unload(w: World, d: Drone, only?: Building, squeeze = false) {
   const r = d.cargoType;
-  const b = only ? (space(only, r) > 0 ? only : undefined) : nearest(w, d.x, d.y, (o) => space(o, r) > 0);
+  const b = only ? (space(only, r) > 0 ? only : undefined)
+    : nearest(w, d.x, d.y, (o) => space(o, r) > 0) ?? (squeeze ? nearest(w, d.x, d.y, (o) => accepts(o, r)) : undefined);
   if (!b) { d.status = 'storage-full'; return; }
   d.status = 'delivering';
   if (flyToBuilding(d, b)) {
-    const n = Math.min(d.cargo, space(b, r));
+    const n = squeeze ? d.cargo : Math.min(d.cargo, space(b, r));
     b.ore[r] += n;
     d.cargo -= n;
   }
@@ -437,7 +442,7 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
   d.gathering = false;
   if (d.cargo > 0) {
     const r = d.cargoType;
-    if (!want.includes(r)) { unload(w, d); return; }
+    if (!want.includes(r)) { unload(w, d, undefined, want.some(stocked)); return; }
     d.status = 'building';
     if (!flyToBuilding(d, site)) return;
     const cost = BUILDINGS[site.type].cost, n = Math.min(d.cargo, cost[r] - site.delivered[r]);
@@ -475,7 +480,7 @@ function shotSource(w: World, x: number, y: number): Building | undefined {
 function stepFeed(w: World, d: Drone, id: number) {
   const m = getBuilding(w, id), need = m && BUILDINGS[m.type].recipe?.from;
   if (!m || !need) { d.job = null; return; }
-  if (d.cargo && d.cargoType !== need) { unload(w, d); return; }
+  if (d.cargo && d.cargoType !== need) { unload(w, d, undefined, true); return; }
   const room = intake(m, need);
   if (room < 1 || (!d.cargo && room < DRONE.capacity)) {
     d.status = 'standing-by';
@@ -511,7 +516,7 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
     job.turret = post.id;
   }
   const p = centre(post);
-  if (d.cargo && !loadable(d.cargoType)) { unload(w, d); return; }
+  if (d.cargo && !loadable(d.cargoType)) { unload(w, d, undefined, true); return; }
   if (d.cargo) {
     let to: Building | undefined;
     for (const b of w.buildings) {
@@ -543,7 +548,7 @@ function stepRefill(w: World, d: Drone, turret: number) {
   const back = () => { d.job = d.prev; d.prev = null; d.timer = 0; };
   const t = getBuilding(w, turret);
   if (!t || ammoRoom(t) < 1) { back(); return; }
-  if (d.cargo && !loadable(d.cargoType)) { unload(w, d); return; }
+  if (d.cargo && !loadable(d.cargoType)) { unload(w, d, undefined, true); return; }
   d.status = 'supplying';
   if (d.cargo) {
     if (!flyToBuilding(d, t)) return;
@@ -603,7 +608,7 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
       // A drone never mixes ores: leftover cargo of the other kind goes to storage first.
       if (d.cargo >= DRONE.capacity || (d.cargo && d.cargoType !== oreType(w, job.tile))) d.unloading = true;
       if (d.cargo === 0) d.unloading = false;
-      if (d.unloading) { unload(w, d); return; }
+      if (d.unloading) { unload(w, d, undefined, d.cargoType !== oreType(w, job.tile)); return; }
       if (!dig(w, d, job)) {
         if (d.cargo) d.unloading = true;
         else {

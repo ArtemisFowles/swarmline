@@ -163,7 +163,7 @@ describe('two ores', () => {
       const w = createWorld(s), t = redTile(w);
       const red = w.ore.reduce((a, o, i) => a + (w.red[i] ? o : 0), 0);
       expect(Math.hypot((t % w.size) - 32, Math.floor(t / w.size) - 32), `seed ${s}`).toBeLessThan(20);
-      expect(red).toBeGreaterThan(250);
+      expect(red).toBeGreaterThan(500);
       expect(inGround(w) / red).toBeGreaterThan(5);
     }
   });
@@ -185,6 +185,13 @@ describe('two ores', () => {
     command(w, { type: 'assign-depot', id: depot.id, holds: 'ammo' });
     expect(depot.holds).toBe('ammo');
   });
+  it('a version 4 save gets the richer ore patches', () => {
+    const w = createWorld(3), old: any = JSON.parse(JSON.stringify(w)), t = redTile(w);
+    old.version = 4;
+    const m = migrate(old)!;
+    expect(m).toMatchObject({ version: WORLD_VERSION, nextWave: w.nextWave });
+    expect([m.ore[t], m.oreMax[t]]).toEqual([w.ore[t] * 2, w.oreMax[t] * 2]);
+  });
   it('a depot placed as red stays red, even beside blue ore', () => {
     const w = createWorld(1), t = coreOre(w);
     getCore(w).ore.blue = 100;
@@ -200,6 +207,16 @@ describe('two ores', () => {
     run(w, 60);
     expect(getCore(w).ore.blue).toBe(43);
     expect(getCore(w).ore.red).toBeGreaterThan(0);
+  });
+  it('a drone holding leftovers still builds when storage is full', () => {
+    const w = createWorld(1), d = w.drones[0];
+    getCore(w).ore = amounts({ blue: 150, red: 50 });
+    Object.assign(d, { cargo: 4, cargoType: 'red' });
+    const before = getCore(w).ore.red + d.cargo;
+    placeNearCore(w, 'depot', [d.id]);
+    run(w, 40);
+    expect(w.buildings[1].done).toBe(true);
+    expect(getCore(w).ore.red).toBe(before);
   });
   it('a site short of red does not stop its crew from mining blue', () => {
     const w = createWorld(1);
