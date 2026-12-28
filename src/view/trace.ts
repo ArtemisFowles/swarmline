@@ -1,5 +1,6 @@
 import { beltAt, destination, neighbour, opposite, waysOut } from '../sim/belts';
-import { buildingAt, passesUnder, type BeltPlan } from '../sim/sim';
+import { BUILDINGS } from '../sim/data';
+import { buildingAt, isStore, passesUnder, type BeltPlan } from '../sim/sim';
 import type { Dir, World } from '../sim/world';
 
 /**
@@ -8,7 +9,8 @@ import type { Dir, World } from '../sim/world';
  * underneath turrets, and in one side and out of the other for anything that stores or makes things.
  *
  * Drawing away from a belt that already leads somewhere makes a splitter there. So does drawing across one:
- * if the stroke began at nothing that supplies items, both halves run outward, left and right.
+ * if the stroke began at nothing that supplies items, both halves run outward, left and right. Going only one
+ * tile past it joins it all the same.
  */
 export class Trace {
   /** Every tile the pointer went through, including those inside buildings. */
@@ -30,12 +32,21 @@ export class Trace {
     return feeds.includes(start) ? start : feeds[0] ?? start;
   }
 
+  /** Went one tile too far while drawing into a belt that leads somewhere, with nothing there. That still means joining it. */
+  private get overshot(): boolean {
+    const { w, path } = this, n = path.length, tip = path[n - 1], joined = n > 2 ? beltAt(w, path[n - 2]) : undefined;
+    if (!joined || beltAt(w, tip) || beltAt(w, path[n - 3]) || !this.open(tip) || !destination(w, joined)) return false;
+    const on = neighbour(w, tip, this.dir(path[n - 2], tip)!);
+    return on < 0 || (!this.building(on) && !beltAt(w, on));
+  }
+
   /** The path without its last belt or last stretch under a turret: what stops there points into it instead. */
   private get kept(): number[] {
     const end = this.path[this.path.length - 1], last = this.building(end);
     let n = this.path.length;
     if (last) while (n > 0 && this.building(this.path[n - 1]) === last) n--;
     else if (n > 1 && beltAt(this.w, end)) n--;
+    else if (this.overshot) n -= 2;
     return this.path.slice(0, n);
   }
 
@@ -95,19 +106,21 @@ export class Trace {
     return null;
   }
 
-  /** Whether anything at the start of the path would put items on it. */
-  private supplied(until: number): boolean {
+  /** Whether anything at the start of the path would put items on it: a belt, or a building straight behind that has something to give. */
+  private supplied(): boolean {
     const { w, path } = this, start = path[0];
     if (!this.open(start) || beltAt(w, start)) return true;
-    const near = (t: number) => ([0, 1, 2, 3] as Dir[]).map((d) => neighbour(w, t, d)).filter((o) => o >= 0);
-    return near(start).some((t) => { const b = beltAt(w, t); return !!b && waysOut(b).some((d) => neighbour(w, t, d) === start); })
-      || path.slice(0, until).some((t) => [t, ...near(t)].some((o) => w.ore[o] > 0));
+    const near = ([0, 1, 2, 3] as Dir[]).map((d) => neighbour(w, start, d)).filter((o) => o >= 0);
+    const first = path.length > 1 ? this.dir(start, path[1]) : null, behind = first === null ? -1 : neighbour(w, start, opposite(first));
+    const from = behind < 0 ? undefined : this.building(behind);
+    return near.some((t) => { const b = beltAt(w, t); return !!b && waysOut(b).some((d) => neighbour(w, t, d) === start); })
+      || (!!from?.done && (!!BUILDINGS[from.type].makes || (isStore(from) && Object.values(from.ore).some((n) => n > 0))));
   }
 
   belts(): BeltPlan[] {
     const { path, kept, end, w } = this, out: BeltPlan[] = [];
     const cross = kept.findIndex((t, i) => i > 0 && !!beltAt(w, t));
-    const outward = cross > 0 && !this.supplied(cross);
+    const outward = cross > 0 && !this.supplied();
     const add = (tile: number, dir: Dir) => {
       const old = beltAt(w, tile);
       if (old && waysOut(old).includes(dir)) return;

@@ -63,7 +63,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
   - pointing straight out of a depot, machine or the Core, it takes from it; passing alongside does nothing
   - drawn off the side of a belt, or across it, it makes a splitter, which sends items each way in turn
   - it only carries: drones do all the mining
-  - pointing into another belt, it merges
+  - pointing into another belt, it merges: the lines take turns at the merger, and one tile too far still joins
   - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row
   - drawn on through a depot or machine, it goes in one side and comes out of the other with the finished product
   - it only picks up what its last stop can hold, so it does not jam itself

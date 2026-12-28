@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
+import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
@@ -177,6 +177,7 @@ export class Renderer {
   private beltStraight: THREE.InstancedMesh;
   private beltCorner: THREE.InstancedMesh;
   private beltSplit: THREE.InstancedMesh;
+  private beltMerge: THREE.InstancedMesh;
   private beltCap: THREE.InstancedMesh;
   private beltSlats: THREE.InstancedMesh;
   private beltArrow: THREE.InstancedMesh;
@@ -236,6 +237,7 @@ export class Renderer {
     this.beltStraight = belt(pieces.straight);
     this.beltCorner = belt(pieces.corner);
     this.beltSplit = belt(pieces.split);
+    this.beltMerge = belt(pieces.merge);
     this.beltCap = belt(pieces.cap);
     // The plates of the moving part are told apart by the dark lines between them.
     this.beltSlats = many(box(0.035, 0.01, 0.7), new THREE.MeshBasicMaterial({ color: '#12121c' }), MAX_BELTS * 2);
@@ -772,7 +774,7 @@ export class Renderer {
     const key = `${w.beltRev}:${w.belts.length}`;
     if (key !== this.beltKey) {
       this.beltKey = key;
-      let s = 0, c = 0, x = 0, ends = 0;
+      let s = 0, c = 0, x = 0, y = 0, ends = 0;
       const cap = (b: { tile: number }, d: Dir) => {
         const tx = (b.tile % w.size) + DX[d], ty = Math.floor(b.tile / w.size) + DY[d];
         if (tx >= 0 && ty >= 0 && tx < w.size && ty < w.size && beltAt(w, ty * w.size + tx)) return;
@@ -782,6 +784,7 @@ export class Renderer {
         const side = inlet(w, b);
         if (!b.split) { cap(b, b.dir); cap(b, side); }
         if (b.split) { this.beltSplit.setMatrixAt(x++, m4.compose(spot(b.tile), facing(0), one)); continue; }
+        if (merges(w, b)) { this.beltMerge.setMatrixAt(y++, m4.compose(spot(b.tile), facing(0), one)); continue; }
         if (side === opposite(b.dir)) this.beltStraight.setMatrixAt(s++, m4.compose(spot(b.tile), facing(b.dir), one));
         else {
           // The corner piece joins +x and +z. Turn it so those two sides are the way in and the way out.
@@ -793,6 +796,8 @@ export class Renderer {
       this.beltCorner.count = c;
       this.beltCap.count = ends;
       this.beltCap.instanceMatrix.needsUpdate = true;
+      this.beltMerge.count = y;
+      this.beltMerge.instanceMatrix.needsUpdate = true;
       this.beltSplit.count = x;
       this.beltSplit.instanceMatrix.needsUpdate = true;
       this.beltStraight.instanceMatrix.needsUpdate = this.beltCorner.instanceMatrix.needsUpdate = true;
@@ -808,12 +813,13 @@ export class Renderer {
     for (const b of w.belts) {
       // A splitter shows one arrow for each way out.
       if (b.split) for (const d of waysOut(b)) arrow(b, d, opposite(d), 0.8);
+      else if (merges(w, b)) arrow(b, b.dir, opposite(b.dir), 0.8);
       else arrow(b, b.dir, inlet(w, b), phase);
     }
     this.beltArrow.count = k;
     let lines = 0;
     for (const b of w.belts) {
-      if (b.split) continue;
+      if (b.split || merges(w, b)) continue;
       const from = inlet(w, b);
       for (const t of [(phase + 0.33) % 1, (phase + 0.67) % 1]) {
         const p = this.itemSpot(w, b.tile, b.dir, { res: 'blue', at: t, from });

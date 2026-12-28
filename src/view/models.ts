@@ -639,7 +639,7 @@ const seam = (sides: string) => (x: number, _y: number, z: number, n: THREE.Vect
 };
 interface Piece { body: THREE.BufferGeometry; light?: THREE.BufferGeometry; ink: THREE.BufferGeometry }
 /** Belt pieces run toward +x and are turned into place. A corner joins +x and +z. */
-export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; cap: Piece } {
+export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; merge: Piece; cap: Piece } {
   const bed = () => box(1, BED, 0.8).translate(0, BED / 2, 0);
   const piece = (sides: string, make: (k: Kit, line: (g: THREE.BufferGeometry) => void) => void): Piece => {
     const k = new Kit(), lines: THREE.BufferGeometry[] = [];
@@ -653,6 +653,12 @@ export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; ca
     k.add(place(box(len, 0.17, 0.1).translate(0, 0.085, 0)), 'slate', 0, 0, 0, [0, 0, 0], false).add(place(box(len, 0.07, 0.12).translate(0, 0.205, 0)), 'white', 0, 0, 0, [0, 0, 0], false);
     line(place(box(len, 0.24, 0.12).translate(0, 0.12, 0)));
   };
+  // Where lines part or come together: open on all sides, with a ring that tells which it is.
+  const hub = (ring: 'cyan' | 'amber') => piece('', (k, line) => {
+    k.add(box(1, BED, 1).translate(0, BED / 2, 0), 'dark', 0, 0, 0, [0, 0, 0], false).add(tube(0.36, 0.36, 0.02, 20), 'slate', 0, BED, 0, [0, 0, 0], false);
+    k.light(new THREE.RingGeometry(0.3, 0.35, 24).rotateX(-PI / 2), ring, 0, BED + 0.025, 0);
+    for (const [x, z] of CORNERS) { const g = () => block(0.18, 0.29, 0.18, 0.04, 0.04).translate(x * 0.4, 0, z * 0.4); k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false); line(g()); }
+  });
   return {
     straight: piece('EW', (k, line) => {
       k.add(bed(), 'dark', 0, 0, 0, [0, 0, 0], false);
@@ -664,11 +670,8 @@ export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; ca
       rail(k, line, -0.41, 0.03, 0.94, PI / 2);
       for (const [x, z] of [[-0.4, -0.4], [0.42, 0.42]]) { const g = () => box(0.16, 0.27, 0.16).translate(x, 0.135, z); k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false); line(g()); }
     }),
-    split: piece('', (k, line) => {
-      k.add(box(1, BED, 1).translate(0, BED / 2, 0), 'dark', 0, 0, 0, [0, 0, 0], false).add(tube(0.36, 0.36, 0.02, 20), 'slate', 0, BED, 0, [0, 0, 0], false);
-      k.light(new THREE.RingGeometry(0.3, 0.35, 24).rotateX(-PI / 2), 'cyan', 0, BED + 0.025, 0);
-      for (const [x, z] of CORNERS) { const g = () => block(0.18, 0.29, 0.18, 0.04, 0.04).translate(x * 0.4, 0, z * 0.4); k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false); line(g()); }
-    }),
+    split: hub('cyan'),
+    merge: hub('amber'),
     // Amber ends where a line starts or stops.
     cap: piece('', (k, line) => {
       for (const z of [-0.41, 0.41]) {

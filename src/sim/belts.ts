@@ -48,6 +48,8 @@ interface Net {
   order: Belt[];
   /** The ways out of each belt that lead to something. */
   ports: Map<Belt, Port[]>;
+  /** The belts that run into each belt, and which way they point. More than one makes it a merger. */
+  feeders: Map<Belt, { b: Belt; dir: Dir }[]>;
   /** The turret or other building each belt runs underneath. */
   under: Map<Belt, number>;
   route: Map<Belt, Route>;
@@ -71,7 +73,7 @@ function net(w: World): Net {
   const key = w.buildings.map((b) => b.id).join();
   if (old && old.rev === w.beltRev && old.buildings === key) { old.stamp = now; return old; }
   const at = new Map(w.belts.map((b) => [b.tile, b]));
-  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], ports: new Map(), under: new Map(), route: new Map(), far: new Map(), source: new Map(), held: new Set(), coming: { tick: -1, to: new Map() } };
+  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], ports: new Map(), feeders: new Map(), under: new Map(), route: new Map(), far: new Map(), source: new Map(), held: new Set(), coming: { tick: -1, to: new Map() } };
   const building = (t: number) => (t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size)));
 
   for (const b of w.belts) {
@@ -93,6 +95,8 @@ function net(w: World): Net {
     }
     n.ports.set(b, ports);
   }
+
+  for (const [b, ports] of n.ports) for (const p of ports) if (p.belt) n.feeders.set(p.belt, [...(n.feeders.get(p.belt) ?? []), { b, dir: p.dir }]);
 
   // Work out routes from the far ends back. A way out that loops back on itself leads nowhere.
   const solve = (b: Belt) => {
@@ -125,6 +129,8 @@ function net(w: World): Net {
 }
 
 const leadsTo = (n: Net, from: Belt, to: Belt) => n.ports.get(from)!.some((p) => p.belt === to);
+/** Whether several lines come together on a belt. */
+export const merges = (w: World, b: Belt) => (net(w).feeders.get(b)?.length ?? 0) > 1;
 export const beltAt = (w: World, tile: number) => net(w).at.get(tile);
 /** Where a line ends up: the building it points into, or else the last turret it passes under. */
 export const destination = (w: World, b: Belt) => {
@@ -306,6 +312,15 @@ function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {
   }
 }
 
+/** Whether another line is waiting for its turn on a belt that this one was the last to put something on. */
+function yields(n: Net, to: Belt, dir: Dir, speed: number): boolean {
+  if (to.fed !== dir) return false;
+  return n.feeders.get(to)!.some((f) => {
+    const it = f.b.items[0];
+    return f.dir !== dir && !!it && it.at >= 1 - 2 * speed && (n.ports.get(f.b)!.length < 2 || it.to === f.dir);
+  });
+}
+
 export function stepBelts(w: World) {
   if (!w.belts.length) return;
   const n = net(w), speed = SPEED * bonus(w).belt;
@@ -339,8 +354,9 @@ export function stepBelts(w: World) {
     if (front && front === b.items[0] && front.at >= 1 - 1e-9) {
       if (nb && nb !== b) {
         const last = nb.items[nb.items.length - 1];
-        if (!last || last.at - Math.max(0, front.at - 1) >= BELT.gap - 1e-9) {
+        if ((!last || last.at - Math.max(0, front.at - 1) >= BELT.gap - 1e-9) && !yields(n, nb, port!.dir, speed)) {
           b.items.shift();
+          nb.fed = port!.dir;
           front.at = Math.max(0, front.at - 1);
           front.from = opposite(port!.dir);
           delete front.to;

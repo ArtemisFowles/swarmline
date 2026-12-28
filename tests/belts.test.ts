@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beltAt, destination, wholeLine } from '../src/sim/belts';
+import { beltAt, destination, merges, wholeLine } from '../src/sim/belts';
 import { BELT, BUILDINGS, TICKS_PER_SECOND, type BuildingType, type Res, amounts } from '../src/sim/data';
 import { command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, WORLD_VERSION, type Dir, type World } from '../src/sim/world';
@@ -140,6 +140,37 @@ describe('moving ore', () => {
     const all = a.ore.blue + b.ore.blue;
     run(w, 60);
     expect(c.ore.blue).toBe(all);
+  });
+  it('merging lines take turns, even when the first one is full', () => {
+    const w = empty(), main = add(w, 'depot', 10, 10, {}, 'red'), side = add(w, 'depot', 15, 5), core = getCore(w);
+    core.x = 24; core.y = 9;
+    lay(w, [11, 10], [24, 10]);
+    lay(w, [15, 6], [15, 10]);
+    expect(merges(w, beltAt(w, at(15, 10))!)).toBe(true);
+    const took = [0, 0];
+    for (let i = 0; i < 60; i++) {
+      main.ore.red = side.ore.blue = 100;
+      core.ore = amounts();
+      run(w, 1);
+      took[0] += 100 - main.ore.red; took[1] += 100 - side.ore.blue;
+    }
+    expect(Math.abs(took[0] - took[1])).toBeLessThan(6);
+    // Together they still fill the belt: 4 a second.
+    expect(took[0] + took[1]).toBeGreaterThan(230);
+  });
+  it('drawn a tile too far into a belt, a line still joins it, also when started beside the depot', () => {
+    for (const from of [6, 7]) for (const to of [10, 11]) {
+      const w = empty(), core = getCore(w), side = add(w, 'depot', 15, 5, { blue: 50 });
+      add(w, 'depot', 10, 10, {}, 'red');
+      core.x = 24; core.y = 9;
+      lay(w, [11, 10], [24, 10]);
+      side.ore.blue = 50;
+      lay(w, [15, from], [15, to]);
+      expect([beltAt(w, at(15, 8))!.dir, beltAt(w, at(15, 10))!.split, beltAt(w, at(15, 11))]).toEqual([1, undefined, undefined]);
+      side.ore.blue = 50;
+      run(w, 30);
+      expect(side.ore.blue).toBeLessThan(5);
+    }
   });
   it('a belt that leads nowhere takes nothing, and a loop does not hang', () => {
     const w = empty(), a = add(w, 'depot', 10, 10, { blue: 50 });

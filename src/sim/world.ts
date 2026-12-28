@@ -87,6 +87,8 @@ export interface Belt {
   /** Splitter: further ways out besides `dir`, and whose turn it is. */
   split?: Dir[];
   turn?: number;
+  /** Merger: the way the last item came, so that the lines take turns. */
+  fed?: Dir;
   /** Front item first. */
   items: BeltItem[];
   /** Damage taken so far. */

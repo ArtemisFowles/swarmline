@@ -1,4 +1,4 @@
-import { beltAt, destination } from '../sim/belts';
+import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, spawnPoint, waveAngles, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
@@ -29,7 +29,7 @@ const KEYS = {
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
-    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw off or across a belt to split it'],
+    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off or across one to split'],
     ['6', 'Shield wall: click each corner in turn, at any angle. Click a pylon to join it. Right-click to end'],
     ['7, 8, 0', 'Smelter, ammo factory and assembler'],
     ['Z', 'Special turrets you have researched. Press again for the next one'],
@@ -346,9 +346,9 @@ export class Hud {
     } else if (tool === 'belt') {
       const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
-      text('p-text', !trace ? 'Hold and trace a path from ore or storage. Draw on through turrets to feed a whole row.'
+      text('p-text', !trace ? 'Hold and trace a path from storage or a machine. Draw on through turrets to feed a whole row.'
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
-        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
+        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? `${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : 'Blocked here. Find clear ground.');
@@ -362,7 +362,7 @@ export class Hud {
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);
-      text('p-title', 'Belt');
+      text('p-title', belt.split ? 'Splitter' : merges(w, belt) ? 'Merger' : 'Belt');
       text('p-text', d ? `Carries up to ${per(beltRate(w))} items a second. Delivers to: ${d.type === 'depot' ? `${RES_NAMES[d.holds].toLowerCase()} depot` : BUILDINGS[d.type].name}` : 'Leads nowhere. Extend it into a building.');
     } else if (selected.size) {
       const n = new Map<string, number>();
