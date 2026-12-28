@@ -198,6 +198,34 @@ describe('tower defense', () => {
     expect([w.kills, one.kills, two.kills]).toEqual([1, 1, 1]);
   });
 
+  it('holds wave 31 back until wave 30 is gone, then goes on by the timer', () => {
+    const w = rich();
+    w.siege!.given = true;
+    w.wave = w.cleared = 29; w.nextWave = 0;
+    step(w);
+    expect(w.wave).toBe(30);
+    // One tough straggler keeps the game going, however long it takes, and no wave can be called.
+    w.siege!.queue = [];
+    const e = makeEnemy(w, 'crawler', 0, 0), cash = w.siege!.cash;
+    w.enemies = [Object.assign(e, { lane: 0, side: 0, gone: 0, wave: 30, hp: 1e9, max: 1e9 })];
+    for (let k = 0; k < SIEGE.everySeconds * 40; k++) step(w);
+    command(w, { type: 'call-wave' });
+    step(w);
+    expect([w.wave, w.cleared, w.finishedTick, w.siege!.cash]).toEqual([30, 29, null, cash]);
+    e.gone = 1e6;
+    step(w);
+    expect([w.cleared, w.enemies.length, w.finishedTick]).toEqual([30, 0, w.finishedTick]);
+    expect(w.finishedTick).not.toBeNull();
+    // Playing on: a full pause, then waves overlap as before.
+    for (let k = 0; k < SIEGE.everySeconds * 20 - 5; k++) step(w);
+    expect(w.wave).toBe(30);
+    for (let k = 0; k < 10; k++) step(w);
+    expect(w.wave).toBe(31);
+    for (const o of w.enemies) o.hp = o.max = 1e9;
+    for (let k = 0; k < SIEGE.everySeconds * 20; k++) step(w);
+    expect(w.wave).toBe(32);
+  });
+
   it('offers four different big changes out of ten, drawn anew for each game', () => {
     const all = new Set<RelicId>(), sets = new Set<string>();
     for (let luck = 1; luck < 60; luck++) {

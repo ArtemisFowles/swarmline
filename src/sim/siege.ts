@@ -256,6 +256,8 @@ function clearPads(w: World, ev: GameEvent[]) {
 }
 export const sellPrice = (type: BuildingType) => Math.floor((TOWERS[type]?.cost ?? 0) * SIEGE.refund);
 export const goodPrice = (w: World, g: GoodId) => Math.round((GOODS[g].cost * SHOP.dearer ** w.siege!.goods[g] * (w.siege!.relic === 'bonds' ? RELIC.dear : 1)) / 10) * 10;
+/** The last wave is out and has to be dealt with first. Whoever plays on after that gets the next one on the usual timer. */
+export const lastStand = (w: World) => !!w.siege && w.wave === SIEGE.waves && w.cleared < SIEGE.waves;
 /** What calling the next wave now would pay. */
 export const earlyPay = (w: World) => Math.floor(Math.max(0, w.nextWave - w.tick) / TICKS_PER_SECOND) * SIEGE.early;
 
@@ -300,7 +302,7 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
   }
   if (c.type === 'demolish') sell([c.id]);
   if (c.type === 'remove-area') sell(w.buildings.filter((b) => { const m = centre(b), r = PAD / 2; return m.x - r < c.x1 + 1 && m.x + r > c.x0 && m.y - r < c.y1 + 1 && m.y + r > c.y0; }).map((b) => b.id));
-  if (c.type === 'call-wave') { s.cash += earlyPay(w); w.nextWave = w.tick; }
+  if (c.type === 'call-wave' && !lastStand(w)) { s.cash += earlyPay(w); w.nextWave = w.tick; }
   return ev;
 }
 
@@ -333,7 +335,8 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   if (!s.pads) clearPads(w, ev);
   // Games from before the warden may have had their heart already.
   if (s.hearts || s.relic) s.given = true;
-  if (w.tick >= w.nextWave) launch(w, ev);
+  if (lastStand(w)) w.nextWave = w.tick + SIEGE.everySeconds * TICKS_PER_SECOND;
+  else if (w.tick >= w.nextWave) launch(w, ev);
   if (s.queue.length) {
     for (const q of s.queue) if (q.at <= w.tick) {
       const e = makeEnemy(w, q.type, 0, 0);
