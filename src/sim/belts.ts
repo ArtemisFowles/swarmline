@@ -1,5 +1,5 @@
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, feedOf, getBuilding, intake, loadTurret, loadable, oreType, passesUnder, space } from './sim';
+import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, inputsOf, intake, loadTurret, oreType, passesUnder, space } from './sim';
 import { bonus } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
@@ -52,6 +52,8 @@ interface Net {
   route: Map<Belt, Route>;
   /** The building straight behind each belt, if things can be taken from it. */
   source: Map<Belt, number>;
+  /** Items on their way to each machine that needs more than one kind, counted anew every tick. */
+  coming: { tick: number; to: Map<number, Partial<Record<Res, number>>> };
   /** Belts whose last item could not move in the current tick. */
   held: Set<Belt>;
 }
@@ -66,7 +68,7 @@ function net(w: World): Net {
   const key = w.buildings.map((b) => b.id).join();
   if (old && old.rev === w.beltRev && old.buildings === key) { old.stamp = now; return old; }
   const at = new Map(w.belts.map((b) => [b.tile, b]));
-  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], ports: new Map(), under: new Map(), route: new Map(), source: new Map(), held: new Set() };
+  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], ports: new Map(), under: new Map(), route: new Map(), source: new Map(), held: new Set(), coming: { tick: -1, to: new Map() } };
   const building = (t: number) => (t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size)));
 
   for (const b of w.belts) {
@@ -112,7 +114,7 @@ function net(w: World): Net {
   }
   for (const b of w.belts) {
     const o = building(neighbour(w, b.tile, opposite(b.dir)));
-    if (o && (BUILDINGS[o.type].storage.blue || BUILDINGS[o.type].recipe) && !n.route.get(b)!.ends.includes(o.id)) n.source.set(b, o.id);
+    if (o && !BUILDINGS[o.type].lab && !passesUnder(o.type) && !n.route.get(b)!.ends.includes(o.id)) n.source.set(b, o.id);
   }
   nets.set(w, n);
   return n;
@@ -164,29 +166,53 @@ export function inlet(w: World, b: Belt): Dir {
   return sides.length === 1 ? sides[0] : back;
 }
 
-const TURRET_ORDER: Res[] = ['ammo', 'blue', 'red', 'plate'];
+const TURRET_ORDER: Res[] = ['ammo', 'shell', 'chem', 'coil', 'cell', 'blue', ...RESOURCES];
 /** Whether anything ahead wants an item, without it getting stuck at a splitter or the end of the line. */
 function wanted(w: World, route: Route, r: Res): boolean {
   const live = route.forks?.filter((f) => f.stops.length);
   if (live?.length) return live.some((f) => wanted(w, f, r));
-  if (route.ends.length && route.stops.length > 1) {
-    const end = getBuilding(w, route.ends[0])!;
-    if (BUILDINGS[end.type].turret ? !loadable(r) : !canHold(end, r)) return false;
-  }
+  // The last stop has to take it, or whatever it leaves would block the line.
+  const last = route.ends[0] ?? route.stops[route.stops.length - 1];
+  if (last !== undefined && !canHold(getBuilding(w, last)!, r)) return false;
   return route.stops.some((id) => canHold(getBuilding(w, id)!, r));
 }
 
 const canHold = (b: Building, r: Res) => accepts(b, r)
-  || (b.done && (feedOf(b) === r || (loadable(r) && !!BUILDINGS[b.type].turret)));
+  || (b.done && (inputsOf(b).includes(r) || feeds(b, r)));
 
+/** After a machine is set to something else, what was already on its way still goes in, however much it is, and can be taken out again. Nothing new is sent. */
+const leftover = (b: Building, r: Res) => b.done && !!BUILDINGS[b.type].makes && !inputsOf(b).includes(r);
 const labRoom = (b: Building) => intake(b, b.holds) > 0;
 function deliver(w: World, b: Building, r: Res): boolean {
   // Labs eat anything that reaches them, so a belt never jams when they are told to study something else.
   if (BUILDINGS[b.type].lab && b.done && r !== b.holds && labRoom(b)) { b.ore[r]++; return true; }
   if (space(b, r) > 0) { b.ore[r]++; return true; }
-  if (intake(b, r) > 0) { b.ore[r]++; return true; }
-  if (loadable(r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
+  if (intake(b, r) > 0 || leftover(b, r)) { b.ore[r]++; return true; }
+  if (feeds(b, r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
   return false;
+}
+
+/**
+ * How well stocked the machine at the end of a line is with an item, counting what is on its way, or Infinity
+ * if it needs no more. Only for machines with several ingredients: with both on one belt, sending too much of
+ * one would block the other. Anything else is always 0.
+ */
+function supply(w: World, n: Net, route: Route, r: Res): number {
+  const end = route.ends.length === 1 ? getBuilding(w, route.ends[0])! : undefined;
+  if (!end || !BUILDINGS[end.type].makes || inputsOf(end).length < 2 || !inputsOf(end).includes(r)) return 0;
+  if (n.coming.tick !== w.tick) {
+    n.coming = { tick: w.tick, to: new Map() };
+    for (const b of n.order) for (const id of n.route.get(b)!.ends) {
+      let m = n.coming.to.get(id);
+      if (!m) n.coming.to.set(id, m = {});
+      for (const it of b.items) m[it.res] = (m[it.res] ?? 0) + 1;
+    }
+  }
+  const have = end.ore[r] + (n.coming.to.get(end.id)?.[r] ?? 0);
+  return have >= BUILDINGS[end.type].storage[r] ? Infinity : have;
+}
+function sent(n: Net, route: Route, r: Res) {
+  for (const id of route.ends) { const m = n.coming.to.get(id); if (m) m[r] = (m[r] ?? 0) + 1; }
 }
 
 /** Puts one ore on a belt from its surroundings, if there is any to be had. */
@@ -197,8 +223,14 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   if (room && from) {
     // Turrets get real ammo first when both are on offer.
     const order = route.stops.some((id) => BUILDINGS[getBuilding(w, id)!.type].turret) ? TURRET_ORDER : RESOURCES;
-    const res = order.find((r) => canTake(from, r) && wanted(w, route, r));
+    let res: Res | undefined, least = Infinity;
+    for (const r of order) {
+      if (!canTake(from, r) || !wanted(w, route, r)) continue;
+      const have = supply(w, n, route, r);
+      if (have < least) { least = have; res = r; }
+    }
     if (res) {
+      sent(n, route, res);
       from.ore[res]--;
       b.items.push({ res, at: 0, from: opposite(b.dir) });
       return;
@@ -210,8 +242,9 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   const spots: [number, Dir][] = [[b.tile, opposite(b.dir)]];
   for (let s = 0 as Dir; s < 4; s++) spots.push([neighbour(w, b.tile, s), s]);
   for (const [t, from] of spots) {
-    if (t < 0 || w.ore[t] <= 0 || !wanted(w, route, oreType(w, t))) continue;
+    if (t < 0 || w.ore[t] <= 0 || !wanted(w, route, oreType(w, t)) || supply(w, n, route, oreType(w, t)) === Infinity) continue;
     const res = oreType(w, t);
+    sent(n, route, res);
     w.ore[t]--;
     w.mined[res]++;
     b.dig = 0;
@@ -220,7 +253,7 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (w: World, b: Building, r: Res) => (BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || (loadable(r) && ammoRoom(w, b) >= 1);
+const receives = (w: World, b: Building, r: Res) => (BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1);
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {

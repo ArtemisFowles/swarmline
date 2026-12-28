@@ -1,6 +1,7 @@
+import { options } from '../sim/research';
 import { beltAt } from '../sim/belts';
 import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
-import { buildingAt, canPlace, nearestPatch, nextRes, type Command, type Target } from '../sim/sim';
+import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
 import { planShield } from '../sim/shields';
 import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
@@ -94,8 +95,10 @@ export class Input {
 
   /** Changes what the depot being placed will hold. The choice sticks for later depots. */
   flipDepot() {
-    if ((this.ghost?.type !== 'depot' && this.ghost?.type !== 'lab')) return;
-    this.depotFor = this.ghost.holds = nextRes(this.ghost.holds);
+    const g = this.ghost, list = g ? options(this.world(), g.type) : [];
+    if (!g || !list.length) return;
+    // A machine that has not been set starts with the first in its list.
+    this.depotFor = g.holds = list[(Math.max(0, list.indexOf(g.holds)) + 1) % list.length];
   }
 
   private tileAt(sx: number, sy: number): number {
@@ -144,7 +147,7 @@ export class Input {
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
     g.ok = canPlace(this.world(), g.type, g.x, g.y);
     const c = centre(g);
-    g.holds = this.depotFor ?? (g.type === 'lab' ? 'blue' : nearestPatch(this.world(), c.x, c.y));
+    g.holds = this.depotFor ?? (g.type === 'depot' ? nearestPatch(this.world(), c.x, c.y) : 'blue');
   }
 
   /** Zooms while keeping the point under the cursor in place. */

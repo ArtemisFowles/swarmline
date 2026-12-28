@@ -60,6 +60,9 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - Drones fly, so the swarm ignores them.
 - Labs eat items and turn them into research points (blue 1, plate 4, ammo 4, red 5). Points are not a physical thing; they are spent on upgrades. Tier 2 opens after labs have studied 20 plates, tier 3 after 40 ammo.
 - Drones repair damaged buildings with blue ore. Idle ones do it by themselves while auto-repair is on, and miners help when something is badly hurt. Loading turrets comes first. A drone sent to a pylon or drone bay stays there and looks after everything around it.
+- Smelters turn blue ore into plates or screws, or red ore into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + blue = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both.
+- Special turrets are unlocked by research and need their own supplies: mortar (shells), flamethrower and venom (chemicals), cryo and tesla (coils), laser and marking beacon (power cells).
+- Effects work together. Lightning hits chilled creatures twice as hard, fire blows up poisoned ones, fire and ice cancel each other, poison jumps on when its victim dies, and marked creatures take 50% more damage from everything.
 - Selecting a building or belt shows its rates at full speed, including upgrades. The game never balances a factory for the player.
 - Damaged buildings mend by themselves after 10 quiet seconds. Losing the Core ends the game.
 
@@ -72,5 +75,5 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - [x] 5. Production: smelter, ammo factory, belts through buildings, splitters, shield walls
 - [ ] 6. Swarms, nests, attacks that react to expansion
 - [x] 7. Research tree
-- [ ] New turret types to research: chain lightning, laser, area damage
+- [x] Special turrets, two-ingredient assemblers, tabbed build menu
 - [ ] 8. Tutorial, balancing, polish

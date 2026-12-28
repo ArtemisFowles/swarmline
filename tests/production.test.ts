@@ -37,9 +37,9 @@ describe('machines', () => {
     expect(s.ore).toEqual(amounts({ blue: 5, plate: 1 }));
     run(w, 20);
     expect(s.ore).toEqual(amounts({ blue: 1, plate: 4 }));
-    const f = add(w, 'factory', 20, 10, { plate: 12, ammo: 20 });
+    const f = add(w, 'factory', 20, 10, { plate: 12, ammo: 16 });
     run(w, 30);
-    expect(f.ore).toEqual(amounts({ plate: 10, ammo: 24 }));
+    expect(f.ore).toEqual(amounts({ plate: 10, ammo: 20 }));
     expect(w.made).toBe(4);
   });
   it('a full belt line turns ore in the ground into loaded turrets', () => {
@@ -91,16 +91,16 @@ describe('real ammo', () => {
       expect(w.kills).toBe(3);
       return before - t.ammo;
     };
-    expect(kills('blue')).toBe(18);
-    expect(kills('ammo')).toBe(9);
+    expect(kills('blue')).toBe(30);
+    expect(kills('ammo')).toBe(15);
   });
   it('carries spare damage from a heavy shot into the next enemy', () => {
     const w = empty(), h = add(w, 'heavy', 38, 32);
     Object.assign(h, { ammo: 2, good: 1 });
-    for (let i = 0; i < 4; i++) bug(w, 44 + i * 0.7, 32.5, 30);
-    run(w, 0.2);
+    for (let i = 0; i < 4; i++) bug(w, 44 + i * 0.7, 32.5, 10);
+    run(w, 0.1);
     expect(w.kills).toBe(2);
-    run(w, 0.6);
+    run(w, 0.4);
     expect(w.kills).toBe(3);
   });
 });

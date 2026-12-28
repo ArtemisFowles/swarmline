@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, smelts plates, makes ammo, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -40,6 +40,7 @@
 
 <aside id="side">
   <canvas id="mini" width="192" height="192" aria-label="Minimap. Click to move the camera"></canvas>
+  <div id="s-stock"></div>
 </aside>
 
 <footer id="dock">
@@ -49,7 +50,7 @@
     <div id="p-actions">
       <button id="cancel-drone">Cancel a drone</button>
       <span id="holds" role="group" aria-label="What it takes">
-        <button id="holds-blue">Blue</button><button id="holds-red">Red</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button>
+        <button id="holds-blue">Blue</button><button id="holds-red">Red</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button><button id="holds-screw">Screws</button><button id="holds-flux">Flux</button><button id="holds-sprocket">Sprockets</button><button id="holds-coil">Coils</button><button id="holds-shell">Shells</button><button id="holds-chem">Chemicals</button><button id="holds-cell">Power cells</button>
         <kbd id="holds-tab">Tab</kbd>
       </span>
       <button id="remove-line">Remove whole line</button>
@@ -60,23 +61,47 @@
     </div>
   </div>
   <div id="build">
-    <button id="idle"><b>Idle drones</b><span id="idle-n"></span><kbd>F</kbd></button>
-    <button id="all"><b>All drones</b><span>select</span><kbd>G</kbd></button>
-    <button id="drone"><b>Build drone</b><span id="drone-n"></span><kbd>B</kbd></button>
-    <button id="auto"><b>Auto-load</b><span id="auto-n"></span><kbd>R</kbd></button>
-    <button id="mend"><b>Auto-repair</b><span id="mend-n"></span><kbd>V</kbd></button>
-    <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
-    <button data-build="bay"><b>Drone bay</b><span></span><kbd>2</kbd></button>
-    <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
-    <button data-build="heavy"><b>Heavy turret</b><span></span><kbd>4</kbd></button>
-    <button id="belt"><b>Belt</b><span>1 blue a tile</span><kbd>5</kbd></button>
-    <button id="shield"><b>Shield wall</b><span>5 blue a pylon</span><kbd>6</kbd></button>
-    <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
-    <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
-    <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
-    <button id="tree-open"><b>Research</b><span id="tree-n"></span><kbd>T</kbd></button>
-    <button id="remove"><b>Remove</b><span>drag an area</span><kbd>X</kbd></button>
-    <button id="help-open"><b>Controls</b><span>and new map</span><kbd>H</kbd></button>
+    <div id="tabs">
+      <div role="tablist" aria-label="Build menu">
+        <button role="tab" data-tab="drones">Drones <span id="idle-n"></span></button>
+        <button role="tab" data-tab="defense">Defense</button>
+        <button role="tab" data-tab="production">Production</button>
+        <button role="tab" data-tab="belts">Belts and storage</button>
+      </div>
+      <button id="remove">Remove<kbd>X</kbd></button>
+      <button id="tree-open">Research <span id="tree-n"></span><kbd>T</kbd></button>
+      <button id="help-open">Controls<kbd>H</kbd></button>
+    </div>
+    <div class="group" role="tabpanel" data-group="drones">
+      <button id="idle"><b>Idle drones</b><span>select</span><kbd>F</kbd></button>
+      <button id="all"><b>All drones</b><span>select</span><kbd>G</kbd></button>
+      <button id="drone"><b>Build drone</b><span id="drone-n"></span><kbd>B</kbd></button>
+      <button data-build="bay"><b>Drone bay</b><span></span><kbd>2</kbd></button>
+      <button id="auto"><b>Auto-load</b><span id="auto-n"></span><kbd>R</kbd></button>
+      <button id="mend"><b>Auto-repair</b><span id="mend-n"></span><kbd>V</kbd></button>
+    </div>
+    <div class="group" role="tabpanel" data-group="defense" hidden>
+      <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
+      <button data-build="heavy"><b>Heavy turret</b><span></span><kbd>4</kbd></button>
+      <button id="shield"><b>Shield wall</b><span>5 blue a pylon</span><kbd>6</kbd></button>
+      <button data-build="mortar"><b>Mortar</b><span></span><kbd>Z</kbd></button>
+      <button data-build="beacon"><b>Marking beacon</b><span></span><kbd>Z</kbd></button>
+      <button data-build="flame"><b>Flamethrower</b><span></span><kbd>Z</kbd></button>
+      <button data-build="venom"><b>Venom turret</b><span></span><kbd>Z</kbd></button>
+      <button data-build="frost"><b>Cryo turret</b><span></span><kbd>Z</kbd></button>
+      <button data-build="arc"><b>Tesla coil</b><span></span><kbd>Z</kbd></button>
+      <button data-build="laser"><b>Laser</b><span></span><kbd>Z</kbd></button>
+    </div>
+    <div class="group" role="tabpanel" data-group="production" hidden>
+      <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
+      <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
+      <button data-build="assembler"><b>Assembler</b><span></span><kbd>0</kbd></button>
+      <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
+    </div>
+    <div class="group" role="tabpanel" data-group="belts" hidden>
+      <button id="belt"><b>Belt</b><span>1 blue a tile</span><kbd>5</kbd></button>
+      <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
+    </div>
   </div>
 </footer>
 

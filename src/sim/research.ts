@@ -1,11 +1,11 @@
-import { BELT, BUILDINGS, DRONE, TICKS_PER_SECOND, type Amounts, type Res } from './data';
+import { BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
 import type { Building, World } from './world';
 
 // Research. Labs eat items and turn them into points, which are not a physical thing: they are simply
 // spent on upgrades. Higher tiers open once the labs have studied enough of a better item.
 
 /** What one item is worth. A plate is two blue ore, and makes two ammo. */
-export const LAB = { secondsPerItem: 1, buffer: 20, points: { blue: 1, red: 5, plate: 4, ammo: 4 } satisfies Amounts };
+export const LAB = { secondsPerItem: 1, buffer: 20, points: { blue: 1, red: 5, plate: 4, ammo: 4, screw: 1, flux: 4, sprocket: 7, coil: 8, shell: 6, chem: 3, cell: 12 } satisfies Amounts };
 
 export type Tier = 1 | 2 | 3;
 /** What has to be studied to open a tier. */
@@ -21,10 +21,11 @@ export interface Bonus {
   belt: number; craft: number;
   shots: number; rate: number; damage: number; range: number;
   shield: number; repair: number; mend: number;
+  blast: number; toxic: number;
 }
-const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, craft: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0 };
+const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, craft: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1 };
 
-export interface Upgrade { id: string; name: string; text: string; tier: Tier; gives: Partial<Bonus> }
+export interface Upgrade { id: string; name: string; text: string; tier: Tier; gives: Partial<Bonus>; unlocks?: SpecialTurret }
 /** Each branch is worked through from left to right. A later upgrade replaces an earlier one of the same kind. */
 export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
   { name: 'Drones', upgrades: [
@@ -34,18 +35,33 @@ export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
   ] },
   { name: 'Industry', upgrades: [
     { id: 'belts1', name: 'Fast belts', text: 'Belts carry 50% more', tier: 1, gives: { belt: 1.5 } },
-    { id: 'furnaces', name: 'Hot furnaces', text: 'Smelters and factories run 50% faster', tier: 2, gives: { craft: 1.5 } },
+    { id: 'furnaces', name: 'Hot furnaces', text: 'Every machine runs 50% faster', tier: 2, gives: { craft: 1.5 } },
     { id: 'belts2', name: 'Express belts', text: 'Belts carry twice as much as at first', tier: 3, gives: { belt: 2 } },
   ] },
   { name: 'Loading', upgrades: [
     { id: 'magazines', name: 'Bigger magazines', text: 'Turrets hold 50% more shots', tier: 1, gives: { shots: 1.5 } },
-    { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire about 50% faster', tier: 2, gives: { rate: 1.5 } },
+    { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire 50% faster', tier: 2, gives: { rate: 1.5 } },
     { id: 'drums', name: 'Drum magazines', text: 'Turrets hold twice as many shots as at first', tier: 3, gives: { shots: 2 } },
   ] },
   { name: 'Firepower', upgrades: [
     { id: 'damage1', name: 'Heavy rounds', text: 'Every shot does 25% more damage', tier: 1, gives: { damage: 1.25 } },
     { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', tier: 2, gives: { range: 2 } },
     { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage than at first', tier: 3, gives: { damage: 1.6 } },
+  ] },
+  { name: 'Siege', upgrades: [
+    { id: 'mortar', name: 'Mortar', text: 'New turret: shells that hit a whole area', tier: 1, gives: {}, unlocks: 'mortar' },
+    { id: 'blast', name: 'Bigger blasts', text: 'Shells hit a 40% wider area', tier: 2, gives: { blast: 1.4 } },
+    { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', tier: 3, gives: {}, unlocks: 'beacon' },
+  ] },
+  { name: 'Chemistry', upgrades: [
+    { id: 'flame', name: 'Flamethrower', text: 'New turret: sets the swarm and the ground on fire', tier: 1, gives: {}, unlocks: 'flame' },
+    { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', tier: 2, gives: {}, unlocks: 'venom' },
+    { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', tier: 3, gives: { toxic: 1.5 } },
+  ] },
+  { name: 'Energy', upgrades: [
+    { id: 'frost', name: 'Cryo turret', text: 'New turret: slows everything around it', tier: 1, gives: {}, unlocks: 'frost' },
+    { id: 'arc', name: 'Tesla coil', text: 'New turret: chain lightning', tier: 2, gives: {}, unlocks: 'arc' },
+    { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', tier: 3, gives: {}, unlocks: 'laser' },
   ] },
   { name: 'Shields and repair', upgrades: [
     { id: 'shield', name: 'Hardened shields', text: 'Shield pylons take a third less damage', tier: 1, gives: { shield: 2 / 3 } },
@@ -54,6 +70,22 @@ export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
   ] },
 ];
 export const UPGRADES = BRANCHES.flatMap((b) => b.upgrades);
+
+/** Whether a type of building can be built yet. */
+export const unlocked = (w: World, type: BuildingType) => UPGRADES.every((u) => u.unlocks !== type || w.research.includes(u.id));
+
+/** What a machine is making, or undefined if the building is not a machine. */
+export function recipeOf(b: { type: BuildingType; holds: Res }): Recipe | undefined {
+  const makes = BUILDINGS[b.type].makes;
+  return makes && RECIPES[makes.includes(b.holds) ? b.holds : makes[0]];
+}
+/** What a depot, lab or machine can be set to. Only the basic items are offered until something else is being made. */
+export function options(w: World, type: BuildingType): Res[] {
+  const { makes, lab } = BUILDINGS[type];
+  if (makes) return makes.length > 1 ? makes : [];
+  if (type !== 'depot' && !lab) return [];
+  return w.buildings.some((b) => b.type === 'assembler' || !BASIC.includes(recipeOf(b)?.to ?? 'blue')) ? RESOURCES : BASIC;
+}
 
 const known = new WeakMap<string[], { count: number; bonus: Bonus }>();
 /** What all finished research adds up to. */
@@ -78,25 +110,26 @@ export function blocked(w: World, u: Upgrade): 'done' | 'tier' | 'earlier' | 'po
   return w.points < TIERS[u.tier].cost ? 'points' : null;
 }
 
-// ---- Figures that research changes. Anything timed is a whole number of ticks, so these are what really happens. ----
+// ---- Figures that research changes. Crafting takes a whole number of ticks, so these are what really happens. ----
 
-const ticks = (seconds: number) => Math.max(1, Math.round(seconds * TICKS_PER_SECOND));
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
-export const craftTicks = (w: World, b: Building) => ticks(BUILDINGS[b.type].recipe!.seconds / bonus(w).craft);
-export const shotTicks = (w: World, b: Building) => ticks(1 / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate));
+export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / bonus(w).craft));
+/** Not always whole: turrets carry the rest over to the next shot. */
+export const shotTicks = (w: World, b: Building) => TICKS_PER_SECOND / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate);
 export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * bonus(w).shots);
 export const reach = (w: World, type: Building['type']) => BUILDINGS[type].turret!.range + bonus(w).range;
 
+export interface Rates { uses: { res: Res; perSecond: number }[]; makes: { res: Res | 'points'; perSecond: number } | null }
 /** What a building uses and makes per second when it never has to wait. For planning. */
-export function rates(w: World, b: Building): { uses: { res: Res; perSecond: number } | null; makes: { res: Res | 'points'; perSecond: number } | null } {
-  const { recipe, turret, lab } = BUILDINGS[b.type];
+export function rates(w: World, b: Building): Rates {
+  const { turret, lab } = BUILDINGS[b.type], recipe = recipeOf(b);
   if (recipe) {
     const per = TICKS_PER_SECOND / craftTicks(w, b);
-    return { uses: { res: recipe.from, perSecond: recipe.fromCount * per }, makes: { res: recipe.to, perSecond: recipe.toCount * per } };
+    return { uses: recipe.needs.map(([res, n]) => ({ res, perSecond: n * per })), makes: { res: recipe.to, perSecond: recipe.toCount * per } };
   }
-  if (lab) return { uses: { res: b.holds, perSecond: 1 / LAB.secondsPerItem }, makes: { res: 'points', perSecond: LAB.points[b.holds] / LAB.secondsPerItem } };
-  if (turret) return { uses: { res: b.good > 0 || !b.ammo ? 'ammo' : 'blue', perSecond: TICKS_PER_SECOND / shotTicks(w, b) / turret.shotsPerOre }, makes: null };
-  return { uses: null, makes: null };
+  if (lab) return { uses: [{ res: b.holds, perSecond: 1 / LAB.secondsPerItem }], makes: { res: 'points', perSecond: LAB.points[b.holds] / LAB.secondsPerItem } };
+  if (turret) return { uses: [{ res: turret.kind === 'gun' && b.ammo && !b.good ? 'blue' : turret.feeds[0], perSecond: TICKS_PER_SECOND / shotTicks(w, b) / turret.shotsPerOre }], makes: null };
+  return { uses: [], makes: null };
 }
 /** Items per second on a full belt. */
 export const beltRate = (w: World) => (BELT.speed * bonus(w).belt) / BELT.gap;

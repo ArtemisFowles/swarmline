@@ -45,8 +45,7 @@ export interface Building {
   delivered: Amounts;
   done: boolean;
   ore: Amounts;
-  /** Depot only: the one ore it accepts. */
-  /** Depot: the item it stores. Lab: the item it is fed. */
+  /** Depot: the item it stores. Lab: the item it is fed. Machine: the item it makes (see recipeOf). */
   holds: Res;
   /** Drones waiting to be built (Core only). */
   queue: number;
@@ -94,6 +93,11 @@ export interface Enemy {
   timer: number;
   /** The turret it is going after, once provoked. */
   target?: number;
+  /** Ticks left on fire, poisoned, chilled and marked. */
+  burn?: number;
+  poison?: number;
+  chill?: number;
+  mark?: number;
 }
 
 export interface World {
@@ -119,6 +123,9 @@ export interface World {
   /** Drones keep turrets loaded without being told. */
   autoLoad: boolean;
   enemies: Enemy[];
+  /** Mortar shells in the air, following their target until it dies, and patches of burning ground. */
+  shells: { x: number; y: number; to: number; turret: number; left: number }[];
+  fires: { x: number; y: number; left: number }[];
   /** Waves launched so far, waves fully beaten, and the tick when the next one arrives. */
   wave: number;
   cleared: number;
@@ -144,7 +151,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 6;
+export const WORLD_VERSION = 7;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -168,12 +175,12 @@ export function makeBuilding(id: number, type: BuildingType, x: number, y: numbe
 const freshBelts = () => ({ belts: [] as Belt[], beltRev: 0, belted: 0, autoLoad: true });
 
 const freshThreat = (tick: number) => ({
-  enemies: [] as Enemy[], wave: 0, cleared: 0, nextWave: tick + WAVES.firstSeconds * TICKS_PER_SECOND, kills: 0, lost: false,
+  enemies: [] as Enemy[], shells: [] as World['shells'], fires: [] as World['fires'], wave: 0, cleared: 0, nextWave: tick + WAVES.firstSeconds * TICKS_PER_SECOND, kills: 0, lost: false,
 });
 
-/** Brings a saved game up to date, or returns null if it cannot be used. */
 const freshResearch = () => ({ points: 0, studied: amounts(), research: [] as string[], autoRepair: true });
 
+/** Brings a saved game up to date, or returns null if it cannot be used. */
 export function migrate(saved: any): World | null {
   if (saved?.version === 1) {
     // Version 1 had no enemies and only blue ore. Keep the base, add red patches,
@@ -194,7 +201,7 @@ export function migrate(saved: any): World | null {
     // Version 2 had no belts, one goal fewer, and turrets that held more.
     return migrate({
       ...saved, ...freshBelts(), version: 3, objective: saved.objective + (saved.objective >= 6 ? 1 : 0),
-      buildings: saved.buildings.map((b: Building) => ({ ...b, ammo: Math.min(b.ammo, BUILDINGS[b.type].turret?.maxShots ?? 0) })),
+      buildings: saved.buildings.map((b: Building) => ({ ...b, ammo: Math.min(b.ammo, b.type === 'heavy' ? 12 : b.type === 'turret' ? 32 : 0) })),
     });
   }
   if (saved?.version === 3) {
@@ -211,7 +218,18 @@ export function migrate(saved: any): World | null {
   }
   if (saved?.version === 5) {
     // Version 5 had no research, no repairs, and one goal fewer.
-    return { ...saved, ...freshResearch(), version: WORLD_VERSION, objective: saved.objective + (saved.objective >= 11 ? 1 : 0) };
+    return migrate({ ...saved, ...freshResearch(), version: 6, objective: saved.objective + (saved.objective >= 11 ? 1 : 0) });
+  }
+  if (saved?.version === 6) {
+    // Version 6 had four kinds of items, guns with fewer and heavier shots, and one goal fewer.
+    const shots: Partial<Record<BuildingType, number>> = { turret: 2, heavy: 4 };
+    return {
+      ...saved, version: WORLD_VERSION, shells: [], fires: [], mined: amounts(saved.mined), studied: amounts(saved.studied),
+      objective: saved.objective + (saved.objective >= 12 ? 1 : 0),
+      buildings: saved.buildings.map((b: Building) => ({
+        ...b, ore: amounts(b.ore), delivered: amounts(b.delivered), ammo: b.ammo * (shots[b.type] ?? 1), good: b.good * (shots[b.type] ?? 1),
+      })),
+    };
   }
   return saved?.version === WORLD_VERSION ? saved : null;
 }

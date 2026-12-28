@@ -1,6 +1,7 @@
 import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
-import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type BuildingType } from './sim/data';
+import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type BuildingType, type SpecialTurret } from './sim/data';
+import { UPGRADES } from './sim/research';
 import { OBJECTIVES } from './sim/objectives';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { createWorld, migrate, type World } from './sim/world';
@@ -73,6 +74,12 @@ function onKey(k: string) {
   if (k === '8') input.startPlacing('factory');
   if (k === 'tab') input.flipDepot();
   if (k === '9') input.startPlacing('lab');
+  if (k === '0') input.startPlacing('assembler');
+  if (k === 'z') {
+    const have = UPGRADES.flatMap((u) => (u.unlocks && world.research.includes(u.id) ? [u.unlocks] : []));
+    if (have.length) input.startPlacing(have[(have.indexOf(input.ghost?.type as SpecialTurret) + 1) % have.length]);
+    else hud.toast('Research unlocks special turrets');
+  }
   if (k === 't') openResearch();
   if (k === 'v') toggleRepair();
   if (k === 'r') toggleAuto();
@@ -132,6 +139,8 @@ $('end-same').onclick = () => { start(createWorld(world.seed)); setSpeed(1); sav
 $('end-new').onclick = () => { start(createWorld(newSeed())); setSpeed(1); save(); };
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });
+
+document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => { b.onclick = () => { hud.tab = b.dataset.tab!; }; });
 
 const mini = $<HTMLCanvasElement>('mini');
 const jump = (e: PointerEvent) => {

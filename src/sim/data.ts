@@ -5,14 +5,19 @@ export const MAP_SIZE = 64;
 
 /**
  * Blue ore is common and pays for everything. Red ore is rare and goes into higher-level buildings.
- * Plates and ammo are made by machines.
+ * Everything else is made by machines. See RECIPES.
  */
-export type Res = 'blue' | 'red' | 'plate' | 'ammo';
-export const RESOURCES: Res[] = ['blue', 'red', 'plate', 'ammo'];
-export const RES_NAMES: Record<Res, string> = { blue: 'Blue', red: 'Red', plate: 'Plate', ammo: 'Ammo' };
+export type Res = 'blue' | 'red' | 'plate' | 'ammo' | 'screw' | 'flux' | 'sprocket' | 'coil' | 'shell' | 'chem' | 'cell';
+export const RESOURCES: Res[] = ['blue', 'red', 'plate', 'ammo', 'screw', 'flux', 'sprocket', 'coil', 'shell', 'chem', 'cell'];
+/** Shown from the start. The others appear once there is a use for them. */
+export const BASIC: Res[] = ['blue', 'red', 'plate', 'ammo'];
+export const RES_NAMES: Record<Res, string> = {
+  blue: 'Blue', red: 'Red', plate: 'Plate', ammo: 'Ammo', screw: 'Screw', flux: 'Flux', sprocket: 'Sprocket', coil: 'Coil', shell: 'Shell', chem: 'Chemical', cell: 'Power cell',
+};
 export type Amounts = Record<Res, number>;
+const each = (n: number) => Object.fromEntries(RESOURCES.map((r) => [r, n])) as Amounts;
 /** Fills in zero for everything not listed. */
-export const amounts = (a: Partial<Amounts> = {}): Amounts => ({ blue: 0, red: 0, plate: 0, ammo: 0, ...a });
+export const amounts = (a: Partial<Amounts> = {}): Amounts => ({ ...each(0), ...a });
 
 export const DRONE = {
   speed: 3, // tiles per second
@@ -23,23 +28,40 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab';
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | SpecialTurret;
+/** Turrets that have to be researched. */
+export type SpecialTurret = 'mortar' | 'flame' | 'venom' | 'frost' | 'arc' | 'laser' | 'beacon';
 
 export interface TurretDef {
+  /** What it does when it fires. See stepTurret. */
+  kind: 'gun' | SpecialTurret;
+  /** Items it can be loaded with, best first. */
+  feeds: Res[];
   range: number; // tiles
   damage: number;
   shotsPerSecond: number;
-  shotsPerOre: number; // per blue ore or per ammo
+  shotsPerOre: number; // per item loaded
   maxShots: number;
 }
 
 export interface Recipe {
-  from: Res;
-  fromCount: number;
+  needs: [Res, number][];
   to: Res;
   toCount: number;
   seconds: number;
 }
+/** Everything that can be made. Which machine makes what is set by `makes` in BUILDINGS. */
+export const RECIPES: Partial<Record<Res, Recipe>> = {
+  plate: { needs: [['blue', 2]], to: 'plate', toCount: 1, seconds: 2 },
+  screw: { needs: [['blue', 1]], to: 'screw', toCount: 2, seconds: 2 },
+  flux: { needs: [['red', 1]], to: 'flux', toCount: 2, seconds: 2 },
+  ammo: { needs: [['plate', 1]], to: 'ammo', toCount: 2, seconds: 2 },
+  sprocket: { needs: [['plate', 1], ['screw', 1]], to: 'sprocket', toCount: 1, seconds: 2 },
+  coil: { needs: [['flux', 1], ['screw', 1]], to: 'coil', toCount: 1, seconds: 2 },
+  shell: { needs: [['plate', 1], ['sprocket', 1]], to: 'shell', toCount: 2, seconds: 2 },
+  chem: { needs: [['flux', 1], ['blue', 1]], to: 'chem', toCount: 3, seconds: 2 },
+  cell: { needs: [['coil', 1], ['sprocket', 1]], to: 'cell', toCount: 2, seconds: 2 },
+};
 
 export interface BuildingDef {
   name: string;
@@ -54,36 +76,60 @@ export interface BuildingDef {
   buildable: boolean;
   blurb: string;
   turret?: TurretDef;
-  recipe?: Recipe;
+  /** A machine: what it can be set to make. The first is what it starts with. */
+  makes?: Res[];
   /** Eats items for research points. */
   lab?: boolean;
 }
 
 const NONE = amounts();
+/** Machines keep a little of everything they work with. */
+const BUFFER = each(20);
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
-  core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { blue: 150, red: 50, plate: 50, ammo: 50 }, droneCap: 4, hp: 600, buildable: false,
+  core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { ...each(50), blue: 150 }, droneCap: 4, hp: 600, buildable: false,
     blurb: 'Builds drones, using only the blue ore stored here.' },
-  depot: { name: 'Depot', w: 2, h: 2, cost: amounts({ blue: 30 }), storage: { blue: 100, red: 100, plate: 100, ammo: 100 }, droneCap: 0, hp: 160, buildable: true,
+  depot: { name: 'Depot', w: 2, h: 2, cost: amounts({ blue: 30 }), storage: each(100), droneCap: 0, hp: 160, buildable: true,
     blurb: 'Holds 100 of one item. You can change which at any time.' },
   bay: { name: 'Drone bay', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: NONE, droneCap: 4, hp: 160, buildable: true,
     blurb: 'Raises the drone limit by 4.' },
   turret: { name: 'Turret', w: 1, h: 1, cost: amounts({ blue: 25 }), storage: NONE, droneCap: 0, hp: 140, buildable: true,
     blurb: 'Fires fast and holds little, so keep blue ore coming. The swarm goes for turrets first.',
-    turret: { range: 8, damage: 5, shotsPerSecond: 6, shotsPerOre: 4, maxShots: 32 } },
+    turret: { kind: 'gun', feeds: ['ammo', 'blue'], range: 8, damage: 3, shotsPerSecond: 12, shotsPerOre: 8, maxShots: 64 } },
   heavy: { name: 'Heavy turret', w: 2, h: 2, cost: amounts({ blue: 50, red: 30 }), storage: NONE, droneCap: 0, hp: 320, buildable: true,
-    blurb: 'Kills with one shot, from farther away. Uses more blue ore.',
-    turret: { range: 11, damage: 30, shotsPerSecond: 2, shotsPerOre: 1, maxShots: 12 } },
+    blurb: 'Hits three times as hard as a turret, from farther away.',
+    turret: { kind: 'gun', feeds: ['ammo', 'blue'], range: 11, damage: 10, shotsPerSecond: 6, shotsPerOre: 5, maxShots: 50 } },
   pylon: { name: 'Shield pylon', w: 1, h: 1, cost: amounts({ blue: 5 }), storage: NONE, droneCap: 0, hp: 350, buildable: true,
     blurb: 'Holds up a shield to the pylons it is linked with. Hits on the shield drain both.' },
-  smelter: { name: 'Smelter', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: amounts({ blue: 12, plate: 12 }), droneCap: 0, hp: 200, buildable: true,
-    blurb: 'Turns 2 blue ore into a plate.',
-    recipe: { from: 'blue', fromCount: 2, to: 'plate', toCount: 1, seconds: 2 } },
-  factory: { name: 'Ammo factory', w: 3, h: 2, cost: amounts({ blue: 50, red: 20 }), storage: amounts({ plate: 12, ammo: 24 }), droneCap: 0, hp: 240, buildable: true,
-    blurb: 'Turns a plate into 2 ammo. Ammo hits twice as hard as raw ore.',
-    recipe: { from: 'plate', fromCount: 1, to: 'ammo', toCount: 2, seconds: 2 } },
-  lab: { name: 'Research lab', w: 2, h: 2, cost: amounts({ blue: 40, red: 5 }), storage: { blue: 20, red: 20, plate: 20, ammo: 20 }, droneCap: 0, hp: 200, buildable: true,
+  smelter: { name: 'Smelter', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: BUFFER, droneCap: 0, hp: 200, buildable: true,
+    blurb: 'Refines ore. Choose plates or screws from blue, or flux from red.', makes: ['plate', 'screw', 'flux'] },
+  factory: { name: 'Ammo factory', w: 3, h: 2, cost: amounts({ blue: 50, red: 20 }), storage: BUFFER, droneCap: 0, hp: 240, buildable: true,
+    blurb: 'Turns a plate into 2 ammo. Ammo hits twice as hard as raw ore.', makes: ['ammo'] },
+  lab: { name: 'Research lab', w: 2, h: 2, cost: amounts({ blue: 40, red: 5 }), storage: BUFFER, droneCap: 0, hp: 200, buildable: true,
     blurb: 'Eats items and turns them into research points. Choose what to feed it.', lab: true },
+  assembler: { name: 'Assembler', w: 3, h: 3, cost: amounts({ blue: 50, plate: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
+    blurb: 'Combines two items into a better one. Bring both in on one belt or two.', makes: ['sprocket', 'coil', 'shell', 'chem', 'cell'] },
+  mortar: { name: 'Mortar', w: 2, h: 2, cost: amounts({ blue: 50, plate: 15 }), storage: NONE, droneCap: 0, hp: 240, buildable: true,
+    blurb: 'Lobs shells that hurt everything where they land. Cannot hit anything close.',
+    turret: { kind: 'mortar', feeds: ['shell'], range: 14, damage: 20, shotsPerSecond: 0.5, shotsPerOre: 2, maxShots: 12 } },
+  flame: { name: 'Flamethrower', w: 1, h: 1, cost: amounts({ blue: 30, red: 10 }), storage: NONE, droneCap: 0, hp: 200, buildable: true,
+    blurb: 'Short reach. Sets the swarm and the ground on fire. Fire melts ice, and blows up anything poisoned.',
+    turret: { kind: 'flame', feeds: ['chem'], range: 4.5, damage: 2, shotsPerSecond: 5, shotsPerOre: 10, maxShots: 60 } },
+  venom: { name: 'Venom turret', w: 1, h: 1, cost: amounts({ blue: 30, red: 10, plate: 5 }), storage: NONE, droneCap: 0, hp: 140, buildable: true,
+    blurb: 'Poisons slowly but surely. When a poisoned creature dies, the poison jumps to the ones beside it.',
+    turret: { kind: 'venom', feeds: ['chem'], range: 9, damage: 1, shotsPerSecond: 1.25, shotsPerOre: 4, maxShots: 24 } },
+  frost: { name: 'Cryo turret', w: 1, h: 1, cost: amounts({ blue: 40, red: 5 }), storage: NONE, droneCap: 0, hp: 180, buildable: true,
+    blurb: 'Chills everything around it. Chilled creatures walk and bite half as fast, and lightning hits them twice as hard.',
+    turret: { kind: 'frost', feeds: ['coil'], range: 5.5, damage: 1, shotsPerSecond: 1, shotsPerOre: 6, maxShots: 24 } },
+  arc: { name: 'Tesla coil', w: 1, h: 1, cost: amounts({ blue: 40, red: 10, plate: 10 }), storage: NONE, droneCap: 0, hp: 160, buildable: true,
+    blurb: 'Lightning that jumps from one creature to the next. Twice as strong against chilled ones.',
+    turret: { kind: 'arc', feeds: ['coil'], range: 8, damage: 14, shotsPerSecond: 1.25, shotsPerOre: 4, maxShots: 24 } },
+  laser: { name: 'Laser', w: 2, h: 2, cost: amounts({ blue: 60, red: 30, plate: 20 }), storage: NONE, droneCap: 0, hp: 260, buildable: true,
+    blurb: 'A beam that burns through everything in a straight line.',
+    turret: { kind: 'laser', feeds: ['cell'], range: 12, damage: 3, shotsPerSecond: 10, shotsPerOre: 16, maxShots: 96 } },
+  beacon: { name: 'Marking beacon', w: 1, h: 1, cost: amounts({ blue: 40, red: 10, plate: 10 }), storage: NONE, droneCap: 0, hp: 160, buildable: true,
+    blurb: 'Marks everything around it. Marked creatures take 50% more damage from everything.',
+    turret: { kind: 'beacon', feeds: ['cell'], range: 8, damage: 0, shotsPerSecond: 0.5, shotsPerOre: 10, maxShots: 20 } },
 };
 
 /** Multiplies the ore in every tile on the map. */
@@ -96,6 +142,20 @@ export const MINE_SEARCH_RADIUS = 3;
 
 /** Real ammo against raw ore. Damage left over after a kill carries on into the next enemy behind. */
 export const AMMO = { damage: 2, carryRadius: 1.5 };
+
+/** What the special turrets do. Times are in seconds, distances in tiles. */
+export const EFFECTS = {
+  mortar: { flight: 1, blast: 1.6, closest: 3.5 },
+  /** `spread` is half the width of the flame, in radians. Ground keeps burning for `groundSeconds`. */
+  flame: { spread: 0.6, seconds: 3, perSecond: 6, groundSeconds: 3, groundReach: 0.8, groundMost: 60 },
+  venom: { splash: 1, seconds: 7, perSecond: 4.5, jump: 1.5 },
+  chill: { seconds: 2, pace: 0.5 },
+  arc: { jumps: 5, reach: 3, keeps: 0.85, chilled: 2 },
+  mark: { seconds: 3, damage: 1.5 },
+  laser: { width: 0.45 },
+  /** Fire on a poisoned creature uses up the poison in one blast. */
+  toxicBlast: { damage: 20, reach: 1.5 },
+};
 
 /** The farthest apart two linked pylons can be, in tiles, at any angle. */
 export const SHIELD = { maxSpan: 8 };
@@ -149,7 +209,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { turret: 0, heavy: 0, smelter: 6, factory: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60 } satisfies Record<BuildingType, number>,
+  reluctance: { turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, smelter: 6, factory: 6, assembler: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,

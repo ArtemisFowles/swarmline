@@ -196,7 +196,7 @@ describe('splitters', () => {
     expect(beltAt(w, at(20, 12))!.dir).toBe(1);
     expect(beltAt(w, at(20, 10))!.split!.length + 1).toBe(2);
     run(w, 30);
-    expect([up.ammo, down.ammo]).toEqual([32, 32]);
+    expect([up.ammo, down.ammo]).toEqual([64, 64]);
   });
   it('drawing across a running belt keeps it going and adds left and right', () => {
     const w = empty(), { from, to } = line(w), a = add(w, 'depot', 20, 3), b = add(w, 'depot', 20, 17);

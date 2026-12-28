@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, DRONE_REPAIR, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
-import { BRANCHES, LAB, TIERS, UPGRADES, beltRate, blocked, bonus, maxShots, rates } from '../src/sim/research';
+import { BRANCHES, LAB, TIERS, UPGRADES, beltRate, blocked, bonus, maxShots, rates, unlocked } from '../src/sim/research';
 import { command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
@@ -78,7 +78,7 @@ describe('upgrades', () => {
   it('every one changes something, and names are unique', () => {
     expect(new Set(UPGRADES.map((u) => u.id)).size).toBe(BRANCHES.length * 3);
     const w = empty();
-    for (const u of UPGRADES) { const old = JSON.stringify(bonus(w)); w.research.push(u.id); expect(JSON.stringify(bonus(w)), u.id).not.toBe(old); }
+    for (const u of UPGRADES) { const now = () => JSON.stringify([bonus(w), u.unlocks && unlocked(w, u.unlocks)]), old = now(); w.research.push(u.id); expect(now(), u.id).not.toBe(old); }
   });
   it('take effect in the game', () => {
     const test = (research: string[], f: (w: World) => number) => { const w = empty(); w.research = research; return f(w); };
@@ -97,14 +97,14 @@ describe('upgrades', () => {
     expect(ratio(['engines'], mine)).toBeGreaterThan(1.05);
     const smelt = (w: World) => { const s = add(w, 'smelter', 10, 10, { blue: 12 }); run(w, 8.1); return s.ore.plate; };
     expect(ratio(['furnaces'], smelt)).toBeGreaterThanOrEqual(1.25);
-    const shots = (w: World) => { const t = add(w, 'turret', 38, 32); t.ammo = 48; w.enemies.push({ id: 999, x: 42.5, y: 32.5, hp: 1e6, timer: 0 }); run(w, 2); return 48 - t.ammo; };
+    const shots = (w: World) => { const t = add(w, 'turret', 38, 32); t.ammo = 64; w.enemies.push({ id: 999, x: 42.5, y: 32.5, hp: 1e6, timer: 0 }); run(w, 2); return 64 - t.ammo; };
     expect(ratio(['rapid'], shots)).toBeGreaterThan(1.4);
     const hurt = (w: World) => { const t = add(w, 'turret', 38, 32); t.ammo = 5; const e = { id: 999, x: 42.5, y: 32.5, hp: 1e6, timer: 0 }; w.enemies.push(e); run(w, 2); return 1e6 - e.hp; };
     expect(ratio(['damage1'], hurt)).toBeCloseTo(1.25);
     expect(ratio(['damage2'], hurt)).toBeCloseTo(1.6);
     const fill = (w: World) => { const t = add(w, 'turret', 38, 32); w.autoLoad = true; run(w, 40); return t.ammo; };
-    expect(test(['magazines', 'drums'], fill)).toBeGreaterThan(50);
-    expect(test(['magazines'], (w) => maxShots(w, add(w, 'heavy', 5, 5)))).toBe(18);
+    expect(test(['magazines', 'drums'], fill)).toBeGreaterThan(100);
+    expect(test(['magazines'], (w) => maxShots(w, add(w, 'heavy', 5, 5)))).toBe(75);
   });
   it('shown rates match what happens', () => {
     for (const research of [[], ['furnaces', 'rapid', 'belts1']]) {
@@ -113,13 +113,13 @@ describe('upgrades', () => {
       const s = add(w, 'smelter', 10, 10), r = rates(w, s);
       let used = 0, made = 0;
       for (let i = 0; i < 60 * TICKS_PER_SECOND; i++) { s.ore.blue = 12; s.ore.plate = 0; step(w); used += 12 - s.ore.blue; made += s.ore.plate; }
-      expect(Math.abs(used / 60 - r.uses!.perSecond)).toBeLessThan(0.05);
+      expect(Math.abs(used / 60 - r.uses[0].perSecond)).toBeLessThan(0.05);
       expect(Math.abs(made / 60 - r.makes!.perSecond)).toBeLessThan(0.05);
     }
     const w = empty();
     expect([rates(w, add(w, 'smelter', 1, 1)), rates(w, add(w, 'factory', 5, 5))]).toEqual([
-      { uses: { res: 'blue', perSecond: 1 }, makes: { res: 'plate', perSecond: 0.5 } },
-      { uses: { res: 'plate', perSecond: 0.5 }, makes: { res: 'ammo', perSecond: 1 } }]);
+      { uses: [{ res: 'blue', perSecond: 1 }], makes: { res: 'plate', perSecond: 0.5 } },
+      { uses: [{ res: 'plate', perSecond: 0.5 }], makes: { res: 'ammo', perSecond: 1 } }]);
     expect(beltRate(w)).toBe(4);
   });
 });
@@ -154,7 +154,7 @@ describe('repair', () => {
     w.autoLoad = true;
     run(w, 0.5);
     expect(w.drones.some((d) => d.job?.kind === 'repair')).toBe(false);
-    t.ammo = 32;
+    t.ammo = 64;
     run(w, 0.5);
     expect(w.drones.filter((d) => d.job?.kind === 'repair').length).toBe(1);
     run(w, 60);
@@ -178,5 +178,5 @@ it('a version 5 save gets research and repairs', () => {
   Object.assign(old, { version: 5, objective: 11 });
   const m = migrate(old)!;
   run(m, 2);
-  expect(m).toMatchObject({ version: WORLD_VERSION, points: 0, research: [], autoRepair: true, objective: 12 });
+  expect(m).toMatchObject({ version: WORLD_VERSION, points: 0, research: [], autoRepair: true, objective: 13 });
 });

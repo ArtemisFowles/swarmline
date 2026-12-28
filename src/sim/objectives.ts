@@ -1,4 +1,5 @@
 import { WAVES } from './data';
+import { UPGRADES } from './research';
 import type { World } from './world';
 
 export interface Objective {
@@ -37,6 +38,8 @@ export const OBJECTIVES: Objective[] = [
     hint: 'Belt blue ore into a smelter, plates into an ammo factory, and ammo to a depot near your turrets.' },
   { title: 'Research an upgrade', goal: 1, progress: (w) => w.research.length,
     hint: 'Build a research lab, feed it blue ore, then open Research to spend the points.' },
+  { title: 'Build a special turret', goal: 1, progress: (w) => UPGRADES.reduce((n, u) => n + (u.unlocks ? built(w, u.unlocks) : 0), 0),
+    hint: 'Research unlocks them. Each needs its own supplies, made in assemblers from two items at once.' },
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,
     hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once.` },
 ];

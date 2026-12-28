@@ -1,5 +1,5 @@
 import { beltAt } from './belts';
-import { AMMO, BELT, BUILDINGS, ENEMY, REPAIR, SWARM, TICKS_PER_SECOND, WAVES } from './data';
+import { AMMO, BELT, BUILDINGS, EFFECTS, ENEMY, REPAIR, SWARM, TICKS_PER_SECOND, WAVES } from './data';
 import { bonus, reach as turretReach, shotTicks } from './research';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
@@ -161,7 +161,59 @@ function sortByTile(w: World): Crowd {
   return c;
 }
 
+/** Hurts a creature. Returns how much of the damage was used up. */
+function harm(w: World, e: Enemy, damage: number, ev: GameEvent[]): number {
+  if (e.hp <= 0 || damage <= 0) return 0;
+  const more = e.mark ? EFFECTS.mark.damage : 1, dealt = Math.min(e.hp, damage * more);
+  e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
+  if (e.hp > 0) return damage;
+  w.kills++;
+  ev.push({ type: 'killed', x: e.x, y: e.y });
+  if (e.poison) for (const o of around(w, e, EFFECTS.venom.jump)) o.poison = Math.max(o.poison ?? 0, e.poison);
+  return dealt / more;
+}
+const around = (w: World, p: { x: number; y: number }, reach: number) => w.enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= reach);
+
+function ignite(w: World, e: Enemy, ev: GameEvent[]) {
+  e.chill = 0;
+  e.burn = secs(EFFECTS.flame.seconds);
+  if (!e.poison) return;
+  const { damage, reach } = EFFECTS.toxicBlast;
+  e.poison = 0;
+  ev.push({ type: 'blast', x: e.x, y: e.y, reach, kind: 'toxic' });
+  for (const o of around(w, e, reach)) harm(w, o, damage * bonus(w).toxic, ev);
+}
+
+/** Shells in the air, burning ground, and whatever each creature is suffering from. */
+function stepEffects(w: World, ev: GameEvent[]) {
+  for (const s of w.shells) {
+    const e = w.enemies.find((o) => o.id === s.to);
+    if (e) { s.x = e.x; s.y = e.y; }
+    if (--s.left > 0) continue;
+    const reach = EFFECTS.mortar.blast * bonus(w).blast;
+    ev.push({ type: 'blast', x: s.x, y: s.y, reach, kind: 'shell' });
+    const struck = around(w, s, reach);
+    for (const o of struck) harm(w, o, BUILDINGS.mortar.turret!.damage * bonus(w).damage, ev);
+    if (struck[0]) provoke(w, struck[0], s.turret);
+  }
+  if (w.shells.length) w.shells = w.shells.filter((s) => s.left > 0);
+  for (const f of w.fires) {
+    f.left--;
+    for (const e of around(w, f, EFFECTS.flame.groundReach)) ignite(w, e, ev);
+  }
+  if (w.fires.length) w.fires = w.fires.filter((f) => f.left > 0);
+  const toxic = bonus(w).toxic / TICKS_PER_SECOND;
+  for (const e of w.enemies) {
+    if (e.hp <= 0) continue;
+    if (e.burn) { harm(w, e, EFFECTS.flame.perSecond * toxic, ev); e.burn--; }
+    if (e.poison) { harm(w, e, EFFECTS.venom.perSecond * toxic, ev); e.poison--; }
+    if (e.chill) e.chill--;
+    if (e.mark) e.mark--;
+  }
+}
+
 function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
+  const pace = e.chill ? EFFECTS.chill.pace : 1;
   if (e.target !== undefined && !w.buildings.some((b) => b.id === e.target)) e.target = undefined;
   const n = w.size, { owner } = fields(w), tx = Math.floor(e.x), ty = Math.floor(e.y);
   // Something may have been built on top of it. If that is a shield, it can simply step off.
@@ -169,7 +221,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
   const belt = next < 0 && !owner[ty * n + tx] ? beltAt(w, ty * n + tx) : undefined;
   if (belt) {
     // Nothing better in reach than the belt it is standing on.
-    if (++e.timer < secs(ENEMY.biteSeconds)) return;
+    if ((e.timer += pace) < secs(ENEMY.biteSeconds)) return;
     e.timer = 0;
     belt.worn = (belt.worn ?? 0) + ENEMY.damage;
     if (belt.worn >= BELT.hp) {
@@ -192,7 +244,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     const d = shield ? { w: 1, h: 1 } : BUILDINGS[(b as Building).type];
     const nx = Math.max(b.x, Math.min(b.x + d.w, e.x)), ny = Math.max(b.y, Math.min(b.y + d.h, e.y));
     if (Math.hypot(nx - e.x, ny - e.y) < 0.45) {
-      if (++e.timer >= secs(ENEMY.biteSeconds)) {
+      if ((e.timer += pace) >= secs(ENEMY.biteSeconds)) {
         e.timer = 0;
         if (shield) for (const p of pylons(w, shield)) hit(w, p, (ENEMY.damage / 2) * bonus(w).shield, ev);
         else hit(w, b as Building, ENEMY.damage, ev);
@@ -218,7 +270,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
       vy += dist ? (dy / dist) * push : Math.sin(e.id);
     }
   }
-  const v = Math.hypot(vx, vy) || 1, s = ENEMY.speed / TICKS_PER_SECOND / Math.max(1, v);
+  const v = Math.hypot(vx, vy) || 1, s = (ENEMY.speed * pace) / TICKS_PER_SECOND / Math.max(1, v);
   const walk = (x: number, y: number) => {
     if (x < 0 || y < 0 || x >= n || y >= n) return false;
     const to = Math.floor(y) * n + Math.floor(x);
@@ -234,37 +286,106 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
 function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   const t = BUILDINGS[b.type].turret;
   if (!t || !b.done) return;
-  if (b.timer > 0) { b.timer--; return; }
+  // The timer may hold part of a tick, so that any rate of fire comes out right on average.
+  if (b.timer >= 1) { b.timer--; return; }
   if (!b.ammo) return;
-  const c = centre(b);
-  let target: Enemy | undefined, best = turretReach(w, b.type);
+  const c = centre(b), range = turretReach(w, b.type), far = (e: Enemy) => Math.hypot(e.x - c.x, e.y - c.y);
+  let target: Enemy | undefined, best = Infinity;
   for (const e of w.enemies) {
-    const d = Math.hypot(e.x - c.x, e.y - c.y);
-    if (e.hp > 0 && d <= best) { best = d; target = e; }
+    const d = far(e);
+    if (e.hp <= 0 || d > range || (t.kind === 'mortar' && d < EFFECTS.mortar.closest)) continue;
+    // Venom looks for one that is not poisoned yet.
+    const rank = d + (t.kind === 'venom' && e.poison ? 100 : 0);
+    if (rank < best) { best = rank; target = e; }
   }
   if (!target) return;
   b.ammo--;
   const good = b.good > 0;
   if (good) b.good--;
-  b.timer = shotTicks(w, b) - 1;
-  let power = t.damage * bonus(w).damage * (good ? AMMO.damage : 1);
-  ev.push({ type: 'shot', turret: b.id, x: target.x, y: target.y });
-  provoke(w, target, b.id);
-  for (let e: Enemy | undefined = target; e && power > 0;) {
-    const dealt = Math.min(e.hp, power);
-    e.hp -= dealt;
-    power -= dealt;
-    if (e.hp > 0) break;
-    w.kills++;
-    ev.push({ type: 'killed', x: e.x, y: e.y });
-    const at: Enemy = e;
-    e = good ? w.enemies.find((o) => o.hp > 0 && Math.hypot(o.x - at.x, o.y - at.y) < AMMO.carryRadius) : undefined;
+  b.timer += shotTicks(w, b) - 1;
+  const damage = t.damage * bonus(w).damage;
+  if (t.kind !== 'mortar') provoke(w, target, b.id);
+  const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y };
+  ev.push(shot);
+
+  switch (t.kind) {
+    case 'gun': {
+      let power = damage * (good ? AMMO.damage : 1);
+      for (let e: Enemy | undefined = target; e && power > 1e-6;) {
+        power -= harm(w, e, power, ev);
+        if (e.hp > 0) break;
+        const at: Enemy = e;
+        e = good ? w.enemies.find((o) => o.hp > 0 && Math.hypot(o.x - at.x, o.y - at.y) < AMMO.carryRadius) : undefined;
+      }
+      break;
+    }
+    case 'mortar':
+      w.shells.push({ x: target.x, y: target.y, to: target.id, turret: b.id, left: secs(EFFECTS.mortar.flight) });
+      break;
+    case 'flame': {
+      const f = EFFECTS.flame, aim = Math.atan2(target.y - c.y, target.x - c.x);
+      for (const e of around(w, c, range)) {
+        const off = Math.atan2(e.y - c.y, e.x - c.x) - aim;
+        if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) > f.spread) continue;
+        harm(w, e, damage, ev);
+        if (e.hp > 0) ignite(w, e, ev);
+      }
+      const lit = w.fires.find((o) => Math.hypot(o.x - shot.x, o.y - shot.y) < f.groundReach);
+      if (lit) lit.left = secs(f.groundSeconds);
+      else if (w.fires.length < f.groundMost) w.fires.push({ x: shot.x, y: shot.y, left: secs(f.groundSeconds) });
+      break;
+    }
+    case 'venom':
+      for (const e of around(w, target, EFFECTS.venom.splash)) {
+        e.poison = secs(EFFECTS.venom.seconds);
+        harm(w, e, damage, ev);
+      }
+      break;
+    case 'frost':
+      for (const e of around(w, c, range)) {
+        e.chill = secs(EFFECTS.chill.seconds);
+        e.burn = 0;
+        harm(w, e, damage, ev);
+      }
+      break;
+    case 'beacon':
+      for (const e of around(w, c, range)) e.mark = secs(EFFECTS.mark.seconds);
+      break;
+    case 'arc': {
+      const a = EFFECTS.arc, struck = new Set<Enemy>();
+      shot.hits = [];
+      let power = damage;
+      for (let e: Enemy | undefined = target; e && struck.size <= a.jumps; power *= a.keeps) {
+        const at: Enemy = e;
+        struck.add(at);
+        shot.hits.push({ x: at.x, y: at.y });
+        harm(w, at, power * (at.chill ? a.chilled : 1), ev);
+        e = undefined;
+        let near = a.reach;
+        for (const o of w.enemies) {
+          const d = Math.hypot(o.x - at.x, o.y - at.y);
+          if (o.hp > 0 && !struck.has(o) && d <= near) { near = d; e = o; }
+        }
+      }
+      break;
+    }
+    case 'laser': {
+      const d = far(target) || 1, dx = (target.x - c.x) / d, dy = (target.y - c.y) / d;
+      for (const e of around(w, c, range)) {
+        const along = (e.x - c.x) * dx + (e.y - c.y) * dy, off = Math.abs((e.x - c.x) * dy - (e.y - c.y) * dx);
+        if (along > 0 && off <= EFFECTS.laser.width) harm(w, e, damage, ev);
+      }
+      shot.x = c.x + dx * range;
+      shot.y = c.y + dy * range;
+      break;
+    }
   }
 }
 
 export function stepCombat(w: World, ev: GameEvent[]) {
   if (w.tick >= w.nextWave) launchWave(w, ev);
   for (const b of w.buildings) stepTurret(w, b, ev);
+  stepEffects(w, ev);
   w.enemies = w.enemies.filter((e) => e.hp > 0);
   const crowd = sortByTile(w);
   for (const e of w.enemies) {
