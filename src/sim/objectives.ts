@@ -33,6 +33,8 @@ export const OBJECTIVES: Objective[] = [
     hint: 'You can only run 4 drones without one.' },
   { title: 'Run 8 drones', goal: 8, progress: (w) => w.drones.length,
     hint: 'Core short on ore? Run a belt from a depot to it.' },
+  { title: 'Make 20 ammo', goal: 20, progress: (w) => w.made,
+    hint: 'Belt blue ore into a smelter, plates into an ammo factory, and ammo to a depot near your turrets.' },
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,
     hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once.` },
 ];

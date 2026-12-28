@@ -1,0 +1,266 @@
+import { describe, expect, it } from 'vitest';
+import { BUILDINGS, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
+import { canPlace, command, getCore, step } from '../src/sim/sim';
+import { openings } from '../src/sim/belts';
+import { isUp, planShield, shields } from '../src/sim/shields';
+import { createWorld, makeBuilding, type World } from '../src/sim/world';
+import { Trace } from '../src/view/trace';
+
+const N = 64, at = (x: number, y: number) => y * N + x;
+const run = (w: World, seconds: number) => { for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) step(w); };
+function empty(): World {
+  const w = createWorld(1);
+  w.rocks.fill(0); w.ore.fill(0); w.oreMax.fill(0); w.red.fill(0);
+  w.nextWave = 1e9;
+  w.autoLoad = false;
+  getCore(w).ore = amounts({ blue: 150 });
+  return w;
+}
+function add(w: World, type: BuildingType, x: number, y: number, ore: Partial<Amounts> = {}, holds: Res = 'blue') {
+  const b = makeBuilding(w.nextId++, type, x, y);
+  Object.assign(b, { done: true, holds, ore: amounts(ore) });
+  w.buildings.push(b);
+  return b;
+}
+function lay(w: World, ...points: [number, number][]) {
+  const t = new Trace(w, at(...points[0]));
+  points.slice(1).forEach((p) => t.to(at(...p)));
+  return command(w, { type: 'lay-belt', belts: t.belts() });
+}
+const bug = (w: World, x: number, y: number, hp = 1e6) => { w.enemies.push({ id: w.nextId++, x, y, hp, timer: 0 }); return w.enemies.at(-1)!; };
+const order = (w: World, drones: number[], id: number) => command(w, { type: 'order', drones, target: { kind: 'building', id } });
+
+describe('machines', () => {
+  it('follow their recipe exactly and stop when the output is full', () => {
+    const w = empty(), s = add(w, 'smelter', 10, 10, { blue: 9 });
+    run(w, 2.05);
+    expect(s.ore).toEqual(amounts({ blue: 5, plate: 1 }));
+    run(w, 20);
+    expect(s.ore).toEqual(amounts({ blue: 1, plate: 4 }));
+    const f = add(w, 'factory', 20, 10, { plate: 12, ammo: 20 });
+    run(w, 30);
+    expect(f.ore).toEqual(amounts({ plate: 10, ammo: 24 }));
+    expect(w.made).toBe(4);
+  });
+  it('a full belt line turns ore in the ground into loaded turrets', () => {
+    const w = empty();
+    for (let x = 4; x < 12; x++) for (let y = 9; y < 12; y++) w.ore[at(x, y)] = w.oreMax[at(x, y)] = 50;
+    const s = add(w, 'smelter', 16, 10), f = add(w, 'factory', 22, 10), d = add(w, 'depot', 30, 10, {}, 'ammo'), t = add(w, 'turret', 38, 10);
+    lay(w, [4, 10], [16, 10]);
+    lay(w, [17, 10], [22, 10]);
+    lay(w, [24, 10], [30, 10]);
+    lay(w, [31, 10], [38, 10]);
+    run(w, 90);
+    expect(t.good).toBe(BUILDINGS.turret.turret!.maxShots);
+    expect(d.ore.ammo).toBeGreaterThan(20);
+    expect(d.ore.blue + d.ore.plate).toBe(0);
+    // Nothing raw leaks past a machine.
+    expect(w.belts.filter((b) => b.tile % N > 24).every((b) => b.items.every((i) => i.res === 'ammo'))).toBe(true);
+    expect(s.ore.plate + f.ore.ammo).toBeLessThanOrEqual(36);
+  });
+  it('drones can run the whole chain without belts', () => {
+    const w = empty(), s = add(w, 'smelter', 36, 30), f = add(w, 'factory', 36, 34);
+    order(w, [w.drones[0].id], s.id);
+    order(w, [w.drones[1].id], f.id);
+    run(w, 90);
+    expect(w.made).toBeGreaterThan(10);
+  });
+  it('miners never drop ore into a machine by accident', () => {
+    const w = empty(), s = add(w, 'smelter', 40, 31);
+    getCore(w).ore.blue = 0;
+    for (let x = 43; x < 46; x++) w.ore[at(x, 32)] = w.oreMax[at(x, 32)] = 50;
+    command(w, { type: 'order', drones: w.drones.map((d) => d.id), target: { kind: 'ore', tile: at(44, 32) } });
+    run(w, 40);
+    expect(s.ore.blue).toBe(0);
+    expect(getCore(w).ore.blue).toBeGreaterThan(0);
+  });
+});
+
+describe('real ammo', () => {
+  it('is preferred by auto-load, and kills with half the shots', () => {
+    const kills = (res: Res) => {
+      const w = empty(), t = add(w, 'turret', 38, 32);
+      getCore(w).ore = amounts({ blue: 100, [res]: 50 });
+      w.autoLoad = true;
+      run(w, 25);
+      if (res === 'ammo') expect(t.good).toBe(t.ammo);
+      w.autoLoad = false;
+      const before = t.ammo;
+      for (let i = 0; i < 3; i++) bug(w, 44.5, 30.5 + i * 2, 30);
+      run(w, 4);
+      expect(w.kills).toBe(3);
+      return before - t.ammo;
+    };
+    expect(kills('blue')).toBe(18);
+    expect(kills('ammo')).toBe(9);
+  });
+  it('carries spare damage from a heavy shot into the next enemy', () => {
+    const w = empty(), h = add(w, 'heavy', 38, 32);
+    Object.assign(h, { ammo: 2, good: 1 });
+    for (let i = 0; i < 4; i++) bug(w, 44 + i * 0.7, 32.5, 30);
+    run(w, 0.2);
+    expect(w.kills).toBe(2);
+    run(w, 0.6);
+    expect(w.kills).toBe(3);
+  });
+});
+
+const wall = (w: World, ...pts: [number, number][]) => {
+  let from: number | null = null;
+  for (const p of pts) {
+    const plan = planShield(w, from, at(...p));
+    expect(plan.ok, `to ${p}`).toBe(true);
+    command(w, { type: 'place-shield', points: plan.points, drones: w.drones.map((d) => d.id) });
+    from = plan.points.at(-1)!;
+  }
+};
+
+describe('shield walls', () => {
+  const finish = (w: World) => w.buildings.forEach((b) => { b.done = true; b.hp = BUILDINGS[b.type].hp; });
+  const posts = (w: World) => w.buildings.filter((b) => b.type === 'pylon');
+  const ring: [number, number][] = [[27, 27], [38, 27], [38, 38], [27, 38], [27, 27]];
+
+  it('close a polygon corner by corner, adding pylons on long sides, and drones build it', () => {
+    const w = empty();
+    wall(w, ...ring);
+    expect(posts(w).length).toBe(8); // four corners and one extra per side
+    expect(shields(w).length).toBe(8);
+    expect(shields(w).some((s) => isUp(w, s))).toBe(false);
+    run(w, 120);
+    expect(shields(w).every((s) => isUp(w, s))).toBe(true);
+    expect(getCore(w).ore.blue).toBe(150 - 8 * BUILDINGS.pylon.cost.blue);
+  });
+  it('follow the grid, and refuse to pass through buildings', () => {
+    const w = empty();
+    expect(planShield(w, at(10, 10), at(15, 12)).points).toEqual([at(10, 10), at(15, 10)]);
+    expect(planShield(w, at(28, 32), at(36, 32)).ok).toBe(false); // the Core is in between
+    expect(command(w, { type: 'place-shield', points: [at(5, 5), at(9, 9)], drones: [] })[0].type).toBe('notice');
+  });
+  it('pass each hit on to both pylons, and fall when one is lost', () => {
+    const w = empty();
+    wall(w, ...ring);
+    finish(w);
+    const e = bug(w, 45.5, 35.5);
+    let steps = 0;
+    while (posts(w).length === 8 && steps++ < 20000) {
+      step(w);
+      if (shields(w).length === 8) expect(e.x).toBeGreaterThan(38);
+    }
+    const lost = steps / TICKS_PER_SECOND;
+    // Half of 3 damage a second against 350 health, on two pylons at once.
+    expect(lost).toBeGreaterThan(230);
+    // Both wore down equally, so both go, and take their other shields with them.
+    expect(posts(w).length).toBe(6);
+    expect(shields(w).length).toBe(5);
+    run(w, 30);
+    expect(getCore(w).hp).toBeLessThan(600);
+  });
+  it('send the swarm around through an opening', () => {
+    const w = empty();
+    wall(w, ...ring.slice(1)); // top side open
+    finish(w);
+    bug(w, 45.5, 32.5);
+    let hit: string | undefined;
+    for (let i = 0; i < 60 * TICKS_PER_SECOND && !hit; i++) for (const e of step(w)) if (e.type === 'attacked') hit = w.buildings.find((b) => b.id === e.id)!.type;
+    expect(hit).toBe('core');
+  });
+  it('let turret fire and belts through, and cannot be built over', () => {
+    const w = empty();
+    lay(w, [33, 31], [44, 31]);
+    wall(w, ...ring);
+    finish(w);
+    expect(canPlace(w, 'turret', 38, 30)).toBe(false);
+    const d = add(w, 'depot', 45, 31);
+    lay(w, [44, 31], [45, 31]);
+    run(w, 10);
+    expect(d.ore.blue).toBeGreaterThan(0);
+    add(w, 'turret', 36, 35).ammo = 32;
+    for (let i = 0; i < 3; i++) bug(w, 42, 34 + i, 30);
+    run(w, 5);
+    expect(w.kills).toBe(3);
+  });
+  it('drop when a pylon is removed', () => {
+    const w = empty();
+    wall(w, [10, 10], [15, 10]);
+    finish(w);
+    command(w, { type: 'demolish', id: posts(w)[0].id });
+    expect(shields(w)).toEqual([]);
+  });
+});
+
+describe('removing an area', () => {
+  it('clears buildings, belts and shields inside it, keeps the Core, and returns the materials', () => {
+    const w = empty();
+    const d = add(w, 'depot', 40, 32, { blue: 20 }), far = add(w, 'depot', 50, 50);
+    lay(w, [33, 32], [40, 32]);
+    wall(w, [36, 28], [36, 36]);
+    getCore(w).ore.blue = 50;
+    command(w, { type: 'remove-area', x0: 41, y0: 40, x1: 30, y1: 26 });
+    expect(w.buildings.map((b) => b.id)).toEqual([getCore(w).id, far.id]);
+    expect(w.belts).toEqual([]);
+    expect(w.links).toEqual([]);
+    expect(getCore(w).ore.blue + far.ore.blue).toBe(50 + 6 + 20 + BUILDINGS.depot.cost.blue / 2);
+    expect(w.buildings).not.toContain(d);
+  });
+});
+
+describe('belts through buildings', () => {
+  const full = (type: 'turret' | 'heavy') => BUILDINGS[type].turret!.maxShots;
+  it('one line fills a whole row of turrets, and refills each as it fires', () => {
+    const w = empty(), row = [38, 41, 44].map((x) => add(w, 'turret', x, 32)), big = add(w, 'heavy', 47, 32);
+    lay(w, [33, 32], [47, 32]);
+    expect(w.belts.length).toBe(13); // 34 to 46, under the three small turrets
+    run(w, 40);
+    expect(row.map((t) => t.ammo)).toEqual([full('turret'), full('turret'), full('turret')]);
+    expect(big.ammo).toBe(full('heavy'));
+    row[0].ammo = row[2].ammo = 0;
+    run(w, 10);
+    expect(row.every((t) => t.ammo === full('turret'))).toBe(true);
+  });
+  it('can be continued from the last turret, even a big one grabbed off centre', () => {
+    const w = empty(), a = add(w, 'heavy', 38, 32), b = add(w, 'turret', 44, 33);
+    lay(w, [33, 32], [38, 32]);
+    lay(w, [39, 33], [44, 33]);
+    run(w, 30);
+    expect([a.ammo, b.ammo]).toEqual([full('heavy'), full('turret')]);
+  });
+  it('turrets and pylons can be placed on a belt that is already running', () => {
+    const w = empty();
+    lay(w, [33, 32], [45, 32]);
+    expect(['turret', 'heavy', 'pylon'].every((t) => canPlace(w, t as BuildingType, 40, 32))).toBe(true);
+    expect(canPlace(w, 'depot', 40, 32)).toBe(false);
+    const t = add(w, 'turret', 40, 32);
+    run(w, 20);
+    expect(t.ammo).toBe(full('turret'));
+    expect(openings(w, t.id)).toEqual(new Set([`${at(40, 32)}:0`, `${at(40, 32)}:2`]));
+    command(w, { type: 'remove-belts', tiles: w.belts.map((b) => b.tile) });
+    expect(openings(w, t.id).size).toBe(0);
+  });
+  it('dragged through machines, one stroke builds the whole ammo chain', () => {
+    const w = empty(), src = add(w, 'depot', 5, 10, { blue: 100 });
+    add(w, 'smelter', 12, 10); add(w, 'factory', 18, 10);
+    const t = add(w, 'turret', 25, 10), u = add(w, 'turret', 28, 10);
+    lay(w, [6, 10], [28, 10]);
+    src.ore.blue = 100;
+    run(w, 90);
+    expect([t.good, u.good]).toEqual([full('turret'), full('turret')]);
+  });
+  it('do not jam: a line past turrets into a red depot carries only red', () => {
+    const w = empty(), t = add(w, 'turret', 38, 32), d = add(w, 'depot', 42, 32, {}, 'red');
+    getCore(w).ore.red = 30;
+    lay(w, [33, 32], [42, 32]);
+    run(w, 30);
+    expect(d.ore.red).toBe(30);
+    expect(t.ammo).toBe(0);
+  });
+});
+
+describe('building sites', () => {
+  it('are flimsy until finished', () => {
+    const w = empty();
+    command(w, { type: 'place', building: 'turret', x: 20, y: 20, drones: [] });
+    expect(w.buildings[1].hp).toBeLessThan(BUILDINGS.turret.hp / 4);
+    run(w, 60);
+    expect(w.buildings[1]).toMatchObject({ done: true, hp: BUILDINGS.turret.hp });
+  });
+});

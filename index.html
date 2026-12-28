@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, and keeps the turrets loaded to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, smelts plates, makes ammo, and raises shield walls to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -15,6 +15,8 @@
 <header id="top">
   <div class="stat blue"><b id="s-blue"></b><span id="s-blue-all"></span></div>
   <div class="stat red"><b id="s-red"></b><span id="s-red-all"></span></div>
+  <div class="stat"><b id="s-plate"></b><span>plates</span></div>
+  <div class="stat ammo"><b id="s-ammo"></b><span>ammo</span></div>
   <div class="stat"><b id="s-drones"></b><span>drones</span></div>
   <div id="speed" role="group" aria-label="Game speed">
     <button data-speed="0" title="Pause (Space)">Pause</button>
@@ -63,6 +65,10 @@
     <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
     <button data-build="heavy"><b>Heavy turret</b><span></span><kbd>4</kbd></button>
     <button id="belt"><b>Belt</b><span>1 blue a tile</span><kbd>5</kbd></button>
+    <button id="shield"><b>Shield wall</b><span>15 blue a pylon</span><kbd>6</kbd></button>
+    <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
+    <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
+    <button id="remove"><b>Remove</b><span>drag an area</span><kbd>X</kbd></button>
     <button id="help-open"><b>Controls</b><span>and new map</span><kbd>H</kbd></button>
   </div>
 </footer>

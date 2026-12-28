@@ -1,4 +1,4 @@
-import { BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, type Amounts, type BuildingType, type Res } from './data';
+import { BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type Res } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -9,6 +9,8 @@ export type Job =
   | { kind: 'supply'; turret: number }
   /** One automatic delivery, then back to the previous job. */
   | { kind: 'refill'; turret: number }
+  /** Keeps a machine stocked with what it needs. */
+  | { kind: 'feed'; machine: number }
   | { kind: 'move'; x: number; y: number };
 
 export type DroneStatus =
@@ -48,8 +50,9 @@ export interface Building {
   hp: number;
   /** Tick of the last hit taken. */
   hurt: number;
-  /** Turret only: shots loaded. */
+  /** Turret only: shots loaded, and how many of those are real ammo. */
   ammo: number;
+  good: number;
 }
 
 /** 0 right (+x), 1 down (+y), 2 left, 3 up. */
@@ -97,7 +100,9 @@ export interface World {
   buildings: Building[];
   drones: Drone[];
   belts: Belt[];
-  /** Goes up whenever belts change, so derived data can be cached. */
+  /** Pairs of pylons with a shield between them. */
+  links: [number, number][];
+  /** Goes up whenever belts or shields change, so derived data can be cached. */
   beltRev: number;
   /** Ore delivered by belt. */
   belted: number;
@@ -111,6 +116,8 @@ export interface World {
   kills: number;
   lost: boolean;
   mined: Amounts;
+  /** Ammo made so far. */
+  made: number;
   objective: number;
   finishedTick: number | null;
 }
@@ -121,7 +128,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 3;
+export const WORLD_VERSION = 4;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -139,7 +146,7 @@ export function makeDrone(id: number, x: number, y: number): Drone {
 }
 
 export function makeBuilding(id: number, type: BuildingType, x: number, y: number): Building {
-  return { id, type, x, y, delivered: { blue: 0, red: 0 }, done: false, ore: { blue: 0, red: 0 }, holds: 'blue', queue: 0, timer: 0, hp: BUILDINGS[type].hp, hurt: -1e9, ammo: 0 };
+  return { id, type, x, y, delivered: amounts(), done: false, ore: amounts(), holds: 'blue', queue: 0, timer: 0, hp: BUILDINGS[type].hp, hurt: -1e9, ammo: 0, good: 0 };
 }
 
 const freshBelts = () => ({ belts: [] as Belt[], beltRev: 0, belted: 0, autoLoad: true });
@@ -153,24 +160,30 @@ export function migrate(saved: any): World | null {
   if (saved?.version === 1) {
     // Version 1 had no enemies and only blue ore. Keep the base, add red patches,
     // and give the full grace period from now.
-    const amounts = (n: number): Amounts => ({ blue: n, red: 0 });
     const w: World = {
-      ...saved, ...freshThreat(saved.tick), ...freshBelts(), version: WORLD_VERSION, objective: 0, finishedTick: null,
+      ...saved, ...freshThreat(saved.tick), ...freshBelts(), version: 3, objective: 0, finishedTick: null,
       buildings: saved.buildings.map((b: Building) => ({
         ...makeBuilding(b.id, b.type, b.x, b.y), ...b,
-        ore: amounts(b.ore as unknown as number), delivered: amounts(b.delivered as unknown as number),
+        ore: amounts({ blue: b.ore as unknown as number }), delivered: amounts({ blue: b.delivered as unknown as number }),
       })),
       drones: saved.drones.map((d: Drone) => ({ ...makeDrone(d.id, d.x, d.y), ...d })),
-      mined: amounts(saved.mined), red: new Array(saved.size * saved.size).fill(0),
+      mined: amounts({ blue: saved.mined }), red: new Array(saved.size * saved.size).fill(0),
     };
     addRedPatches(w);
-    return w;
+    return migrate(w);
   }
   if (saved?.version === 2) {
     // Version 2 had no belts, one goal fewer, and turrets that held more.
-    return {
-      ...saved, ...freshBelts(), version: WORLD_VERSION, objective: saved.objective + (saved.objective >= 6 ? 1 : 0),
+    return migrate({
+      ...saved, ...freshBelts(), version: 3, objective: saved.objective + (saved.objective >= 6 ? 1 : 0),
       buildings: saved.buildings.map((b: Building) => ({ ...b, ammo: Math.min(b.ammo, BUILDINGS[b.type].turret?.maxShots ?? 0) })),
+    });
+  }
+  if (saved?.version === 3) {
+    // Version 3 had only the two ores, and one goal fewer.
+    return {
+      ...saved, version: WORLD_VERSION, made: 0, links: [], mined: amounts(saved.mined), objective: saved.objective + (saved.objective >= 10 ? 1 : 0),
+      buildings: saved.buildings.map((b: Building) => ({ ...b, good: 0, ore: amounts(b.ore), delivered: amounts(b.delivered) })),
     };
   }
   return saved?.version === WORLD_VERSION ? saved : null;
@@ -238,7 +251,7 @@ export function createWorld(seed: number): World {
   const w: World = {
     version: WORLD_VERSION, seed, tick: 0, size, nextId: 1,
     rocks: new Array(n).fill(0), ore: new Array(n).fill(0), red: new Array(n).fill(0), oreMax: new Array(n).fill(0),
-    buildings: [], drones: [], ...freshThreat(0), ...freshBelts(), mined: { blue: 0, red: 0 }, objective: 0, finishedTick: null,
+    buildings: [], drones: [], ...freshThreat(0), ...freshBelts(), mined: amounts(), made: 0, links: [], objective: 0, finishedTick: null,
   };
   const mid = size / 2;
   const core = makeBuilding(w.nextId++, 'core', Math.floor(mid) - 1, Math.floor(mid) - 1);

@@ -1,46 +1,58 @@
 import { beltAt, neighbour, opposite } from '../sim/belts';
-import { buildingAt } from '../sim/sim';
+import { buildingAt, passesUnder } from '../sim/sim';
 import type { Dir, World } from '../sim/world';
 
 /**
- * The belt the player is drawing. Follows the pointer tile by tile, goes around rocks,
- * undoes itself when traced backwards, and stops at the first building or belt it runs into.
+ * The belt the player is drawing. Follows the pointer tile by tile, goes around rocks, undoes itself
+ * when traced backwards, and joins the first belt it runs into. It can be drawn on through buildings:
+ * underneath turrets, and in one side and out of the other for anything that stores or makes things.
  */
 export class Trace {
-  tiles: number[] = [];
-  /** The building or belt tile the path runs into. */
-  end: number | null = null;
-  /** The tile it was started from, when that is inside a building. */
-  private origin: number;
+  /** Every tile the pointer went through, including those inside buildings. */
+  private path: number[];
+  /** The belt tile the path runs into. */
+  private join: number | null = null;
 
   constructor(private w: World, start: number) {
-    this.origin = start;
-    if (!this.building(start) && !w.rocks[start]) this.tiles = [start];
+    this.path = [this.entry(start)];
+    if (this.path[0] !== start) this.to(start);
   }
 
   private building(t: number) { return buildingAt(this.w, t % this.w.size, Math.floor(t / this.w.size)); }
-  private solid(t: number) { return !!this.building(t) || !!beltAt(this.w, t); }
-  private get last() { return this.tiles[this.tiles.length - 1] ?? this.origin; }
+  /** Whether a belt can lie on this tile. */
+  private open(t: number) { const b = this.building(t); return !this.w.rocks[t] && (!b || passesUnder(b.type)); }
+
+  /** Starting on a turret that a belt already points into: begin where that belt arrives, so the line runs on. */
+  private entry(start: number): number {
+    const b = this.building(start);
+    if (!b || !passesUnder(b.type) || beltAt(this.w, start)) return start;
+    const feeds = this.w.belts.map((o) => neighbour(this.w, o.tile, o.dir)).filter((t) => t >= 0 && this.building(t) === b && !beltAt(this.w, t));
+    return feeds.includes(start) ? start : feeds[0] ?? start;
+  }
+
+  /** The path without a last stretch under a turret: a belt that stops there points into it instead. */
+  private get kept(): number[] {
+    const last = this.building(this.path[this.path.length - 1]);
+    let n = this.path.length;
+    if (last) while (n > 0 && this.building(this.path[n - 1]) === last) n--;
+    return this.path.slice(0, n);
+  }
+
+  get tiles(): number[] { return this.kept.filter((t) => this.open(t)); }
+  /** The building or belt tile the path runs into. */
+  get end(): number | null { return this.join ?? (this.tiles.length ? this.path[this.kept.length] ?? null : null); }
 
   to(target: number) {
-    this.end = null;
-    if (target === this.last) return;
-    let route = this.direct(this.last, target);
-    if (route.some((t) => this.w.rocks[t])) route = this.around(this.last, target);
+    this.join = null;
+    const last = this.path[this.path.length - 1];
+    if (target === last) return;
+    let route = this.direct(last, target);
+    if (route.some((t) => this.w.rocks[t])) route = this.around(last, target);
     for (const t of route) {
-      const seen = this.tiles.indexOf(t);
-      if (seen >= 0) { this.tiles.length = seen + 1; continue; }
-      const b = this.building(t);
-      if (b && this.tiles.length <= 1 && this.building(this.origin) === b) {
-        this.tiles = [];
-        this.origin = t;
-        continue;
-      }
-      if (this.solid(t)) {
-        if (this.tiles.length) { this.end = t; return; }
-        if (b) { this.origin = t; continue; }
-      }
-      this.tiles.push(t);
+      const seen = this.path.indexOf(t);
+      if (seen >= 0) { this.path.length = seen + 1; continue; }
+      if (beltAt(this.w, t) && this.path.some((p) => this.open(p))) { this.join = t; return; }
+      this.path.push(t);
     }
   }
 
@@ -60,11 +72,12 @@ export class Trace {
   /** Shortest way that avoids rocks, buildings and other belts. Empty if there is none. */
   private around(from: number, to: number): number[] {
     if (this.w.rocks[to]) return [];
-    const came = new Map([[from, from]]), queue = [from];
+    const came = new Map([[from, from]]), queue = [from], home = this.building(from);
+    const blocked = (t: number) => { const b = this.building(t); return (!!b && b !== home) || !!beltAt(this.w, t) || this.path.includes(t); };
     for (let q = 0; q < queue.length && !came.has(to); q++) {
       for (let d = 0 as Dir; d < 4; d++) {
         const t = neighbour(this.w, queue[q], d);
-        if (t < 0 || came.has(t) || this.w.rocks[t] || (t !== to && (this.solid(t) || this.tiles.includes(t)))) continue;
+        if (t < 0 || came.has(t) || this.w.rocks[t] || (t !== to && blocked(t))) continue;
         came.set(t, queue[q]);
         queue.push(t);
       }
@@ -81,12 +94,12 @@ export class Trace {
   }
 
   belts(): { tile: number; dir: Dir }[] {
-    const { tiles, end } = this;
-    return tiles.map((tile, i) => {
-      const to = tiles[i + 1] ?? end, before = i ? tiles[i - 1] : this.origin;
-      const ahead = to === null ? null : this.dir(tile, to);
-      const behind = this.dir(tile, before);
-      return { tile, dir: ahead ?? (behind === null ? (beltAt(this.w, tile)?.dir ?? 0) : opposite(behind)) };
+    const { path, kept, end } = this;
+    return kept.flatMap((tile, i) => {
+      if (!this.open(tile)) return [];
+      const to = kept[i + 1] ?? end;
+      const ahead = to === null ? null : this.dir(tile, to), behind = i ? this.dir(tile, path[i - 1]) : null;
+      return [{ tile, dir: ahead ?? (behind === null ? (beltAt(this.w, tile)?.dir ?? 0) : opposite(behind)) }];
     });
   }
 }

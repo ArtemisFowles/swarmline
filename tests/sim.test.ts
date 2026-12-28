@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, DRONE, TICKS_PER_SECOND, WAVES } from '../src/sim/data';
+import { BUILDINGS, DRONE, TICKS_PER_SECOND, WAVES, amounts } from '../src/sim/data';
 import { canPlace, command, craftProgress, getCore, step, totalOre } from '../src/sim/sim';
 import { centre, createWorld, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 
@@ -98,7 +98,7 @@ describe('construction', () => {
   });
   it('one crew works through several sites', () => {
     const w = createWorld(1);
-    getCore(w).ore = { blue: 150, red: 20 };
+    getCore(w).ore = amounts({ blue: 150, red: 20 });
     placeNearCore(w, 'depot'); placeNearCore(w, 'bay');
     run(w, 90);
     expect(w.buildings.every((b) => b.done)).toBe(true);
@@ -119,7 +119,7 @@ describe('construction', () => {
     expect(getCore(w).ore.blue).toBe(52);
     placeNearCore(w, 'depot');
     const depot = w.buildings[1];
-    Object.assign(depot, { done: true, ore: { blue: 100, red: 0 } });
+    Object.assign(depot, { done: true, ore: amounts({ blue: 100, red: 0 }) });
     getCore(w).ore.blue = 100;
     command(w, { type: 'demolish', id: depot.id });
     expect(w.buildings).toContain(depot);
@@ -148,7 +148,7 @@ describe('drones', () => {
     const w = createWorld(1);
     placeNearCore(w, 'depot');
     const depot = w.buildings[1];
-    Object.assign(depot, { done: true, ore: { blue: 40, red: 0 } });
+    Object.assign(depot, { done: true, ore: amounts({ blue: 40, red: 0 }) });
     command(w, { type: 'order', drones: ids(w), target: { kind: 'building', id: depot.id } });
     run(w, 60);
     expect(depot.ore.blue).toBe(0);
@@ -183,7 +183,7 @@ describe('two ores', () => {
     expect(depot.holds).toBe('red');
     depot.ore.red = 0;
     command(w, { type: 'switch-depot', id: depot.id });
-    expect(depot.holds).toBe('blue');
+    expect(depot.holds).toBe('plate');
   });
   it('a depot placed as red stays red, even beside blue ore', () => {
     const w = createWorld(1), t = coreOre(w);
@@ -191,7 +191,7 @@ describe('two ores', () => {
     mine(w);
     command(w, { type: 'place', building: 'depot', ...spot(w, 'depot', t % w.size, t / w.size), drones: ids(w), holds: 'red' });
     run(w, 90);
-    expect(w.buildings[1]).toMatchObject({ done: true, holds: 'red', ore: { blue: 0, red: 0 } });
+    expect(w.buildings[1]).toMatchObject({ done: true, holds: 'red', ore: amounts({ blue: 0, red: 0 }) });
   });
   it('a drone sent from blue to red drops its blue first', () => {
     const w = createWorld(1), d = w.drones[0];
@@ -208,7 +208,7 @@ describe('two ores', () => {
     placeNearCore(w, 'bay');
     run(w, 90);
     const bay = w.buildings[1], before = w.mined.blue;
-    expect(bay.delivered).toEqual({ blue: 40, red: 0 });
+    expect(bay.delivered).toEqual(amounts({ blue: 40, red: 0 }));
     run(w, 30);
     expect(w.mined.blue).toBeGreaterThan(before);
     getCore(w).ore.red = 10;
@@ -232,7 +232,8 @@ describe('whole game', () => {
     const red: number[] = w.red;
     w.tick = 9000;
     for (const k of ['enemies', 'wave', 'cleared', 'nextWave', 'kills', 'lost']) delete w[k];
-    for (const k of ['hp', 'hurt', 'ammo']) delete w.buildings[0][k];
+    delete w.made; delete w.links;
+    for (const k of ['hp', 'hurt', 'ammo', 'good']) delete w.buildings[0][k];
     for (const d of w.drones) delete d.cargoType;
     delete w.red;
     w.ore = w.ore.map((o: number, i: number) => (red[i] ? 0 : o));
@@ -241,7 +242,7 @@ describe('whole game', () => {
     w.buildings[0].ore = 77; w.buildings[0].delivered = 0;
     const m = migrate(JSON.parse(JSON.stringify(w)))!;
     run(m, 5);
-    expect(m).toMatchObject({ version: WORLD_VERSION, mined: { blue: 50, red: 0 }, wave: 0, lost: false });
+    expect(m).toMatchObject({ version: WORLD_VERSION, mined: amounts({ blue: 50, red: 0 }), wave: 0, lost: false });
     expect(m.nextWave).toBe(9000 + WAVES.firstSeconds * TICKS_PER_SECOND);
     expect(getCore(m).ore.blue).toBe(77);
     expect(m.red.some((r) => r)).toBe(true);

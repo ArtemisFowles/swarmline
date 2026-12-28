@@ -1,6 +1,7 @@
 import { beltAt } from '../sim/belts';
 import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
-import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
+import { buildingAt, canPlace, nearestPatch, nextRes, type Command, type Target } from '../sim/sim';
+import { planShield } from '../sim/shields';
 import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
 import { Trace } from './trace';
@@ -10,10 +11,14 @@ export class Input {
   selected = new Set<number>();
   building: number | null = null;
   ghost: Ghost | null = null;
-  /** Belt tool: on or off, the tile under the pointer, and the path being drawn. */
-  belting = false;
+  /** The drawing tool in hand, the tile under the pointer, and the belt path being drawn. */
+  tool: 'belt' | 'shield' | 'remove' | null = null;
   hover: number | null = null;
   trace: Trace | null = null;
+  /** Shield tool: the last corner placed. */
+  corner: number | null = null;
+  /** Remove tool: where the drag began. */
+  private areaFrom: number | null = null;
   /** Selected belt tile. */
   belt: number | null = null;
   /** Which ore new depots hold, once the player has chosen with Tab. */
@@ -22,7 +27,7 @@ export class Input {
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
   private start = { x: 0, y: 0 };
-  private mode: 'none' | 'click' | 'box' | 'pan' | 'belt' = 'none';
+  private mode: 'none' | 'click' | 'box' | 'pan' | 'belt' | 'area' = 'none';
   private pinched = false;
 
   constructor(private r: Renderer, private world: () => World, private send: (c: Command) => void,
@@ -56,9 +61,8 @@ export class Input {
 
   /** Drops the current tool, or the selection if no tool is out. */
   cancelTool(): boolean {
-    const had = !!this.ghost || this.belting;
-    this.ghost = this.trace = null;
-    this.belting = false;
+    const had = !!this.ghost || !!this.tool;
+    this.ghost = this.trace = this.tool = this.corner = this.areaFrom = null;
     return had;
   }
 
@@ -66,16 +70,32 @@ export class Input {
 
   select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = null; }
 
-  toggleBelts() {
-    const on = !this.belting;
-    this.cancelTool();
-    this.belting = on;
+  /** Picks up a drawing tool, or puts it away if it is already in hand. */
+  use(tool: 'belt' | 'shield' | 'remove') {
+    const on = this.tool !== tool;
+    this.reset();
+    if (on) this.tool = tool;
   }
 
-  /** Switches the depot being placed between blue and red. The choice sticks for later depots. */
+  /** The stretch of shield a click would place now. */
+  plan() {
+    return this.tool === 'shield' && this.hover !== null && this.hover >= 0 ? planShield(this.world(), this.corner, this.hover) : null;
+  }
+
+  /** The area being dragged with the remove tool, or the tile under the pointer. */
+  area() {
+    if (this.tool !== 'remove' || this.hover === null || this.hover < 0) return null;
+    const n = this.world().size, a = this.areaFrom ?? this.hover, b = this.hover;
+    return {
+      x0: Math.min(a % n, b % n), x1: Math.max(a % n, b % n),
+      y0: Math.min(Math.floor(a / n), Math.floor(b / n)), y1: Math.max(Math.floor(a / n), Math.floor(b / n)),
+    };
+  }
+
+  /** Changes what the depot being placed will hold. The choice sticks for later depots. */
   flipDepot() {
     if (this.ghost?.type !== 'depot') return;
-    this.depotFor = this.ghost.holds = this.ghost.holds === 'blue' ? 'red' : 'blue';
+    this.depotFor = this.ghost.holds = nextRes(this.ghost.holds);
   }
 
   private tileAt(sx: number, sy: number): number {
@@ -144,14 +164,18 @@ export class Input {
     try { this.r.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.start = { x: e.clientX, y: e.clientY };
-    if (this.pointers.size > 1) { this.pinched = true; this.trace = null; return; }
+    if (this.pointers.size > 1) { this.pinched = true; this.trace = this.areaFrom = null; return; }
     this.pinched = false;
     if (e.button === 1) { e.preventDefault(); this.mode = 'pan'; }
     else if (e.button === 2) {
       this.mode = 'none';
       if (this.trace) this.trace = null;
+      else if (this.corner !== null) this.corner = null;
       else if (!this.cancelTool()) this.order(e.clientX, e.clientY);
-    } else if (this.belting) {
+    } else if (this.tool === 'remove') {
+      this.hover = this.areaFrom = this.tileAt(e.clientX, e.clientY);
+      this.mode = 'area';
+    } else if (this.tool === 'belt') {
       const t = this.tileAt(e.clientX, e.clientY);
       this.mode = 'belt';
       this.trace = t < 0 ? null : new Trace(this.world(), t);
@@ -160,7 +184,7 @@ export class Input {
 
   private move(e: PointerEvent) {
     const p = this.pointers.get(e.pointerId);
-    this.hover = this.belting ? this.tileAt(e.clientX, e.clientY) : null;
+    this.hover = this.tool ? this.tileAt(e.clientX, e.clientY) : null;
     if (!p) { if (e.pointerType !== 'touch') this.moveGhost(e.clientX, e.clientY); return; }
     const x0 = p.x, y0 = p.y;
     if (this.pointers.size === 2) {
@@ -187,6 +211,12 @@ export class Input {
     this.mode = 'none';
     this.boxEl.hidden = true;
     if (mode === 'click') this.click(e);
+    if (mode === 'area') {
+      const a = this.area();
+      this.areaFrom = null;
+      if (a) this.send({ type: 'remove-area', ...a });
+      if (this.touch) this.hover = null;
+    }
     if (mode === 'belt') {
       const belts = this.trace?.belts() ?? [];
       this.trace = null;
@@ -206,7 +236,7 @@ export class Input {
   private cancel(e: PointerEvent) {
     this.pointers.delete(e.pointerId);
     this.mode = 'none';
-    this.trace = null;
+    this.trace = this.areaFrom = null;
     this.boxEl.hidden = true;
   }
 
@@ -224,6 +254,15 @@ export class Input {
       // Touch: a tap moves the outline, and the Place button confirms. Mouse: a click places.
       this.moveGhost(x, y);
       if (!this.touch) this.confirmPlace(e.shiftKey);
+      return;
+    }
+    if (this.tool === 'shield') {
+      this.hover = this.tileAt(x, y);
+      const plan = this.plan();
+      if (!plan) return;
+      this.send({ type: 'place-shield', points: plan.points, drones: [...this.selected] });
+      if (plan.ok) this.corner = plan.points[plan.points.length - 1];
+      if (this.touch) this.hover = null;
       return;
     }
     let drone: number | null = null, best = this.touch ? 30 : 22;

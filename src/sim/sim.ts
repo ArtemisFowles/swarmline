@@ -1,9 +1,10 @@
 import {
-  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, MINE_SEARCH_RADIUS, RESOURCES, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
-  type BuildingType, type Res,
+  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, MINE_SEARCH_RADIUS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
+  amounts, type BuildingType, type Res,
 } from './data';
 import { beltAt, stepBelts } from './belts';
 import { stepCombat } from './combat';
+import { link, shieldAt, unlink, validShield } from './shields';
 import { OBJECTIVES } from './objectives';
 import { centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type World } from './world';
 
@@ -18,7 +19,9 @@ export type Target =
 export type Command =
   | { type: 'order'; drones: number[]; target: Target }
   | { type: 'place'; building: BuildingType; x: number; y: number; drones: number[]; holds?: Res }
+  | { type: 'place-shield'; points: number[]; drones: number[] }
   | { type: 'demolish'; id: number }
+  | { type: 'remove-area'; x0: number; y0: number; x1: number; y1: number }
   | { type: 'switch-depot'; id: number }
   | { type: 'lay-belt'; belts: { tile: number; dir: Dir }[] }
   | { type: 'remove-belts'; tiles: number[] }
@@ -50,11 +53,28 @@ export const getCore = (w: World) => w.buildings.find((b) => b.type === 'core')!
 export const isStore = (b: Building) => b.done && (b.type === 'core' || b.type === 'depot');
 export const accepts = (b: Building, r: Res) => isStore(b) && (b.type !== 'depot' || b.holds === r);
 export const space = (b: Building, r: Res) => (accepts(b, r) ? BUILDINGS[b.type].storage[r] - b.ore[r] : 0);
-export const totalOre = (w: World, r: Res) => w.buildings.reduce((n, b) => n + b.ore[r], 0);
+/** Whether drones and belts may take an item from a building: anything in storage, but only finished goods from a machine. */
+export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || BUILDINGS[b.type].recipe?.to === r);
+/** Room for an item a machine works with. */
+export function intake(b: Building, r: Res): number {
+  const def = BUILDINGS[b.type];
+  return b.done && def.recipe?.from === r ? def.storage[r] - b.ore[r] : 0;
+}
+export const loadable = (r: Res) => r === 'blue' || r === 'ammo';
+export function loadTurret(b: Building, r: Res, count: number) {
+  const shots = count * BUILDINGS[b.type].turret!.shotsPerOre;
+  b.ammo += shots;
+  if (r === 'ammo') b.good += shots;
+}
+/** Everything in storage or ready to collect. */
+export const totalOre = (w: World, r: Res) => w.buildings.reduce((n, b) => n + (canTake(b, r) ? b.ore[r] : 0), 0);
+export const nextRes = (r: Res) => RESOURCES[(RESOURCES.indexOf(r) + 1) % RESOURCES.length];
 export const oreType = (w: World, tile: number): Res => (w.red[tile] ? 'red' : 'blue');
 export const droneCap = (w: World) => w.buildings.reduce((n, b) => n + (b.done ? BUILDINGS[b.type].droneCap : 0), 0);
 /** How far a building is through what it is making now, 0 to 1, or undefined if it is making nothing. */
 export function craftProgress(b: Building): number | undefined {
+  const recipe = BUILDINGS[b.type].recipe;
+  if (recipe && b.done) return b.timer ? 1 - b.timer / (recipe.seconds * TICKS_PER_SECOND) : 0;
   if (b.type !== 'core' || !b.queue) return undefined;
   return b.timer ? 1 - b.timer / (DRONE.buildSeconds * TICKS_PER_SECOND) : 0;
 }
@@ -68,13 +88,25 @@ export function buildingAt(w: World, tx: number, ty: number): Building | undefin
   });
 }
 
+/** Everything removable that touches an area. */
+export const inArea = (w: World, x0: number, y0: number, x1: number, y1: number) => w.buildings.filter((b) => {
+  const d = BUILDINGS[b.type];
+  return b.type !== 'core' && b.x <= x1 && b.y <= y1 && b.x + d.w > x0 && b.y + d.h > y0;
+});
+
+/** Belts can run underneath anything that neither stores nor makes things. Turrets take what they need as it passes. */
+export const passesUnder = (type: BuildingType) => {
+  const d = BUILDINGS[type];
+  return !d.recipe && !RESOURCES.some((r) => d.storage[r]);
+};
+
 export function canPlace(w: World, type: BuildingType, x: number, y: number): boolean {
   const d = BUILDINGS[type];
   if (!d.buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || w.ore[i] > 0 || beltAt(w, i) || buildingAt(w, tx, ty)) return false;
+      if (w.rocks[i] || w.ore[i] > 0 || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || buildingAt(w, tx, ty)) return false;
     }
   }
   return true;
@@ -135,6 +167,13 @@ function findOre(w: World, tile: number, radius: number, me: Drone): number {
 
 // ---- Commands ----
 
+function newSite(w: World, type: BuildingType, x: number, y: number): Building {
+  const site = makeBuilding(w.nextId++, type, x, y);
+  site.hp *= SITE_HEALTH;
+  w.buildings.push(site);
+  return site;
+}
+
 function assignBuild(d: Drone, site: number) {
   if (d.job && d.job.kind !== 'build' && d.job.kind !== 'refill') d.prev = d.job.kind === 'move' ? null : d.job;
   d.job = { kind: 'build', site };
@@ -169,6 +208,8 @@ export function command(w: World, c: Command): GameEvent[] {
           else d.job = { kind: 'mine', tile };
         } else if (b?.type === 'depot') {
           d.job = { kind: 'ferry', from: b.id };
+        } else if (b && BUILDINGS[b.type].recipe) {
+          d.job = { kind: 'feed', machine: b.id };
         } else if (b && BUILDINGS[b.type].turret) {
           d.job = { kind: 'supply', turret: b.id };
         } else if (b) {
@@ -189,14 +230,30 @@ export function command(w: World, c: Command): GameEvent[] {
     }
     case 'place': {
       if (!canPlace(w, c.building, c.x, c.y)) { notice('Can’t build there'); break; }
-      const site = makeBuilding(w.nextId++, c.building, c.x, c.y);
+      const site = newSite(w, c.building, c.x, c.y);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
-      w.buildings.push(site);
       // Selected drones switch to the new site. When it is done they move on to any other unfinished one.
       let crew = w.drones.filter((d) => c.drones.includes(d.id));
       if (!crew.length) crew = w.drones.filter((d) => !d.job);
       crew.forEach((d) => assignBuild(d, site.id));
       if (!crew.length) notice('Every drone is busy. Select some and send them to the site');
+      break;
+    }
+    case 'place-shield': {
+      if (!validShield(w, c.points)) { notice('A shield can’t go there'); break; }
+      const posts = c.points.map((t) => {
+        const x = t % w.size, y = Math.floor(t / w.size), old = buildingAt(w, x, y);
+        return { b: old ?? newSite(w, 'pylon', x, y), fresh: !old };
+      });
+      posts.slice(1).forEach((p, i) => link(w, posts[i].b.id, p.b.id));
+      const sites = posts.filter((p) => p.fresh).map((p) => p.b);
+      if (!sites.length) break;
+      let crew = w.drones.filter((d) => c.drones.includes(d.id));
+      if (!crew.length) crew = w.drones.filter((d) => !d.job);
+      // Drones already on a pylon finish it first: they move on to unfinished ones by themselves.
+      const free = crew.filter((d) => d.job?.kind !== 'build');
+      free.forEach((d, k) => assignBuild(d, sites[k % sites.length].id));
+      if (!crew.length && !w.drones.some((d) => d.job?.kind === 'build')) notice('Every drone is busy. Select some and send them to the pylon');
       break;
     }
     case 'demolish': {
@@ -209,10 +266,12 @@ export function command(w: World, c: Command): GameEvent[] {
         break;
       }
       w.buildings.splice(w.buildings.indexOf(b), 1);
+      unlink(w, b.id);
       const def = BUILDINGS[b.type];
       for (const r of RESOURCES) {
         let back = b.ore[r] + (b.done ? Math.floor(def.cost[r] * DEMOLISH_REFUND) : b.delivered[r]);
-        if (r === 'blue' && def.turret) back += Math.floor(b.ammo / def.turret.shotsPerOre);
+        if (r === 'blue' && def.turret) back += Math.floor((b.ammo - b.good) / def.turret.shotsPerOre);
+        if (r === 'ammo' && def.turret) back += Math.floor(b.good / def.turret.shotsPerOre);
         for (const o of others) {
           const n = Math.min(back, space(o, r));
           o.ore[r] += n;
@@ -221,22 +280,33 @@ export function command(w: World, c: Command): GameEvent[] {
       }
       break;
     }
+    case 'remove-area': {
+      const [x0, x1] = [c.x0, c.x1].sort((a, b) => a - b), [y0, y1] = [c.y0, c.y1].sort((a, b) => a - b);
+      const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+      const tiles = w.belts.map((b) => b.tile).filter((t) => inside(t % w.size, Math.floor(t / w.size)));
+      if (tiles.length) ev.push(...command(w, { type: 'remove-belts', tiles }));
+      for (const b of inArea(w, x0, y0, x1, y1)) ev.push(...command(w, { type: 'demolish', id: b.id }));
+      break;
+    }
     case 'switch-depot': {
       const b = getBuilding(w, c.id);
       if (b?.type !== 'depot') break;
       if (b.ore[b.holds]) notice('Empty the depot before switching it');
-      else b.holds = b.holds === 'blue' ? 'red' : 'blue';
+      else b.holds = nextRes(b.holds);
       break;
     }
     case 'lay-belt': {
-      const ok = c.belts.length > 0 && c.belts.every(({ tile: t }) =>
-        t >= 0 && t < w.size * w.size && !w.rocks[t] && !buildingAt(w, t % w.size, Math.floor(t / w.size)));
+      const ok = c.belts.length > 0 && c.belts.every(({ tile: t }) => {
+        if (t < 0 || t >= w.size * w.size || w.rocks[t]) return false;
+        const b = buildingAt(w, t % w.size, Math.floor(t / w.size));
+        return !b || passesUnder(b.type);
+      });
       if (!ok) { notice('Can’t lay a belt there'); break; }
       const cost = c.belts.filter((n) => !beltAt(w, n.tile)).length * BELT.cost;
       if (totalOre(w, 'blue') < cost) { notice(`That belt needs ${cost} blue. You have ${totalOre(w, 'blue')} in storage`); break; }
       const x = c.belts[0].tile % w.size, y = Math.floor(c.belts[0].tile / w.size);
       for (let left = cost; left > 0;) {
-        const from = nearest(w, x, y, (b) => isStore(b) && b.ore.blue > 0)!;
+        const from = nearest(w, x, y, (b) => canTake(b, 'blue'))!;
         const n = Math.min(left, from.ore.blue);
         from.ore.blue -= n;
         left -= n;
@@ -255,7 +325,7 @@ export function command(w: World, c: Command): GameEvent[] {
       w.belts = w.belts.filter((b) => !gone.includes(b));
       w.beltRev++;
       // Everything comes back: the belt itself and whatever it was carrying.
-      const back: Record<Res, number> = { blue: gone.length * BELT.cost, red: 0 };
+      const back = amounts({ blue: gone.length * BELT.cost });
       for (const b of gone) for (const i of b.items) back[i.res]++;
       for (const r of RESOURCES) for (const b of w.buildings) {
         const n = Math.min(back[r], space(b, r));
@@ -348,7 +418,7 @@ function pickUp(d: Drone, from: Building, r: Res, most: number) {
 function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
   const site = getBuilding(w, siteId);
   const want = site && !site.done ? needs(w, site, d) : [];
-  const stocked = (r: Res) => w.buildings.some((b) => isStore(b) && b.ore[r] > 0);
+  const stocked = (r: Res) => w.buildings.some((b) => canTake(b, r));
   if (!site || !want.length) {
     // This site is covered: help the nearest other one, or go back to the earlier job.
     const next = nearest(w, d.x, d.y, (b) => !b.done && b !== site && needs(w, b, d).length > 0);
@@ -375,6 +445,7 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
     d.cargo -= n;
     if (RESOURCES.every((k) => site.delivered[k] >= cost[k])) {
       site.done = true;
+      site.hp = BUILDINGS[site.type].hp;
       ev.push({ type: 'built', id: site.id });
     }
     return;
@@ -387,9 +458,41 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
     else if (d.prev?.kind === 'mine') d.gathering = true;
     return;
   }
-  const c = centre(site), from = nearest(w, c.x, c.y, (b) => isStore(b) && b.ore[r] > 0)!;
+  const c = centre(site), from = nearest(w, c.x, c.y, (b) => canTake(b, r))!;
   d.status = 'building';
   if (flyToBuilding(d, from)) pickUp(d, from, r, Math.min(DRONE.capacity, unclaimed(w, site, d, r)));
+}
+
+/** Where to fetch shots for a turret at this spot. Real ammo is worth a trip twice as long as raw ore. */
+function shotSource(w: World, x: number, y: number): Building | undefined {
+  const good = nearest(w, x, y, (b) => canTake(b, 'ammo')), raw = nearest(w, x, y, (b) => canTake(b, 'blue'));
+  if (!good || !raw) return good ?? raw;
+  const far = (b: Building) => { const c = centre(b); return Math.hypot(c.x - x, c.y - y); };
+  return far(good) <= far(raw) * 2 + 4 ? good : raw;
+}
+
+/** Brings a machine what it needs, from storage or from the machine that makes it. */
+function stepFeed(w: World, d: Drone, id: number) {
+  const m = getBuilding(w, id), need = m && BUILDINGS[m.type].recipe?.from;
+  if (!m || !need) { d.job = null; return; }
+  if (d.cargo && d.cargoType !== need) { unload(w, d); return; }
+  const room = intake(m, need);
+  if (room < 1 || (!d.cargo && room < DRONE.capacity)) {
+    d.status = 'standing-by';
+    flyToBuilding(d, m);
+    return;
+  }
+  d.status = 'supplying';
+  if (d.cargo) {
+    if (!flyToBuilding(d, m)) return;
+    const n = Math.min(d.cargo, room);
+    m.ore[need] += n;
+    d.cargo -= n;
+    return;
+  }
+  const c = centre(m), from = nearest(w, c.x, c.y, (b) => canTake(b, need));
+  if (!from) { d.status = 'no-ore'; return; }
+  if (flyToBuilding(d, from)) pickUp(d, from, need, DRONE.capacity);
 }
 
 /** Ore a turret has room for. */
@@ -408,7 +511,7 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
     job.turret = post.id;
   }
   const p = centre(post);
-  if (d.cargo && d.cargoType !== 'blue') { unload(w, d); return; }
+  if (d.cargo && !loadable(d.cargoType)) { unload(w, d); return; }
   if (d.cargo) {
     let to: Building | undefined;
     for (const b of w.buildings) {
@@ -424,15 +527,15 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
     d.status = 'supplying';
     if (flyToBuilding(d, to)) {
       const n = Math.min(d.cargo, ammoRoom(to));
-      to.ammo += n * BUILDINGS[to.type].turret!.shotsPerOre;
+      loadTurret(to, d.cargoType, n);
       d.cargo -= n;
     }
     return;
   }
-  const from = nearest(w, p.x, p.y, (b) => isStore(b) && b.ore.blue > 0);
+  const from = shotSource(w, p.x, p.y);
   if (!from) { d.status = 'no-ore'; return; }
   d.status = 'supplying';
-  if (flyToBuilding(d, from)) pickUp(d, from, 'blue', DRONE.capacity);
+  if (flyToBuilding(d, from)) pickUp(d, from, from.ore.ammo > 0 && canTake(from, 'ammo') ? 'ammo' : 'blue', DRONE.capacity);
 }
 
 /** One automatic trip: storage to turret, then back to whatever the drone was doing. */
@@ -440,25 +543,25 @@ function stepRefill(w: World, d: Drone, turret: number) {
   const back = () => { d.job = d.prev; d.prev = null; d.timer = 0; };
   const t = getBuilding(w, turret);
   if (!t || ammoRoom(t) < 1) { back(); return; }
-  if (d.cargo && d.cargoType !== 'blue') { unload(w, d); return; }
+  if (d.cargo && !loadable(d.cargoType)) { unload(w, d); return; }
   d.status = 'supplying';
   if (d.cargo) {
     if (!flyToBuilding(d, t)) return;
     const n = Math.min(d.cargo, ammoRoom(t));
-    t.ammo += n * BUILDINGS[t.type].turret!.shotsPerOre;
+    loadTurret(t, d.cargoType, n);
     d.cargo -= n;
     back();
     return;
   }
-  const c = centre(t), from = nearest(w, c.x, c.y, (b) => isStore(b) && b.ore.blue > 0);
+  const c = centre(t), from = shotSource(w, c.x, c.y);
   if (!from) { back(); return; }
-  if (flyToBuilding(d, from)) pickUp(d, from, 'blue', DRONE.capacity);
+  if (flyToBuilding(d, from)) pickUp(d, from, from.ore.ammo > 0 && canTake(from, 'ammo') ? 'ammo' : 'blue', DRONE.capacity);
 }
 
 /** Automatic loading: sends idle drones first, then borrows miners for turrets that are running low. */
 function dispatchRefills(w: World) {
   if (!w.autoLoad || w.tick % 5) return;
-  const stock = totalOre(w, 'blue') > 0;
+  const stock = totalOre(w, 'blue') + totalOre(w, 'ammo') > 0;
   const low = w.buildings.filter((b) => ammoRoom(b) >= 1 && fullness(b) < AUTO_LOAD.topUpBelow).sort((a, b) => fullness(a) - fullness(b));
   let busy = w.drones.filter((d) => d.job?.kind === 'refill').length;
   for (const t of low) {
@@ -470,7 +573,7 @@ function dispatchRefills(w: World) {
       for (const d of w.drones) {
         const idle = !d.job;
         if (!idle && !(borrow && (d.job!.kind === 'mine' || d.job!.kind === 'ferry'))) continue;
-        if (d.cargo ? d.cargoType !== 'blue' : !stock) continue;
+        if (d.cargo ? !loadable(d.cargoType) : !stock) continue;
         const dist = Math.hypot(d.x - c.x, d.y - c.y) + (idle ? 0 : 1000);
         if (dist < best) { best = dist; pick = d; }
       }
@@ -516,6 +619,9 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
     case 'supply':
       stepSupply(w, d, job);
       return;
+    case 'feed':
+      stepFeed(w, d, job.machine);
+      return;
     case 'refill':
       stepRefill(w, d, job.turret);
       return;
@@ -531,6 +637,19 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
       }
     }
   }
+}
+
+/** Machines take their input at the start and hand over the result at the end, waiting while it has no room. */
+function stepMachine(w: World, b: Building) {
+  const def = BUILDINGS[b.type], recipe = def.recipe;
+  if (!recipe || !b.done) return;
+  if (b.timer && --b.timer === 0) {
+    b.ore[recipe.to] += recipe.toCount;
+    if (recipe.to === 'ammo') w.made += recipe.toCount;
+  }
+  if (b.timer || b.ore[recipe.from] < recipe.fromCount || b.ore[recipe.to] + recipe.toCount > def.storage[recipe.to]) return;
+  b.ore[recipe.from] -= recipe.fromCount;
+  b.timer = Math.round(recipe.seconds * TICKS_PER_SECOND);
 }
 
 export function step(w: World): GameEvent[] {
@@ -556,6 +675,7 @@ export function step(w: World): GameEvent[] {
     }
   }
 
+  for (const b of w.buildings) stepMachine(w, b);
   dispatchRefills(w);
   for (const d of w.drones) stepDrone(w, d, ev);
   stepBelts(w);

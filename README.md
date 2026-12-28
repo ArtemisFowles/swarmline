@@ -22,6 +22,7 @@ npm run dev
 | `src/sim/data.ts` | **All balance numbers**: costs, speeds, storage, building sizes |
 | `src/sim/combat.ts` | Waves, enemy movement, turrets, damage |
 | `src/sim/belts.ts` | Conveyor belts |
+| `src/sim/shields.ts` | Shield walls between pylons |
 | `src/sim/objectives.ts` | The goals shown to the player |
 | `src/view/` | 3D drawing, mouse and touch input, on-screen panels |
 | `tests/` | Rules tests, including scripted players that check the balance on 10 maps |
@@ -36,19 +37,23 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 
 - **Two ores.** Blue is common and pays for everything. Red is rare and goes into higher-level buildings.
 - Each ore tile fits one drone. A drone carries 4 of one ore per trip, to the nearest storage that takes it.
-- The Core holds both ores. A depot holds only one, and can be switched while it is empty.
+- The Core holds both ores. A depot holds only one item (either ore, plates or ammo), and can be switched while it is empty.
 - Ore is physical: it sits in a particular building until a drone moves it. New drones use only blue ore in the Core.
 - Buildings are placed as sites, and drones carry the ore to them.
-- Turrets fire blue ore. They hold little and empty in seconds, so what matters is how fast ore reaches them.
+- Turrets fire ammo or raw blue ore. They hold little and empty in seconds, so what matters is how fast ore reaches them.
 - With auto-load on, idle drones top turrets up, and miners are borrowed when a turret runs low. A drone can also be assigned to a turret by hand.
 - Belts move ore along the grid:
   - pointing into a building delivers to it (the Core, a depot or a turret)
   - beside a building that stores ore, it takes ore from it, unless that building is its destination
   - on or beside an ore patch, it digs it
   - pointing into another belt, it merges
-  - it only picks up ore its destination can hold, so it does not jam itself
+  - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row
+  - drawn on through a depot or machine, it goes in one side and comes out of the other with the finished product
+  - it only picks up what its last stop can hold, so it does not jam itself
+- A smelter turns 2 blue ore into 1 plate, and an ammo factory turns 1 plate into 2 ammo. Turrets still accept raw blue ore, but ammo does twice the damage and spare damage carries into the next enemy.
+- Shield walls stand between two pylons in the same row or column, up to 7 tiles apart. Every hit on a shield is split between its two pylons, and it falls when either is lost. Turret fire, drones and belts pass through.
 - Waves arrive on a timer from a side announced in advance, and from two sides from wave 6.
-- The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters will rank just below turrets.
+- The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters rank just below turrets. Shield pylons are only attacked when the shield is in the way.
 - Shoot one and it turns on that turret, along with others nearby (they turn orange). They go around obstacles, and break through only when walled off.
 - Drones fly, so the swarm ignores them.
 - Damaged buildings mend by themselves after 10 quiet seconds. Losing the Core ends the game.
@@ -59,7 +64,8 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - [x] 2. Manual economy: drones, ore, storage, build costs
 - [x] 3. First defense: loaded turrets, one enemy, timed waves, a second ore
 - [x] 4. Conveyor belts, automatic turret loading
-- [ ] 5. Production: smelter, ammo factory, belt splitters
-- [ ] 6. Swarms, nests, walls, attacks that react to expansion
+- [x] 5. Production: smelter, ammo factory, belts through buildings, shield walls
+- [ ] Belt splitters, if passing through buildings turns out not to be enough
+- [ ] 6. Swarms, nests, attacks that react to expansion
 - [ ] 7. Research tree
 - [ ] 8. Tutorial, balancing, polish

@@ -3,10 +3,16 @@
 export const TICKS_PER_SECOND = 20;
 export const MAP_SIZE = 64;
 
-/** Blue is common and pays for everything. Red is rare and goes into higher-level buildings. */
-export type Res = 'blue' | 'red';
-export const RESOURCES: Res[] = ['blue', 'red'];
+/**
+ * Blue ore is common and pays for everything. Red ore is rare and goes into higher-level buildings.
+ * Plates and ammo are made by machines.
+ */
+export type Res = 'blue' | 'red' | 'plate' | 'ammo';
+export const RESOURCES: Res[] = ['blue', 'red', 'plate', 'ammo'];
+export const RES_NAMES: Record<Res, string> = { blue: 'Blue', red: 'Red', plate: 'Plate', ammo: 'Ammo' };
 export type Amounts = Record<Res, number>;
+/** Fills in zero for everything not listed. */
+export const amounts = (a: Partial<Amounts> = {}): Amounts => ({ blue: 0, red: 0, plate: 0, ammo: 0, ...a });
 
 export const DRONE = {
   speed: 3, // tiles per second
@@ -17,14 +23,22 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy';
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory';
 
 export interface TurretDef {
   range: number; // tiles
   damage: number;
   shotsPerSecond: number;
-  shotsPerOre: number; // blue ore
+  shotsPerOre: number; // per blue ore or per ammo
   maxShots: number;
+}
+
+export interface Recipe {
+  from: Res;
+  fromCount: number;
+  to: Res;
+  toCount: number;
+  seconds: number;
 }
 
 export interface BuildingDef {
@@ -40,23 +54,32 @@ export interface BuildingDef {
   buildable: boolean;
   blurb: string;
   turret?: TurretDef;
+  recipe?: Recipe;
 }
 
-const NONE: Amounts = { blue: 0, red: 0 };
+const NONE = amounts();
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
-  core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { blue: 150, red: 50 }, droneCap: 4, hp: 600, buildable: false,
+  core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { blue: 150, red: 50, plate: 50, ammo: 50 }, droneCap: 4, hp: 600, buildable: false,
     blurb: 'Builds drones, using only the blue ore stored here.' },
-  depot: { name: 'Depot', w: 2, h: 2, cost: { blue: 30, red: 0 }, storage: { blue: 100, red: 100 }, droneCap: 0, hp: 160, buildable: true,
-    blurb: 'Holds 100 of one ore, blue or red. Press Tab to choose which. You can also switch it later while it is empty.' },
-  bay: { name: 'Drone bay', w: 2, h: 2, cost: { blue: 40, red: 10 }, storage: NONE, droneCap: 4, hp: 160, buildable: true,
+  depot: { name: 'Depot', w: 2, h: 2, cost: amounts({ blue: 30 }), storage: { blue: 100, red: 100, plate: 100, ammo: 100 }, droneCap: 0, hp: 160, buildable: true,
+    blurb: 'Holds 100 of one item: blue, red, plates or ammo. Press Tab to choose. You can also switch it later while it is empty.' },
+  bay: { name: 'Drone bay', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: NONE, droneCap: 4, hp: 160, buildable: true,
     blurb: 'Raises the drone limit by 4.' },
-  turret: { name: 'Turret', w: 1, h: 1, cost: { blue: 25, red: 0 }, storage: NONE, droneCap: 0, hp: 140, buildable: true,
+  turret: { name: 'Turret', w: 1, h: 1, cost: amounts({ blue: 25 }), storage: NONE, droneCap: 0, hp: 140, buildable: true,
     blurb: 'Fires fast and holds little, so keep blue ore coming. The swarm goes for turrets first.',
     turret: { range: 8, damage: 5, shotsPerSecond: 6, shotsPerOre: 4, maxShots: 32 } },
-  heavy: { name: 'Heavy turret', w: 2, h: 2, cost: { blue: 50, red: 30 }, storage: NONE, droneCap: 0, hp: 320, buildable: true,
+  heavy: { name: 'Heavy turret', w: 2, h: 2, cost: amounts({ blue: 50, red: 30 }), storage: NONE, droneCap: 0, hp: 320, buildable: true,
     blurb: 'Kills with one shot, from farther away. Uses more blue ore.',
     turret: { range: 11, damage: 30, shotsPerSecond: 2, shotsPerOre: 1, maxShots: 12 } },
+  pylon: { name: 'Shield pylon', w: 1, h: 1, cost: amounts({ blue: 15 }), storage: NONE, droneCap: 0, hp: 350, buildable: true,
+    blurb: 'Holds up a shield to the pylons it is linked with. Hits on the shield drain both.' },
+  smelter: { name: 'Smelter', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: amounts({ blue: 12, plate: 12 }), droneCap: 0, hp: 200, buildable: true,
+    blurb: 'Turns 2 blue ore into a plate.',
+    recipe: { from: 'blue', fromCount: 2, to: 'plate', toCount: 1, seconds: 2 } },
+  factory: { name: 'Ammo factory', w: 3, h: 2, cost: amounts({ blue: 50, red: 20 }), storage: amounts({ plate: 12, ammo: 24 }), droneCap: 0, hp: 240, buildable: true,
+    blurb: 'Turns a plate into 2 ammo. Ammo hits twice as hard as raw ore.',
+    recipe: { from: 'plate', fromCount: 1, to: 'ammo', toCount: 2, seconds: 2 } },
 };
 
 export const START_ORE = 40;
@@ -64,6 +87,15 @@ export const START_ORE = 40;
 export const DEMOLISH_REFUND = 0.5;
 /** When a tile runs dry, a miner looks this many tiles around it for another. */
 export const MINE_SEARCH_RADIUS = 3;
+
+/** Real ammo against raw ore. Damage left over after a kill carries on into the next enemy behind. */
+export const AMMO = { damage: 2, carryRadius: 1.5 };
+
+/** Most open tiles one shield can span between two pylons. */
+export const SHIELD = { maxGap: 7 };
+
+/** Building sites are flimsy until they are finished. */
+export const SITE_HEALTH = 0.15;
 
 /** A supply drone also looks after turrets this close to the one it was sent to. */
 export const SUPPLY_RADIUS = 8;
@@ -102,10 +134,10 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
 /**
  * What the swarm goes for. The number is how many extra tiles it will walk past that
  * kind of building to reach something it likes better, so 0 is the top of the list.
- * Production buildings (smelter, factory) belong around 6: right after turrets, because losing them hurts most.
+ * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { turret: 0, heavy: 0, bay: 12, depot: 16, core: 24 } satisfies Record<BuildingType, number>,
+  reluctance: { turret: 0, heavy: 0, smelter: 6, factory: 6, bay: 12, depot: 16, core: 24, pylon: 60 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,

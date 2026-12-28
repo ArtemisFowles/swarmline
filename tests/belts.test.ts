@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { beltAt, destination, wholeLine } from '../src/sim/belts';
-import { BELT, BUILDINGS, TICKS_PER_SECOND, type BuildingType, type Res } from '../src/sim/data';
+import { BELT, BUILDINGS, TICKS_PER_SECOND, type BuildingType, type Res, amounts } from '../src/sim/data';
 import { command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, WORLD_VERSION, type Dir, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
@@ -14,12 +14,12 @@ function empty(): World {
   w.rocks.fill(0); w.ore.fill(0); w.oreMax.fill(0); w.red.fill(0);
   w.nextWave = 1e9;
   w.autoLoad = false;
-  getCore(w).ore = { blue: 100, red: 20 };
+  getCore(w).ore = amounts({ blue: 100, red: 20 });
   return w;
 }
 function add(w: World, type: BuildingType, x: number, y: number, ore: Partial<Record<Res, number>> = {}, holds: Res = 'blue') {
   const b = makeBuilding(w.nextId++, type, x, y);
-  Object.assign(b, { done: true, holds, ore: { blue: 0, red: 0, ...ore } });
+  Object.assign(b, { done: true, holds, ore: amounts(ore) });
   w.buildings.push(b);
   return b;
 }
@@ -175,11 +175,14 @@ describe('belt upkeep', () => {
     expect(copy).toEqual(w);
     const old: any = JSON.parse(JSON.stringify(createWorld(2)));
     for (const k of ['belts', 'beltRev', 'belted', 'autoLoad']) delete old[k];
+    delete old.made;
+    for (const b of old.buildings) { delete b.good; b.ore = { blue: 40, red: 5 }; }
     Object.assign(old, { version: 2, objective: 7 });
     old.buildings.push({ ...makeBuilding(50, 'turret', 5, 5), done: true, ammo: 40 });
     const m = migrate(old)!;
     run(m, 5);
     expect(m).toMatchObject({ version: WORLD_VERSION, objective: 8, autoLoad: true });
+    expect(getCore(m).ore).toMatchObject({ red: 5, plate: 0, ammo: 0 });
     expect(m.buildings[1].ammo).toBeLessThanOrEqual(BUILDINGS.turret.turret!.maxShots);
   });
 });

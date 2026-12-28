@@ -1,11 +1,12 @@
 import { beltAt, destination } from '../sim/belts';
 import { spawnPoint, waveAngles } from '../sim/combat';
-import { BELT, BUILDINGS, DRONE, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
+import { shields } from '../sim/shields';
+import { BELT, BUILDINGS, DRONE, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, totalOre } from '../sim/sim';
+import { crewOf, droneCap, getBuilding, getCore, inArea, nextRes, totalOre } from '../sim/sim';
 import { centre, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
-import type { Renderer } from './renderer';
+import { NOUN, type Renderer } from './renderer';
 
 export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -14,20 +15,22 @@ const attr = (e: Element, k: string, v: boolean) => { if (e.getAttribute(k) !== 
 
 const STATUS: Record<DroneStatus, string> = {
   idle: 'idle', moving: 'moving', mining: 'mining', delivering: 'delivering', building: 'building',
-  ferrying: 'ferrying', supplying: 'loading turrets', 'standing-by': 'standing by, turrets full', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore',
+  ferrying: 'ferrying', supplying: 'bringing supplies', 'standing-by': 'standing by, nothing needed', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore',
 };
 
 const KEYS = {
   mouse: [
     ['Click or drag a box', 'Select drones. Hold Shift to add more'],
-    ['Right-click', 'Send drones to ore, a site, a depot, a turret or open ground'],
+    ['Right-click', 'Send drones to ore, a site, a depot, a turret, a machine or open ground'],
     ['W A S D or arrows', 'Move the camera. Dragging with the middle button also works'],
     ['Scroll', 'Zoom'],
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
-    ['Tab', 'While placing a depot, switch it between blue and red'],
+    ['Tab', 'While placing a depot, change what it holds'],
     ['5', 'Draw belts: hold the button and trace the path. Trace back to undo'],
-    ['X', 'Remove the selected building or belt line'],
+    ['6', 'Shield wall: click each corner in turn. Click a pylon to join it. Right-click to end'],
+    ['7, 8', 'Smelter and ammo factory'],
+    ['X', 'Remove what is selected. With nothing selected, drag over an area to clear it'],
     ['R', 'Auto-load turrets on or off'],
     ['F, G', 'Select idle drones, or all drones'],
     ['B', 'Build a drone'],
@@ -41,6 +44,8 @@ const KEYS = {
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
     ['Belt', 'Pick Belt below, then drag along the path with one finger'],
+    ['Shield', 'Pick Shield below, then tap each corner'],
+    ['Remove', 'Pick Remove below, then drag over an area'],
     ['Place a building', 'Pick it below, tap a spot, then press Place here'],
   ],
 };
@@ -86,15 +91,17 @@ export class Hud {
 
   update(w: World, speed: number, time: number) {
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
-    for (const r of RESOURCES) {
+    for (const r of ['blue', 'red'] as const) {
       text(`s-${r}`, `${core.ore[r]}/${BUILDINGS.core.storage[r]}`);
-      text(`s-${r}-all`, innerWidth <= 620 ? r : `${r} in Core, ${totalOre(w, r)} in all`);
+      text(`s-${r}-all`, innerWidth <= 1180 ? r : `${r} in Core, ${totalOre(w, r)} in all`);
     }
+    text('s-plate', String(totalOre(w, 'plate')));
+    text('s-ammo', String(totalOre(w, 'ammo')));
     text('s-drones', `${w.drones.length}/${cap}`);
     for (const b of document.querySelectorAll<HTMLElement>('[data-speed]')) attr(b, 'aria-pressed', +b.dataset.speed! === speed);
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) attr(b, 'aria-pressed', this.input.ghost?.type === b.dataset.build);
 
-    attr($('belt'), 'aria-pressed', this.input.belting);
+    for (const t of ['belt', 'shield', 'remove'] as const) attr($(t), 'aria-pressed', this.input.tool === t);
     attr($('auto'), 'aria-pressed', w.autoLoad);
     text('auto-n', w.autoLoad ? 'on' : 'off');
     text('idle-n', `${idle} idle`);
@@ -166,32 +173,43 @@ export class Hud {
   }
 
   private panel(w: World) {
-    const { ghost, selected, building, belting, trace } = this.input;
+    const { ghost, selected, building, tool, trace } = this.input;
     const belt = this.input.belt === null ? undefined : beltAt(w, this.input.belt);
     const b = building === null ? undefined : getBuilding(w, building);
-    $('panel').hidden = !ghost && !belting && !selected.size && !b && !belt;
+    $('panel').hidden = !ghost && !tool && !selected.size && !b && !belt;
     $('place-ok').hidden = !ghost || !this.input.touch;
-    $('place-no').hidden = !ghost && !belting;
-    text('place-no', belting ? 'Done' : 'Cancel');
-    $('remove-line').hidden = $('remove-tile').hidden = belting || !!ghost || !belt;
-    const depot = ghost?.type === 'depot' ? ghost : !ghost && !belting && b?.type === 'depot' && !b.ore[b.holds] ? b : null;
+    $('place-no').hidden = !ghost && !tool;
+    text('place-no', tool ? 'Done' : 'Cancel');
+    $('remove-line').hidden = $('remove-tile').hidden = !!tool || !!ghost || !belt;
+    const depot = ghost?.type === 'depot' ? ghost : !ghost && !tool && b?.type === 'depot' && !b.ore[b.holds] ? b : null;
     $('switch').hidden = !depot;
-    if (depot) text('switch', `${depot.holds === 'blue' ? 'Red' : 'Blue'} instead${ghost && !this.input.touch ? ' (Tab)' : ''}`);
-    $('demolish').hidden = belting || !!ghost || !b || b.type === 'core';
-    $('cancel-drone').hidden = belting || !!ghost || b?.type !== 'core' || !b.queue;
-    if (belting) {
+    if (depot) text('switch', `${RES_NAMES[nextRes(depot.holds)]} instead${ghost && !this.input.touch ? ' (Tab)' : ''}`);
+    $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core';
+    $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
+    if (tool === 'shield') {
+      const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
+      text('p-title', 'Shield wall');
+      text('p-text', this.input.corner === null ? 'Click where the first corner goes, or on a pylon to continue from it.'
+        : !plan ? 'Pick the next corner.' : plan.ok ? `${fresh * BUILDINGS.pylon.cost.blue} blue. Right-click to end the wall` : 'Blocked. Pylons need free ground, with nothing built in between.');
+    } else if (tool === 'remove') {
+      const a = this.input.area();
+      const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;
+      const belts = a ? w.belts.filter((t) => { const x = t.tile % w.size, y = Math.floor(t.tile / w.size); return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1; }).length : 0;
+      text('p-title', 'Remove');
+      text('p-text', n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : 'Drag over an area to clear everything in it except the Core.');
+    } else if (tool === 'belt') {
       const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
-      text('p-text', !trace ? 'Hold and trace a path from ore or storage into another building.'
+      text('p-text', !trace ? 'Hold and trace a path from ore or storage. Draw on through turrets to feed a whole row.'
         : cost > have ? `${cost} blue needed, you have ${have}` : `${cost} blue${trace.end === null ? '. Trace into a building to connect it' : ', connected'}`);
     } else if (ghost) {
-      text('p-title', ghost.type === 'depot' ? `${ghost.holds === 'blue' ? 'Blue' : 'Red'} depot` : BUILDINGS[ghost.type].name);
+      text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? BUILDINGS[ghost.type].blurb : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
-      text('p-title', b.type === 'depot' ? `${b.holds === 'blue' ? 'Blue' : 'Red'} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
+      text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
-        ? (d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded. ` : '') + d.blurb
+        ? (d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded, ${b.good} of them real ammo. ` : '') + d.blurb
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${r}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);
@@ -246,6 +264,8 @@ export class Hud {
       g.fillStyle = w.rocks[i] ? '#523558' : w.red[i] ? '#ff5468' : '#5cb8ff';
       g.fillRect(i % n, Math.floor(i / n), 1.05, 1.05);
     }
+    g.fillStyle = '#7fe9ff';
+    for (const sh of shields(w)) for (const t of sh.tiles) g.fillRect(t % n, Math.floor(t / n), 1, 1);
     g.fillStyle = '#e6d9ea';
     for (const b of w.belts) g.fillRect(b.tile % n, Math.floor(b.tile / n), 1, 1);
     const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };

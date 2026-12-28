@@ -1,5 +1,6 @@
 import { beltAt } from './belts';
-import { BELT, BUILDINGS, ENEMY, REPAIR, SWARM, TICKS_PER_SECOND, WAVES } from './data';
+import { AMMO, BELT, BUILDINGS, ENEMY, REPAIR, SWARM, TICKS_PER_SECOND, WAVES } from './data';
+import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
 import { centre, rng, stamp, type Building, type Enemy, type World } from './world';
 
@@ -28,6 +29,8 @@ function fields(w: World): Fields {
     const d = BUILDINGS[b.type];
     for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) owner[y * w.size + x] = b.id;
   }
+  // A standing shield blocks like a building.
+  for (const s of shields(w)) if (isUp(w, s)) for (const t of s.tiles) if (!w.rocks[t]) owner[t] = s.a;
   f = { stamp: now, key, owner, maps: new Map() };
   cache.set(w, f);
   return f;
@@ -130,10 +133,10 @@ function launchWave(w: World, ev: GameEvent[]) {
 
 // ---- Fighting ----
 
-function hit(w: World, b: Building, ev: GameEvent[]) {
+function hit(w: World, b: Building, damage: number, ev: GameEvent[]) {
   if (w.tick - b.hurt > secs(REPAIR.delaySeconds)) ev.push({ type: 'attacked', id: b.id });
   b.hurt = w.tick;
-  b.hp -= ENEMY.damage;
+  b.hp -= damage;
   if (b.hp > 0) return;
   b.hp = 0;
   if (b.type === 'core') {
@@ -142,6 +145,7 @@ function hit(w: World, b: Building, ev: GameEvent[]) {
     return;
   }
   w.buildings.splice(w.buildings.indexOf(b), 1);
+  unlink(w, b.id);
   ev.push({ type: 'destroyed', building: b.type, ...centre(b) });
 }
 
@@ -159,7 +163,8 @@ function sortByTile(w: World): Crowd {
 function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
   if (e.target !== undefined && !w.buildings.some((b) => b.id === e.target)) e.target = undefined;
   const n = w.size, { owner } = fields(w), tx = Math.floor(e.x), ty = Math.floor(e.y);
-  const next = owner[ty * n + tx] ? -1 : nextTile(w, field(w, e.target ?? CALM), owner, tx, ty);
+  // Something may have been built on top of it. If that is a shield, it can simply step off.
+  const next = owner[ty * n + tx] && !shieldAt(w, ty * n + tx) ? -1 : nextTile(w, field(w, e.target ?? CALM), owner, tx, ty);
   const belt = next < 0 && !owner[ty * n + tx] ? beltAt(w, ty * n + tx) : undefined;
   if (belt) {
     // Nothing better in reach than the belt it is standing on.
@@ -180,10 +185,17 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     gx = e.x + (e.x - c.x || 0.1);
     gy = e.y + (e.y - c.y || 0.1);
   } else if (owner[next]) {
-    const b = w.buildings.find((o) => o.id === owner[next])!, d = BUILDINGS[b.type];
+    const shield = shieldAt(w, next);
+    // For a shield, the thing to reach is the piece of it on that tile.
+    const b = shield ? { x: next % n, y: Math.floor(next / n) } : w.buildings.find((o) => o.id === owner[next])!;
+    const d = shield ? { w: 1, h: 1 } : BUILDINGS[(b as Building).type];
     const nx = Math.max(b.x, Math.min(b.x + d.w, e.x)), ny = Math.max(b.y, Math.min(b.y + d.h, e.y));
     if (Math.hypot(nx - e.x, ny - e.y) < 0.45) {
-      if (++e.timer >= secs(ENEMY.biteSeconds)) { e.timer = 0; hit(w, b, ev); }
+      if (++e.timer >= secs(ENEMY.biteSeconds)) {
+        e.timer = 0;
+        if (shield) for (const p of pylons(w, shield)) hit(w, p, ENEMY.damage / 2, ev);
+        else hit(w, b as Building, ENEMY.damage, ev);
+      }
       return;
     }
     gx = nx;
@@ -231,13 +243,21 @@ function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   }
   if (!target) return;
   b.ammo--;
+  const good = b.good > 0;
+  if (good) b.good--;
   b.timer = secs(1 / t.shotsPerSecond) - 1;
-  target.hp -= t.damage;
+  let power = t.damage * (good ? AMMO.damage : 1);
   ev.push({ type: 'shot', turret: b.id, x: target.x, y: target.y });
   provoke(w, target, b.id);
-  if (target.hp <= 0) {
+  for (let e: Enemy | undefined = target; e && power > 0;) {
+    const dealt = Math.min(e.hp, power);
+    e.hp -= dealt;
+    power -= dealt;
+    if (e.hp > 0) break;
     w.kills++;
-    ev.push({ type: 'killed', x: target.x, y: target.y });
+    ev.push({ type: 'killed', x: e.x, y: e.y });
+    const at: Enemy = e;
+    e = good ? w.enemies.find((o) => o.hp > 0 && Math.hypot(o.x - at.x, o.y - at.y) < AMMO.carryRadius) : undefined;
   }
 }
 
@@ -252,7 +272,7 @@ export function stepCombat(w: World, ev: GameEvent[]) {
   }
   for (const b of w.buildings) {
     const max = BUILDINGS[b.type].hp;
-    if (b.hp < max && w.tick - b.hurt > secs(REPAIR.delaySeconds)) b.hp = Math.min(max, b.hp + REPAIR.hpPerSecond / TICKS_PER_SECOND);
+    if (b.done && b.hp < max && w.tick - b.hurt > secs(REPAIR.delaySeconds)) b.hp = Math.min(max, b.hp + REPAIR.hpPerSecond / TICKS_PER_SECOND);
   }
   if (!w.enemies.length) w.cleared = w.wave;
 }

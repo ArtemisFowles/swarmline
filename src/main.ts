@@ -59,10 +59,17 @@ function onKey(k: string) {
   if (k === '2') input.startPlacing('bay');
   if (k === '3') input.startPlacing('turret');
   if (k === '4') input.startPlacing('heavy');
-  if (k === '5') input.toggleBelts();
+  if (k === '5') input.use('belt');
+  if (k === '6') input.use('shield');
+  if (k === '7') input.startPlacing('smelter');
+  if (k === '8') input.startPlacing('factory');
   if (k === 'tab') input.flipDepot();
   if (k === 'r') toggleAuto();
-  if (k === 'x' || k === 'delete') { if (input.belt !== null) removeBelts(true); else demolish(); }
+  if (k === 'x' || k === 'delete') {
+    if (input.belt !== null) removeBelts(true);
+    else if (input.building !== null) demolish();
+    else input.use('remove');
+  }
   if (k === 'f') pickIdle();
   if (k === 'g') pickAll();
   if (k === 'b') send({ type: 'queue-drone' });
@@ -90,7 +97,7 @@ $('cancel-drone').onclick = () => send({ type: 'cancel-drone' });
 $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
-$('belt').onclick = () => input.toggleBelts();
+for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
 $('auto').onclick = toggleAuto;
 $('switch').onclick = () => { if (input.ghost) input.flipDepot(); else if (input.building !== null) send({ type: 'switch-depot', id: input.building }); };
 $('place-ok').onclick = () => input.confirmPlace();
@@ -140,7 +147,7 @@ function frame(now: number) {
   }
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
-  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt);
+  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area());
   hud.update(world, speed, now / 1000);
   requestAnimationFrame(frame);
 }

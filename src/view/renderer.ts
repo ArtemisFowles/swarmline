@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { DX, DY, beltAt, destination, inlet, opposite } from '../sim/belts';
-import { BUILDINGS, RESOURCES, type BuildingType, type Res } from '../sim/data';
-import { craftProgress, crewOf, getBuilding, isStore, type GameEvent } from '../sim/sim';
+import { DX, DY, beltAt, destination, inlet, opposite, openings } from '../sim/belts';
+import { isUp, pylons, shields } from '../sim/shields';
+import { BUILDINGS, RESOURCES, amounts, type BuildingType, type Res } from '../sim/data';
+import { craftProgress, crewOf, getBuilding, inArea, isStore, passesUnder, type GameEvent } from '../sim/sim';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
@@ -11,11 +12,15 @@ import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type W
 const MAX_BELTS = 4096, MAX_ITEMS = 8192;
 /** Provoked creatures turn orange, so you can see them going for a turret. */
 const CALM_BUG = new THREE.Color('#ffffff'), ANGRY_BUG = new THREE.Color('#ff8a5a').multiplyScalar(1.5);
+/** What to call a number of something. */
+export const NOUN: Record<Res, string> = { blue: 'blue', red: 'red', plate: 'plates', ammo: 'ammo' };
+/** How far a turret rises to let a belt pass underneath. */
+const LIFT = 0.58;
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
 const HOVER = 1.7;
-const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', trim: '#ffc93c', bug: '#c2f04a', bad: '#ff3f55' };
+const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', shield: '#7fe9ff', bad: '#ff3f55' };
 
 const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
@@ -23,6 +28,10 @@ const M = {
   white: mat(C.white), grey: mat(C.grey), deep: mat(C.deep), trim: mat(C.trim),
   blue: mat(C.blue, { roughness: 0.3, emissive: '#0a4f9e', emissiveIntensity: 0.6 }),
   red: mat(C.red, { roughness: 0.3, emissive: '#8a0d22', emissiveIntensity: 0.6 }),
+  plate: mat(C.plate, { roughness: 0.35, metalness: 0.35 }),
+  ammo: mat(C.ammo, { roughness: 0.35, emissive: '#7a4300', emissiveIntensity: 0.5 }),
+  glow: new THREE.MeshBasicMaterial({ color: '#ff9a3c' }),
+  shield: new THREE.MeshBasicMaterial({ color: C.shield }),
   bug: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, flatShading: true }),
   spark: new THREE.MeshBasicMaterial({ color: C.bug }),
   rock: mat(C.rock, { roughness: 1 }),
@@ -39,6 +48,7 @@ function part(parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Materi
   return p;
 }
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+const sum = (a: Record<Res, number>) => RESOURCES.reduce((n, r) => n + a[r], 0);
 const cyl = (r1: number, r2: number, h: number, n = 8) => new THREE.CylinderGeometry(r1, r2, h, n);
 
 /** Models are centred on the footprint, sitting on y = 0. */
@@ -105,6 +115,42 @@ const MODELS: Record<BuildingType, () => THREE.Group> = {
     g.add(head);
     return g;
   },
+  pylon() {
+    const g = new THREE.Group();
+    part(g, cyl(0.42, 0.48, 0.22, 6), M.deep, 0, 0.11);
+    part(g, cyl(0.16, 0.3, 1.1, 6), M.white, 0, 0.75);
+    part(g, new THREE.OctahedronGeometry(0.24), M.shield, 0, 1.45).castShadow = false;
+    return g;
+  },
+  smelter() {
+    const g = new THREE.Group();
+    part(g, box(1.85, 0.25, 1.85), M.deep, 0, 0.12);
+    part(g, box(1.5, 0.8, 1.3), M.white, 0, 0.6, 0.12);
+    part(g, box(0.9, 0.42, 0.1), M.deep, 0, 0.5, 0.79);
+    part(g, box(0.74, 0.28, 0.12), M.glow, 0, 0.48, 0.81).name = 'glow';
+    for (const x of [-0.45, 0.45]) {
+      part(g, cyl(0.17, 0.22, 1.1), M.grey, x, 1.1, -0.35);
+      part(g, cyl(0.2, 0.2, 0.12), M.trim, x, 1.6, -0.35);
+    }
+    return g;
+  },
+  factory() {
+    const g = new THREE.Group();
+    part(g, box(2.85, 0.25, 1.85), M.deep, 0, 0.12);
+    part(g, box(2.4, 0.7, 1.35), M.white, 0, 0.55);
+    for (const x of [-0.8, 0, 0.8]) part(g, box(0.5, 0.26, 1.35), M.grey, x, 1.0, 0);
+    for (const x of [-0.8, 0, 0.8]) part(g, box(0.34, 0.1, 0.9), M.glow, x, 1.15, 0).name = 'glow';
+    for (const x of [-0.18, 0.18]) part(g, cyl(0.12, 0.12, 0.5), M.ammo, x, 0.55, 0.78).rotation.x = Math.PI / 2;
+    return g;
+  },
+};
+
+/** The shape of each item, on belts and under drones, so colour is never the only difference. */
+const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
+  blue: () => new THREE.OctahedronGeometry(0.17),
+  red: () => new THREE.OctahedronGeometry(0.17).scale(0.75, 1.4, 0.75),
+  plate: () => box(0.32, 0.08, 0.24),
+  ammo: () => mergeGeometries([cyl(0.075, 0.075, 0.22).translate(-0.09, 0, 0), cyl(0.075, 0.075, 0.22).translate(0.09, 0, 0)])!,
 };
 
 /** One merged mesh per creature, drawn many times, so big swarms stay cheap. Faces -z. */
@@ -128,6 +174,8 @@ function bugGeometry() {
   return mergeGeometries(parts)!;
 }
 
+const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
+
 function droneModel() {
   const g = new THREE.Group();
   part(g, box(0.36, 0.2, 0.5), M.white);
@@ -147,10 +195,11 @@ function droneModel() {
 }
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res }
+interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
 interface BugView { x: number; y: number; px: number; py: number; turn: number }
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number }
 
+export interface Area { x0: number; y0: number; x1: number; y1: number }
 export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
 
 export class Renderer {
@@ -178,7 +227,12 @@ export class Renderer {
   private beltPlan: THREE.InstancedMesh;
   private items: Record<Res, THREE.InstancedMesh>;
   private itemAt = new WeakMap<BeltItem, { x: number; y: number }>();
+  /** Seconds since the last picture. */
+  private frame = 0;
   private beltKey = '';
+  private fields = new THREE.Group();
+  private planPosts = new THREE.Group();
+  private area = new THREE.Mesh(box(1, 0.06, 1), new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.32, depthWrite: false }));
   private drones = new Map<number, DroneView>();
   private buildings = new Map<number, BuildingView>();
   private ghosts = new Map<BuildingType, THREE.Group>();
@@ -227,7 +281,8 @@ export class Renderer {
     this.beltPlan = many(mergeGeometries([box(0.9, 0.04, 0.9).toNonIndexed().translate(0, 0.14, 0),
       new THREE.ShapeGeometry(chevron).toNonIndexed().rotateX(-Math.PI / 2).scale(1.6, 1, 1.6).translate(0, 0.2, 0)])!,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }), MAX_BELTS);
-    this.items = { blue: many(new THREE.OctahedronGeometry(0.17), M.blue, MAX_ITEMS, true), red: many(new THREE.OctahedronGeometry(0.17), M.red, MAX_ITEMS, true) };
+    this.items = Object.fromEntries(RESOURCES.map((r) => [r, many(ITEM_SHAPE[r](), M[r], MAX_ITEMS, true)])) as typeof this.items;
+    this.scene.add(this.fields, this.planPosts, this.area);
     this.bugs = new THREE.InstancedMesh(bugGeometry(), M.bug, 600);
     this.sparkMesh = new THREE.InstancedMesh(box(0.13, 0.13, 0.13), M.spark, 240);
     this.bugs.castShadow = true;
@@ -307,7 +362,7 @@ export class Renderer {
     this.map.add(rockMesh);
 
     // Red crystals are taller and thinner than blue, so shape tells them apart as well as colour.
-    this.oreMeshes = RESOURCES.map((res) => {
+    this.oreMeshes = (['blue', 'red'] as Res[]).map((res) => {
       const slots: (typeof this.oreMeshes)[number]['slots'] = [];
       w.oreMax.forEach((max, tile) => {
         if (!max || !!w.red[tile] !== (res === 'red')) return;
@@ -378,7 +433,7 @@ export class Renderer {
         if (!v) continue;
         const p = v.g.position;
         v.aim = Math.atan2(p.x - e.x, p.z - e.y);
-        const from = new THREE.Vector3(p.x - Math.sin(v.aim) * 0.7, v.head?.position.y ?? 0.5, p.z - Math.cos(v.aim) * 0.7);
+        const from = new THREE.Vector3(p.x - Math.sin(v.aim) * 0.7, (v.head?.position.y ?? 0.5) + Math.max(0, v.lift), p.z - Math.cos(v.aim) * 0.7);
         this.shots.push({ from, to: new THREE.Vector3(e.x, 0.3, e.y), born: this.now });
       }
       if (e.type === 'killed' || e.type === 'destroyed' || e.type === 'belt-cut') {
@@ -408,14 +463,18 @@ export class Renderer {
     return this.toScreen(v?.x ?? d.x, v?.y ?? d.y, v?.h ?? HOVER);
   }
 
-  draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null) {
+  draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null,
+    wall: { points: number[]; ok: boolean } | null, area: Area | null) {
+    this.frame = Math.min(0.1, Math.max(0, time - this.now));
     this.now = time;
     this.placeCamera(w.size);
     this.drawOre(w);
     this.drawBelts(w, alpha, plan, planOk);
+    this.drawShields(w, wall);
+    this.drawArea(w, area);
     this.drawBugs(w, alpha);
     this.drawEffects();
-    for (const b of w.buildings) this.drawBuilding(b);
+    for (const b of w.buildings) this.drawBuilding(w, b);
     for (const [id, v] of this.buildings) {
       if (!getBuilding(w, id)) { this.things.remove(v.g); this.buildings.delete(id); }
     }
@@ -424,14 +483,16 @@ export class Renderer {
     this.routes.geometry.dispose();
     this.routes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 
-    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost || plan ? 0.5 : 0.16;
+    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost || plan || wall || area ? 0.5 : 0.16;
     for (const g of this.ghosts.values()) g.visible = false;
     if (ghost) {
       let g = this.ghosts.get(ghost.type);
       if (!g) { g = MODELS[ghost.type](); this.ghosts.set(ghost.type, g); this.things.add(g); }
       const c = centre(ghost);
       g.visible = true;
-      g.position.set(c.x, 0.03, c.y);
+      const { w: gw, h: gh } = BUILDINGS[ghost.type];
+      const over = w.belts.some((t) => { const x = (t.tile % w.size) - ghost.x, y = Math.floor(t.tile / w.size) - ghost.y; return x >= 0 && y >= 0 && x < gw && y < gh; });
+      g.position.set(c.x, over && passesUnder(ghost.type) ? LIFT : 0.03, c.y);
       this.paint(g, ghost.ok ? M.ghostOk : M.ghostBad);
       // A depot shows its ore colour in solid, so blue and red cannot be confused.
       if (ghost.ok && ghost.type === 'depot') {
@@ -501,7 +562,7 @@ export class Renderer {
     this.beltArrow.count = w.belts.length;
     this.beltArrow.instanceMatrix.needsUpdate = true;
 
-    const n = { blue: 0, red: 0 };
+    const n = amounts();
     q.identity();
     for (const b of w.belts) for (const i of b.items) {
       if (n[i.res] >= MAX_ITEMS) continue;
@@ -514,6 +575,62 @@ export class Renderer {
     plan?.forEach((b, k) => this.beltPlan.setMatrixAt(k, m4.compose(spot(b.tile), facing(b.dir), one)));
     this.beltPlan.count = plan?.length ?? 0;
     this.beltPlan.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Shields glow blue-green and turn red as their pylons weaken. Unfinished ones show as a thin line. */
+  private drawShields(w: World, plan: { points: number[]; ok: boolean } | null) {
+    const list = shields(w);
+    while (this.fields.children.length < list.length) {
+      const m = new THREE.Mesh(box(1, 1, 1), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      m.renderOrder = 4;
+      this.fields.add(m);
+    }
+    this.fields.children.forEach((o, i) => {
+      const s = list[i], m = o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+      m.visible = !!s;
+      if (!s) return;
+      const [p, q] = pylons(w, s), up = isUp(w, s), a = centre(p), b = centre(q);
+      const health = Math.min(p.hp / BUILDINGS.pylon.hp, q.hp / BUILDINGS.pylon.hp), struck = w.tick - Math.max(p.hurt, q.hurt) < 6;
+      const height = up ? 1.15 : 0.06, flat = a.y === b.y;
+      m.position.set((a.x + b.x) / 2, height / 2 + 0.05, (a.y + b.y) / 2);
+      m.scale.set(flat ? Math.abs(a.x - b.x) : 0.1, height, flat ? 0.1 : Math.abs(a.y - b.y));
+      m.material.color.set(C.bad).lerp(new THREE.Color(C.shield), up ? health : 1);
+      m.material.opacity = struck ? 0.75 : 0.42 + (this.still.matches ? 0 : Math.sin(this.now * 2.5 + i) * 0.06);
+    });
+    const spots = plan?.points ?? [], n = w.size;
+    while (this.planPosts.children.length < spots.length * 2) {
+      const k = this.planPosts.children.length;
+      this.planPosts.add(new THREE.Mesh(k % 2 ? box(1, 0.7, 1) : cyl(0.3, 0.42, 1.2, 6), M.ghostOk));
+    }
+    this.planPosts.children.forEach((o, k) => {
+      const i = k >> 1, t = spots[i], next = spots[i + 1], m = o as THREE.Mesh;
+      m.visible = t !== undefined && (k % 2 === 0 || next !== undefined);
+      if (!m.visible) return;
+      m.material = plan!.ok ? M.ghostOk : M.ghostBad;
+      const x = (t % n) + 0.5, y = Math.floor(t / n) + 0.5;
+      if (k % 2 === 0) { m.position.set(x, 0.6, y); return; }
+      const dx = (next % n) + 0.5 - x, dy = Math.floor(next / n) + 0.5 - y;
+      m.position.set(x + dx / 2, 0.4, y + dy / 2);
+      m.scale.set(Math.abs(dx) || 0.08, 1, Math.abs(dy) || 0.08);
+    });
+  }
+
+  private marked: THREE.Group[] = [];
+  /** The remove tool's area, with everything that would go shown in red. */
+  private drawArea(w: World, a: Area | null) {
+    this.area.visible = !!a;
+    for (const g of this.marked) g.visible = false;
+    if (!a) return;
+    this.area.position.set((a.x0 + a.x1 + 1) / 2, 0.3, (a.y0 + a.y1 + 1) / 2);
+    this.area.scale.set(a.x1 - a.x0 + 1, 1, a.y1 - a.y0 + 1);
+    for (const b of inArea(w, a.x0, a.y0, a.x1, a.y1)) {
+      const v = this.buildings.get(b.id);
+      if (!v) continue;
+      if (!v.doomed) { v.doomed = MODELS[b.type](); v.doomed.scale.setScalar(1.04); this.paint(v.doomed, M.ghostBad); v.g.add(v.doomed); }
+      v.doomed.visible = true;
+      this.marked.push(v.doomed);
+    }
+    this.marked = this.marked.filter((g) => g.visible);
   }
 
   private drawBugs(w: World, alpha: number) {
@@ -576,7 +693,38 @@ export class Renderer {
     }
   }
 
-  private drawBuilding(b: Building) {
+  /**
+   * A turret with a belt underneath stands on a housing with a gap where the belt runs in and out.
+   * It rises when the belt arrives and settles back on the ground when the belt goes.
+   */
+  private drawHousing(w: World, b: Building, v: BuildingView) {
+    const open = [...openings(w, b.id)], key = open.join(), goal = open.length ? LIFT : 0;
+    // Already raised when first seen, for example after loading a save.
+    if (v.lift < 0 || this.still.matches) v.lift = goal;
+    else v.lift += Math.sign(goal - v.lift) * Math.min(Math.abs(goal - v.lift), this.frame * LIFT / 0.35);
+    if (open.length && v.housingKey !== key) {
+      if (v.housing) { v.g.remove(v.housing); v.housing.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); }); }
+      v.housingKey = key;
+      const { w: bw, h: bh } = BUILDINGS[b.type], g = v.housing = new THREE.Group();
+      part(g, box(bw - 0.04, 0.1, bh - 0.04), M.grey, 0, LIFT - 0.05);
+      for (const x of [-1, 1]) for (const y of [-1, 1]) part(g, box(0.14, LIFT - 0.1, 0.14), M.deep, x * (bw / 2 - 0.09), (LIFT - 0.1) / 2, y * (bh / 2 - 0.09));
+      // Walls on every side the belt does not use.
+      for (let x = 0; x < bw; x++) for (let y = 0; y < bh; y++) for (let s = 0; s < 4; s++) {
+        const ox = x + DX[s], oy = y + DY[s];
+        if ((ox >= 0 && oy >= 0 && ox < bw && oy < bh) || open.includes(`${(b.y + y) * w.size + b.x + x}:${s}`)) continue;
+        part(g, box(DX[s] ? 0.08 : 0.8, LIFT - 0.1, DX[s] ? 0.8 : 0.08), M.white, x + 0.5 - bw / 2 + DX[s] * 0.44, (LIFT - 0.1) / 2, y + 0.5 - bh / 2 + DY[s] * 0.44);
+      }
+      v.g.add(g);
+    }
+    if (v.housing) {
+      v.housing.visible = v.lift > 0.01;
+      v.housing.scale.y = Math.max(0.01, v.lift / LIFT);
+    }
+    v.model.position.y = v.ghost.position.y = v.lift;
+    if (v.doomed) v.doomed.position.y = v.lift;
+  }
+
+  private drawBuilding(w: World, b: Building) {
     let v = this.buildings.get(b.id);
     if (!v) {
       const g = new THREE.Group(), model = MODELS[b.type](), ghost = MODELS[b.type](), c = centre(b);
@@ -584,15 +732,17 @@ export class Renderer {
       g.position.set(c.x, 0, c.y);
       g.add(model, ghost);
       this.things.add(g);
-      const signs: THREE.Mesh[] = [];
-      model.traverse((o) => { if (o.name === 'sign') signs.push(o as THREE.Mesh); });
-      v = { g, model, ghost, signs, aim: 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
+      const signs: THREE.Mesh[] = [], glow: THREE.Object3D[] = [];
+      model.traverse((o) => { if (o.name === 'sign') signs.push(o as THREE.Mesh); if (o.name === 'glow') glow.push(o); });
+      v = { g, model, ghost, signs, glow, aim: 0, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
       this.buildings.set(b.id, v);
     }
+    if (passesUnder(b.type)) this.drawHousing(w, b, v);
     const def = BUILDINGS[b.type];
     v.ghost.visible = !b.done;
-    v.model.visible = b.done || b.delivered.blue + b.delivered.red > 0;
-    v.model.scale.y = b.done ? 1 : Math.max(0.05, (b.delivered.blue + b.delivered.red) / (def.cost.blue + def.cost.red));
+    v.model.visible = b.done || sum(b.delivered) > 0;
+    v.model.scale.y = b.done ? 1 : Math.max(0.05, sum(b.delivered) / sum(def.cost));
+    for (const o of v.glow) o.visible = b.timer > 0;
     if (v.head) {
       const t = v.aim - v.head.rotation.y;
       v.head.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * 0.35;
@@ -630,7 +780,10 @@ export class Renderer {
     v.y = y;
     v.g.position.set(x, v.h + bob, y);
     v.cargo.visible = d.cargo > 0;
-    v.cargo.material = M[d.cargoType];
+    if (v.cargo.material !== M[d.cargoType]) {
+      v.cargo.material = M[d.cargoType];
+      v.cargo.geometry = CARGO[d.cargoType] ??= ITEM_SHAPE[d.cargoType]().scale(1.25, 1.25, 1.25);
+    }
     v.cargo.scale.setScalar(0.6 + d.cargo * 0.15);
     v.ring.visible = selected;
     if (!selected || !d.job) return;
@@ -639,7 +792,7 @@ export class Renderer {
     if (j.kind === 'move') to = j;
     else if (j.kind === 'mine') to = { x: (j.tile % w.size) + 0.5, y: Math.floor(j.tile / w.size) + 0.5 };
     else {
-      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.from);
+      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.from);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
@@ -665,7 +818,12 @@ export class Renderer {
         warn = meter < 0.2;
         text = `${b.ammo}/${def.turret.maxShots}`;
       } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
-      else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${b.holds}`;
+      else if (def.recipe) {
+        const { from, fromCount, to, toCount } = def.recipe;
+        const full = b.ore[to] + toCount > def.storage[to];
+        warn = !b.timer;
+        text = b.timer ? `${b.ore[to]} ${NOUN[to]} ready` : full ? 'Output full' : b.ore[from] < fromCount ? `Needs ${NOUN[from]}` : '';
+      } else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${NOUN[b.holds]}`;
       if (craft !== undefined) meter = craft;
       if (!text && (health < 1 || craft !== undefined)) text = def.name;
       if (!text) return [];
