@@ -300,7 +300,7 @@ describe('tower defense', () => {
     command(w, { type: 'relic', relic: 'siege' });
     expect([shotDamage(w, light), shotDamage(w, big)]).toEqual([0, 17 * 2.2]);
     command(w, { type: 'relic', relic: 'longshot' });
-    expect(w.siege!.relic).toBe('overdrive');
+    expect(w.siege!.relic).toBe('siege');
     const v = rich();
     v.siege!.hearts = 1;
     command(v, { type: 'relic', relic: 'longshot' });
