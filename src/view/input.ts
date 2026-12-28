@@ -1,4 +1,4 @@
-import { options } from '../sim/research';
+import { options, recipeOf, unlocked } from '../sim/research';
 import { beltAt } from '../sim/belts';
 import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
 import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
@@ -30,11 +30,15 @@ export class Input {
   private start = { x: 0, y: 0 };
   private mode: 'none' | 'click' | 'box' | 'pan' | 'belt' | 'area' = 'none';
   private pinched = false;
+  /** The middle button is down and has not been dragged: letting go picks what is under it. */
+  private picking = false;
 
   constructor(private r: Renderer, private world: () => World, private send: (c: Command) => void,
     private boxEl: HTMLElement, onKey: (key: string) => void) {
     const c = r.canvas;
     c.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Without this, some browsers start scrolling on a middle click.
+    c.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
     c.addEventListener('pointerdown', (e) => this.down(e));
     c.addEventListener('pointermove', (e) => this.move(e));
     c.addEventListener('pointerup', (e) => this.up(e));
@@ -115,6 +119,22 @@ export class Input {
     this.moveGhost(innerWidth / 2, innerHeight / 2);
   }
 
+  /** Takes the kind of thing under the pointer in hand, to build another one set to the same item. */
+  private pick(sx: number, sy: number) {
+    const w = this.world(), t = this.tileAt(sx, sy), b = t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size));
+    if (b?.type === 'pylon' || (!b && t >= 0 && beltAt(w, t))) {
+      const tool = b ? 'shield' : 'belt';
+      if (this.tool !== tool) this.use(tool);
+      this.hover = t;
+      return;
+    }
+    if (!b || !BUILDINGS[b.type].buildable || !unlocked(w, b.type)) return;
+    if (this.ghost?.type !== b.type) this.startPlacing(b.type);
+    this.building = this.belt = null;
+    this.depotFor = options(w, b.type).length ? recipeOf(b)?.to ?? b.holds : null;
+    this.moveGhost(sx, sy);
+  }
+
   /** Chooses what the depot in hand, or the selected one, holds. */
   assignDepot(holds: Res) {
     if (this.ghost) this.depotFor = this.ghost.holds = holds;
@@ -175,6 +195,7 @@ export class Input {
     this.start = { x: e.clientX, y: e.clientY };
     if (this.pointers.size > 1) { this.pinched = true; this.trace = this.areaFrom = null; return; }
     this.pinched = false;
+    this.picking = e.button === 1;
     if (e.button === 1) { e.preventDefault(); this.mode = 'pan'; }
     else if (e.button === 2) {
       this.mode = 'none';
@@ -205,7 +226,8 @@ export class Input {
       const far = Math.hypot(e.clientX - this.start.x, e.clientY - this.start.y) > (this.touch ? 10 : 5);
       if (this.mode === 'click' && far) this.mode = this.touch ? 'pan' : this.ghost ? 'click' : 'box';
       if (this.mode === 'belt' && this.trace && this.hover !== null && this.hover >= 0) this.trace.to(this.hover);
-      if (this.mode === 'pan') this.pan(x0, y0, e.clientX, e.clientY);
+      if (far) this.picking = false;
+      if (this.mode === 'pan' && !this.picking) this.pan(x0, y0, e.clientX, e.clientY);
       if (this.mode === 'box') this.showBox(e.clientX, e.clientY);
       if (!this.touch) this.moveGhost(e.clientX, e.clientY);
     }
@@ -220,6 +242,7 @@ export class Input {
     this.mode = 'none';
     this.boxEl.hidden = true;
     if (mode === 'click') this.click(e);
+    if (mode === 'pan' && this.picking) this.pick(e.clientX, e.clientY);
     if (mode === 'area') {
       const a = this.area();
       this.areaFrom = null;

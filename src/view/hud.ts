@@ -25,6 +25,7 @@ const KEYS = {
     ['Click or drag a box', 'Select drones. Hold Shift to add more'],
     ['Right-click', 'Send drones to ore, a site, a depot, a turret, a machine or open ground. Sent to a pylon or drone bay, they stay and repair everything around it'],
     ['W A S D or arrows', 'Move the camera. Dragging with the middle button also works'],
+    ['Middle-click', 'On a building or belt: build another one like it, set to the same item'],
     ['Scroll', 'Zoom'],
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
