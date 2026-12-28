@@ -147,6 +147,117 @@ describe('moving ore', () => {
   });
 });
 
+describe('taking from buildings', () => {
+  it('needs the belt to point straight out of the building', () => {
+    const w = empty(), a = add(w, 'depot', 10, 10, { blue: 50 }), b = add(w, 'depot', 12, 20), c = add(w, 'depot', 20, 10);
+    lay(w, [12, 5], [12, 20]); // passes right beside the first depot
+    a.ore.blue = 50; // laying it was paid from here
+    run(w, 20);
+    expect([a.ore.blue, b.ore.blue]).toEqual([50, 0]);
+    lay(w, [11, 11], [11, 14], [20, 14], [20, 11]); // straight out of its bottom, crossing the first belt
+    expect(c.ore.blue).toBe(0);
+    run(w, 20);
+    expect(a.ore.blue).toBeLessThan(20);
+  });
+  it('warns about a stroke that turns at once', () => {
+    const w = empty();
+    add(w, 'depot', 10, 10); add(w, 'depot', 12, 20);
+    expect(trace(w, [11, 10], [12, 10], [12, 20]).turnsAtOnce).toBe(true);
+    expect(trace(w, [11, 10], [13, 10], [13, 20]).turnsAtOnce).toBe(false);
+  });
+});
+
+describe('splitters', () => {
+  /** A line from a full depot at the left into one at the right, along row 10. */
+  const line = (w: World, ore: Partial<Record<Res, number>> = { blue: 100 }, holds: Res = 'blue') => {
+    const from = add(w, 'depot', 8, 10, ore, holds), to = add(w, 'depot', 30, 10);
+    lay(w, [9, 10], [30, 10]);
+    return { from, to };
+  };
+  it('drawing off the side of a belt splits it evenly, one item each way in turn', () => {
+    const w = empty(), { from, to } = line(w), side = add(w, 'depot', 20, 20);
+    lay(w, [20, 10], [20, 20]);
+    expect(beltAt(w, at(20, 10))).toMatchObject({ dir: 0, split: [1] });
+    from.ore.blue = 100;
+    run(w, 12);
+    // In turn: items alternate between the two ways out.
+    expect(Math.abs(to.ore.blue - side.ore.blue)).toBeLessThanOrEqual(3);
+    run(w, 60);
+    expect(to.ore.blue + side.ore.blue).toBe(100);
+    expect(Math.abs(to.ore.blue - side.ore.blue)).toBeLessThanOrEqual(1);
+  });
+  it('drawing across the end of a belt sends items left and right', () => {
+    const w = empty(), from = add(w, 'depot', 8, 10, { blue: 60 });
+    const up = add(w, 'turret', 20, 5), down = add(w, 'turret', 20, 15);
+    lay(w, [9, 10], [20, 10]);
+    from.ore.blue = 60;
+    lay(w, [20, 5], [20, 15]);
+    expect(beltAt(w, at(20, 8))!.dir).toBe(3);
+    expect(beltAt(w, at(20, 12))!.dir).toBe(1);
+    expect(beltAt(w, at(20, 10))!.split!.length + 1).toBe(2);
+    run(w, 30);
+    expect([up.ammo, down.ammo]).toEqual([32, 32]);
+  });
+  it('drawing across a running belt keeps it going and adds left and right', () => {
+    const w = empty(), { from, to } = line(w), a = add(w, 'depot', 20, 3), b = add(w, 'depot', 20, 17);
+    lay(w, [20, 6], [20, 17]); // starts on open ground above the belt
+    lay(w, [20, 6], [20, 4]);
+    from.ore.blue = 90;
+    run(w, 80);
+    for (const d of [to, a, b]) expect(Math.abs(d.ore.blue - 30)).toBeLessThanOrEqual(1);
+  });
+  it('a stroke that starts at a source merges into the belt it crosses, and goes on beyond it', () => {
+    const w = empty(), { from, to } = line(w), top = add(w, 'depot', 20, 3, { blue: 40 }), low = add(w, 'depot', 20, 17);
+    from.ore.blue = 40; top.ore.blue = 40;
+    lay(w, [20, 4], [20, 17]);
+    from.ore.blue = 40; top.ore.blue = 40;
+    run(w, 60);
+    expect([from.ore.blue, top.ore.blue]).toEqual([0, 0]);
+    expect(Math.abs(to.ore.blue - low.ore.blue)).toBeLessThanOrEqual(1);
+  });
+  it('a full or unsuitable branch does not hold up the other', () => {
+    const w = empty(), { from, to } = line(w), full = add(w, 'depot', 20, 20, { blue: 100 }), red = add(w, 'depot', 15, 20, {}, 'red');
+    lay(w, [20, 10], [20, 20]);
+    lay(w, [15, 10], [15, 20]);
+    from.ore.blue = 80;
+    run(w, 60);
+    expect(to.ore.blue + onBelts(w, 'blue')).toBe(80);
+    expect(to.ore.blue).toBeGreaterThan(60);
+    expect([full.ore.blue, red.ore.blue]).toEqual([100, 0]);
+  });
+  it('keeps full speed when only one way is open', () => {
+    const w = empty(), { from, to } = line(w);
+    lay(w, [20, 10], [20, 14]); // leads nowhere
+    from.ore.blue = 100;
+    run(w, 12);
+    const before = to.ore.blue;
+    run(w, 8);
+    expect((to.ore.blue - before) / 8).toBeGreaterThan(3);
+  });
+  it('sorts by need: ore to the smelter branch, ammo to the turret branch', () => {
+    const w = empty(), core = getCore(w), s = add(w, 'smelter', 45, 36), t = add(w, 'depot', 50, 31, {}, 'ammo');
+    core.ore = amounts({ blue: 60, ammo: 30 });
+    lay(w, [33, 31], [50, 31]);
+    lay(w, [45, 31], [45, 36]);
+    run(w, 60);
+    expect(t.ore.ammo).toBe(30);
+    expect(t.ore.blue).toBe(0);
+    expect(s.ore.plate).toBeGreaterThan(5);
+  });
+  it('becomes a plain belt again when a branch is removed, and survives saving', () => {
+    const w = empty();
+    line(w); add(w, 'depot', 20, 20);
+    lay(w, [20, 10], [20, 20]);
+    run(w, 7);
+    const copy: World = JSON.parse(JSON.stringify(w));
+    run(w, 10); run(copy, 10);
+    expect(copy).toEqual(w);
+    command(w, { type: 'remove-belts', tiles: Array.from({ length: 9 }, (_, i) => at(20, 11 + i)) });
+    expect(beltAt(w, at(20, 10))!.split).toBeUndefined();
+    expect(beltAt(w, at(20, 10))!.dir).toBe(0);
+  });
+});
+
 describe('belt upkeep', () => {
   it('refuses a belt it cannot afford, and returns everything on removal', () => {
     const w = empty();

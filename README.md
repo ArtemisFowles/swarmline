@@ -37,14 +37,15 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 
 - **Two ores.** Blue is common and pays for everything. Red is rare and goes into higher-level buildings.
 - Each ore tile fits one drone. A drone carries 4 of one ore per trip, to the nearest storage that takes it.
-- The Core holds both ores. A depot holds only one item (either ore, plates or ammo), and can be switched while it is empty.
+- The Core holds both ores. A depot holds only one item (either ore, plates or ammo), and can be changed at any time. Drones then move the old contents to other storage, and whatever has no room there is lost.
 - Ore is physical: it sits in a particular building until a drone moves it. New drones use only blue ore in the Core.
 - Buildings are placed as sites, and drones carry the ore to them.
 - Turrets fire ammo or raw blue ore. They hold little and empty in seconds, so what matters is how fast ore reaches them.
 - With auto-load on, idle drones top turrets up, and miners are borrowed when a turret runs low. A drone can also be assigned to a turret by hand.
 - Belts move ore along the grid:
   - pointing into a building delivers to it (the Core, a depot or a turret)
-  - beside a building that stores ore, it takes ore from it, unless that building is its destination
+  - pointing straight out of a depot, machine or the Core, it takes from it; passing alongside does nothing
+  - drawn off the side of a belt, or across it, it makes a splitter, which sends items each way in turn
   - on or beside an ore patch, it digs it
   - pointing into another belt, it merges
   - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row
@@ -64,8 +65,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - [x] 2. Manual economy: drones, ore, storage, build costs
 - [x] 3. First defense: loaded turrets, one enemy, timed waves, a second ore
 - [x] 4. Conveyor belts, automatic turret loading
-- [x] 5. Production: smelter, ammo factory, belts through buildings, shield walls
-- [ ] Belt splitters, if passing through buildings turns out not to be enough
+- [x] 5. Production: smelter, ammo factory, belts through buildings, splitters, shield walls
 - [ ] 6. Swarms, nests, attacks that react to expansion
 - [ ] 7. Research tree
 - [ ] 8. Tutorial, balancing, polish

@@ -1,16 +1,18 @@
 import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
 import { accepts, ammoRoom, buildingAt, canTake, getBuilding, intake, loadTurret, loadable, oreType, passesUnder, space } from './sim';
-import { stamp, type Belt, type Building, type Dir, type World } from './world';
+import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
 // Belts. The rules, for the player and for this code:
 //  - A belt pointing into a building delivers to it.
-//  - A belt beside a storage building or machine takes from it, unless that is where the belt delivers.
+//  - A belt pointing straight out of a storage building or machine takes from it. Passing alongside does nothing.
 //    From a machine it takes only the finished product.
 //  - A belt on or beside an ore patch digs it.
 //  - A belt can run on underneath a turret, which takes what it needs as it passes. One line can feed a whole row.
 //  - A belt only picks up what its last stop can hold, so it cannot jam itself with the wrong kind.
 //    A line with no last stop picks up what the turrets along it can use.
 //  - A belt pointing into another belt merges with it.
+//  - A belt with several ways out is a splitter. It sends items out each way in turn, skipping any
+//    that is blocked or has no use for the item.
 
 export const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 const SPEED = BELT.speed / TICKS_PER_SECOND;
@@ -23,8 +25,18 @@ export function neighbour(w: World, tile: number, dir: Dir): number {
   return x < 0 || y < 0 || x >= w.size || y >= w.size ? -1 : y * w.size + x;
 }
 
-interface Route { stops: number[]; last?: number }
-const NOWHERE: Route = { stops: [] };
+/** What lies ahead of a belt. */
+interface Route {
+  /** Every building that may receive something, nearest first. */
+  stops: number[];
+  /** The buildings that the line and its branches finally point into. */
+  ends: number[];
+  /** What follows each way out of the next splitter. */
+  forks?: Route[];
+}
+const NOWHERE: Route = { stops: [], ends: [] };
+/** One way out of a belt: into another belt, or into a building. */
+interface Port { dir: Dir; belt?: Belt; into?: number; route: Route }
 
 interface Net {
   stamp: string;
@@ -33,15 +45,19 @@ interface Net {
   at: Map<number, Belt>;
   /** Downstream belts first, so a whole line can move in one tick. */
   order: Belt[];
-  next: Map<Belt, Belt>;
+  /** The ways out of each belt that lead to something. */
+  ports: Map<Belt, Port[]>;
   /** The turret or other building each belt runs underneath. */
   under: Map<Belt, number>;
-  /** Everything still ahead on each belt's line, and the building it finally points into. */
   route: Map<Belt, Route>;
-  /** Neighbouring buildings each belt can take from, with the side they are on. */
-  sources: Map<Belt, { id: number; side: Dir }[]>;
+  /** The building straight behind each belt, if things can be taken from it. */
+  source: Map<Belt, number>;
+  /** Belts whose last item could not move in the current tick. */
+  held: Set<Belt>;
 }
 const nets = new WeakMap<World, Net>();
+const unique = (a: number[]) => [...new Set(a)];
+export const waysOut = (b: Belt): Dir[] => (b.split ? [b.dir, ...b.split] : [b.dir]);
 
 /** Everything that follows from the layout. Rebuilt only when belts or buildings change. */
 function net(w: World): Net {
@@ -50,56 +66,63 @@ function net(w: World): Net {
   const key = w.buildings.map((b) => b.id).join();
   if (old && old.rev === w.beltRev && old.buildings === key) { old.stamp = now; return old; }
   const at = new Map(w.belts.map((b) => [b.tile, b]));
-  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], next: new Map(), under: new Map(), route: new Map(), sources: new Map() };
+  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], ports: new Map(), under: new Map(), route: new Map(), source: new Map(), held: new Set() };
   const building = (t: number) => (t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size)));
 
   for (const b of w.belts) {
-    const nb = at.get(neighbour(w, b.tile, b.dir));
     const over = building(b.tile);
     if (over) n.under.set(b, over.id);
-    // Two belts pointing at each other do not connect.
-    if (nb && nb.dir !== opposite(b.dir)) n.next.set(b, nb);
-  }
-  const done = new Set<Belt>();
-  for (const start of w.belts) {
-    const chain: Belt[] = [], here = new Set<Belt>();
-    let b: Belt | undefined = start;
-    while (b && !done.has(b) && !here.has(b)) { chain.push(b); here.add(b); b = n.next.get(b); }
-    // b is now an already solved belt, the start of a loop, or nothing.
-    let route = NOWHERE;
-    if (b) route = here.has(b) ? NOWHERE : n.route.get(b)!;
-    else {
-      const end = chain[chain.length - 1], into = building(neighbour(w, end.tile, end.dir));
-      // Pointing on from under a turret into the rest of the same turret is not a second stop.
-      const d = into && into.id !== n.under.get(end) ? BUILDINGS[into.type] : undefined;
-      if (into && d && (d.turret || !passesUnder(into.type))) route = { stops: [into.id], last: into.id };
-    }
-    for (const c of chain.reverse()) {
-      done.add(c);
-      n.order.push(c);
-      const over = n.under.get(c);
-      if (over !== undefined && !route.stops.includes(over) && BUILDINGS[getBuilding(w, over)!.type].turret) {
-        route = { stops: [over, ...route.stops], last: route.last };
+    const ports: Port[] = [];
+    for (const dir of waysOut(b)) {
+      const t = neighbour(w, b.tile, dir), nb = at.get(t);
+      if (nb) {
+        // Two belts pointing at each other do not connect.
+        if (!waysOut(nb).includes(opposite(dir))) ports.push({ dir, belt: nb, route: NOWHERE });
+        continue;
       }
-      n.route.set(c, route);
+      const into = building(t);
+      // Pointing on from under a turret into the rest of the same turret is not a second stop.
+      if (into && into !== over && (BUILDINGS[into.type].turret || !passesUnder(into.type))) {
+        ports.push({ dir, into: into.id, route: { stops: [into.id], ends: [into.id] } });
+      }
+    }
+    n.ports.set(b, ports);
+  }
+
+  // Work out routes from the far ends back. A way out that loops back on itself leads nowhere.
+  const solve = (b: Belt) => {
+    const ports = n.ports.get(b)!, over = n.under.get(b);
+    for (const p of ports) if (p.belt) p.route = n.route.get(p.belt) ?? NOWHERE;
+    let route = ports.length === 0 ? NOWHERE : ports.length === 1 ? ports[0].route : {
+      stops: unique(ports.flatMap((p) => p.route.stops)), ends: unique(ports.flatMap((p) => p.route.ends)), forks: ports.map((p) => p.route),
+    };
+    if (over !== undefined && !route.stops.includes(over) && BUILDINGS[getBuilding(w, over)!.type].turret) route = { ...route, stops: [over, ...route.stops] };
+    n.route.set(b, route);
+    n.order.push(b);
+  };
+  const seen = new Set<Belt>();
+  for (const start of w.belts) {
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const stack = [{ b: start, i: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1], port = n.ports.get(top.b)![top.i++];
+      if (!port) { solve(top.b); stack.pop(); } else if (port.belt && !seen.has(port.belt)) { seen.add(port.belt); stack.push({ b: port.belt, i: 0 }); }
     }
   }
   for (const b of w.belts) {
-    const list: { id: number; side: Dir }[] = [];
-    for (let s = 0 as Dir; s < 4; s++) {
-      const o = building(neighbour(w, b.tile, s));
-      if (o && (BUILDINGS[o.type].storage.blue || BUILDINGS[o.type].recipe) && o.id !== n.route.get(b)!.last) list.push({ id: o.id, side: s });
-    }
-    n.sources.set(b, list);
+    const o = building(neighbour(w, b.tile, opposite(b.dir)));
+    if (o && (BUILDINGS[o.type].storage.blue || BUILDINGS[o.type].recipe) && !n.route.get(b)!.ends.includes(o.id)) n.source.set(b, o.id);
   }
   nets.set(w, n);
   return n;
 }
 
+const leadsTo = (n: Net, from: Belt, to: Belt) => n.ports.get(from)!.some((p) => p.belt === to);
 export const beltAt = (w: World, tile: number) => net(w).at.get(tile);
 /** Where a line ends up: the building it points into, or else the last turret it passes under. */
 export const destination = (w: World, b: Belt) => {
-  const r = net(w).route.get(b), id = r && (r.last ?? r.stops[r.stops.length - 1]);
+  const r = net(w).route.get(b), id = r && (r.ends[0] ?? r.stops[r.stops.length - 1]);
   return id === undefined ? undefined : getBuilding(w, id);
 };
 
@@ -108,10 +131,10 @@ export function openings(w: World, id: number): Set<string> {
   const n = net(w), out = new Set<string>();
   for (const [b, over] of n.under) {
     if (over !== id) continue;
-    out.add(`${b.tile}:${b.dir}`);
+    for (const d of waysOut(b)) out.add(`${b.tile}:${d}`);
     for (let s = 0 as Dir; s < 4; s++) {
       const o = n.at.get(neighbour(w, b.tile, s));
-      if (o && n.next.get(o) === b) out.add(`${b.tile}:${s}`);
+      if (o && leadsTo(n, o, b)) out.add(`${b.tile}:${s}`);
     }
   }
   return out;
@@ -119,11 +142,15 @@ export function openings(w: World, id: number): Set<string> {
 
 /** Every belt that is part of the same line: all the way down, and everything that feeds into it. */
 export function wholeLine(w: World, tile: number): number[] {
-  const n = net(w), line = new Set<Belt>();
-  for (let b = n.at.get(tile); b && !line.has(b); b = n.next.get(b)) line.add(b);
+  const n = net(w), line = new Set<Belt>(), todo = [n.at.get(tile)];
+  for (let b = todo.pop(); b; b = todo.pop()) {
+    if (line.has(b)) continue;
+    line.add(b);
+    for (const p of n.ports.get(b)!) if (p.belt) todo.push(p.belt);
+  }
   for (let grew = true; grew;) {
     grew = false;
-    for (const [b, nb] of n.next) if (line.has(nb) && !line.has(b)) { line.add(b); grew = true; }
+    for (const [b, ports] of n.ports) if (!line.has(b) && ports.some((p) => p.belt && line.has(p.belt))) { line.add(b); grew = true; }
   }
   return [...line].map((b) => b.tile);
 }
@@ -131,17 +158,19 @@ export function wholeLine(w: World, tile: number): number[] {
 /** The side a belt is fed from, for drawing: straight behind if possible, else the one side that feeds it. */
 export function inlet(w: World, b: Belt): Dir {
   const n = net(w), back = opposite(b.dir);
-  const feeds = (s: Dir) => { const o = n.at.get(neighbour(w, b.tile, s)); return !!o && n.next.get(o) === b; };
+  const feeds = (s: Dir) => { const o = n.at.get(neighbour(w, b.tile, s)); return !!o && leadsTo(n, o, b); };
   if (feeds(back)) return back;
-  const sides = ([0, 1, 2, 3] as Dir[]).filter((s) => s !== b.dir && feeds(s));
+  const sides = ([0, 1, 2, 3] as Dir[]).filter((s) => !waysOut(b).includes(s) && feeds(s));
   return sides.length === 1 ? sides[0] : back;
 }
 
 const TURRET_ORDER: Res[] = ['ammo', 'blue', 'red', 'plate'];
-/** Whether anything ahead wants an item, without it getting stuck at the end of the line. */
+/** Whether anything ahead wants an item, without it getting stuck at a splitter or the end of the line. */
 function wanted(w: World, route: Route, r: Res): boolean {
-  if (route.last !== undefined && route.stops.length > 1) {
-    const end = getBuilding(w, route.last)!;
+  const live = route.forks?.filter((f) => f.stops.length);
+  if (live?.length) return live.some((f) => wanted(w, f, r));
+  if (route.ends.length && route.stops.length > 1) {
+    const end = getBuilding(w, route.ends[0])!;
     if (BUILDINGS[end.type].turret ? !loadable(r) : !canHold(end, r)) return false;
   }
   return route.stops.some((id) => canHold(getBuilding(w, id)!, r));
@@ -161,16 +190,16 @@ function deliver(b: Building, r: Res): boolean {
 function load(w: World, n: Net, b: Belt, route: Route) {
   const last = b.items[b.items.length - 1];
   const room = !last || last.at >= BELT.gap;
-  for (const s of n.sources.get(b)!) {
-    const from = getBuilding(w, s.id);
-    if (!room || !from) continue;
+  const behind = n.source.get(b), from = behind === undefined ? undefined : getBuilding(w, behind);
+  if (room && from) {
     // Turrets get real ammo first when both are on offer.
     const order = route.stops.some((id) => BUILDINGS[getBuilding(w, id)!.type].turret) ? TURRET_ORDER : RESOURCES;
     const res = order.find((r) => canTake(from, r) && wanted(w, route, r));
-    if (!res) continue;
-    from.ore[res]--;
-    b.items.push({ res, at: 0, from: s.side });
-    return;
+    if (res) {
+      from.ore[res]--;
+      b.items.push({ res, at: 0, from: opposite(b.dir) });
+      return;
+    }
   }
   if (b.dig < DIG_TICKS) b.dig++;
   if (b.dig < DIG_TICKS || !room) return;
@@ -187,38 +216,63 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
+const receives = (b: Building, r: Res) => space(b, r) > 0 || intake(b, r) > 0 || (loadable(r) && ammoRoom(b) >= 1);
+
+/** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
+function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {
+  const first = b.turn ?? 0;
+  for (let k = 0; k < ports.length; k++) {
+    const i = (first + k) % ports.length, p = ports[i];
+    if (!wanted(w, p.route, it.res)) continue;
+    const tail = p.belt?.items[p.belt.items.length - 1];
+    if (p.belt ? tail && tail.at < BELT.gap && n.held.has(p.belt) : !receives(getBuilding(w, p.into!)!, it.res)) continue;
+    it.to = p.dir;
+    b.turn = (i + 1) % ports.length;
+    return;
+  }
+}
+
 export function stepBelts(w: World) {
   if (!w.belts.length) return;
   const n = net(w);
   for (const b of n.order) {
     const route = n.route.get(b)!, over = n.under.get(b), above = over === undefined ? undefined : getBuilding(w, over);
-    let nb = n.next.get(b);
+    const ports = n.ports.get(b)!, splits = ports.length > 1, front = b.items[0];
+    if (splits && front && front.at >= 0.5 && !ports.some((p) => p.dir === front.to)) {
+      delete front.to;
+      choose(w, n, b, ports, front);
+    }
+    let port: Port | undefined = splits ? ports.find((p) => p.dir === front?.to) : ports[0];
     // Under the last turret of a line, wait there instead of running off the open end.
-    if (nb && above && !n.route.get(nb)!.stops.length) nb = undefined;
-    const dest = nb || route.last === undefined ? undefined : getBuilding(w, route.last);
+    if (above && port && !port.route.stops.length) port = undefined;
+    const nb = port?.belt, before = b.items[b.items.length - 1]?.at;
     for (let i = 0; i < b.items.length; i++) {
       const it = b.items[i];
       let limit = 1;
       if (i > 0) limit = b.items[i - 1].at - BELT.gap;
+      else if (splits && !port) limit = 0.5;
       else if (nb) limit = nb.items.length ? 1 + nb.items[nb.items.length - 1].at - BELT.gap : 2;
+      // On a splitter, only the front item may go past the middle.
+      if (splits && i > 0) limit = Math.min(limit, 0.5);
       it.at = Math.max(it.at, Math.min(it.at + SPEED, limit));
     }
+    if (before !== undefined && b.items[b.items.length - 1].at === before) n.held.add(b); else n.held.delete(b);
     // A turret overhead takes what it needs from the middle of the belt onwards.
     if (above?.done && BUILDINGS[above.type].turret) {
       const i = b.items.findIndex((it) => it.at >= 0.5 && deliver(above, it.res));
       if (i >= 0) { b.items.splice(i, 1); w.belted++; }
     }
-    const front = b.items[0];
-    if (front && front.at >= 1 - 1e-9) {
+    if (front && front === b.items[0] && front.at >= 1 - 1e-9) {
       if (nb && nb !== b) {
         const last = nb.items[nb.items.length - 1];
         if (!last || last.at - Math.max(0, front.at - 1) >= BELT.gap - 1e-9) {
           b.items.shift();
           front.at = Math.max(0, front.at - 1);
-          front.from = opposite(b.dir);
+          front.from = opposite(port!.dir);
+          delete front.to;
           nb.items.push(front);
         }
-      } else if (!nb && dest && deliver(dest, front.res)) {
+      } else if (port?.into !== undefined && deliver(getBuilding(w, port.into)!, front.res)) {
         b.items.shift();
         w.belted++;
       }

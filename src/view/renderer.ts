@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { DX, DY, beltAt, destination, inlet, opposite, openings } from '../sim/belts';
+import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
 import { isUp, pylons, shields } from '../sim/shields';
 import { BUILDINGS, RESOURCES, amounts, type BuildingType, type Res } from '../sim/data';
-import { craftProgress, crewOf, getBuilding, inArea, isStore, passesUnder, type GameEvent } from '../sim/sim';
+import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
@@ -195,7 +195,7 @@ function droneModel() {
 }
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
+interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
 interface BugView { x: number; y: number; px: number; py: number; turn: number }
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number }
 
@@ -223,6 +223,7 @@ export class Renderer {
   private now = 0;
   private beltStraight: THREE.InstancedMesh;
   private beltCorner: THREE.InstancedMesh;
+  private beltSplit: THREE.InstancedMesh;
   private beltArrow: THREE.InstancedMesh;
   private beltPlan: THREE.InstancedMesh;
   private items: Record<Res, THREE.InstancedMesh>;
@@ -275,9 +276,12 @@ export class Renderer {
     // Corner: open toward +x and +z.
     this.beltCorner = many(mergeGeometries([bed(), rail(-0.45), tint(box(0.1, 0.2, 1).translate(-0.45, 0.1, 0), '#d9cddb'),
       tint(box(0.1, 0.2, 0.1).translate(0.45, 0.1, 0.45), '#d9cddb')])!, M.bug, MAX_BELTS, true);
+    // Splitter: open on all sides, with a turntable in the middle.
+    this.beltSplit = many(mergeGeometries([bed(), ...[-1, 1].flatMap((x) => [-1, 1].map((z) => tint(box(0.14, 0.26, 0.14).translate(x * 0.43, 0.13, z * 0.43), C.trim))),
+      tint(cyl(0.34, 0.34, 0.03, 16).translate(0, 0.105, 0), '#6b5478')])!, M.bug, MAX_BELTS, true);
     const chevron = new THREE.Shape([[0.14, 0], [-0.04, 0.2], [-0.14, 0.2], [0.04, 0], [-0.14, -0.2], [-0.04, -0.2]].map(([x, y]) => new THREE.Vector2(x, y)));
     const arrow = new THREE.ShapeGeometry(chevron).rotateX(-Math.PI / 2).translate(0, 0.115, 0);
-    this.beltArrow = many(arrow, new THREE.MeshBasicMaterial({ color: '#8d7896' }), MAX_BELTS);
+    this.beltArrow = many(arrow, new THREE.MeshBasicMaterial({ color: '#8d7896' }), MAX_BELTS * 2);
     this.beltPlan = many(mergeGeometries([box(0.9, 0.04, 0.9).toNonIndexed().translate(0, 0.14, 0),
       new THREE.ShapeGeometry(chevron).toNonIndexed().rotateX(-Math.PI / 2).scale(1.6, 1, 1.6).translate(0, 0.2, 0)])!,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }), MAX_BELTS);
@@ -527,7 +531,7 @@ export class Renderer {
   /** Where an item sits: in from one side to the middle, then out toward the belt's direction. */
   private itemSpot(w: World, tile: number, dir: Dir, i: BeltItem) {
     const x = (tile % w.size) + 0.5, y = Math.floor(tile / w.size) + 0.5, t = i.at;
-    const d = t < 0.5 ? i.from : dir, k = Math.abs(t - 0.5);
+    const d = t < 0.5 ? i.from : i.to ?? dir, k = Math.abs(t - 0.5);
     return { x: x + DX[d] * k, y: y + DY[d] * k };
   }
 
@@ -538,9 +542,10 @@ export class Renderer {
     const key = `${w.beltRev}:${w.belts.length}`;
     if (key !== this.beltKey) {
       this.beltKey = key;
-      let s = 0, c = 0;
+      let s = 0, c = 0, x = 0;
       for (const b of w.belts) {
         const side = inlet(w, b);
+        if (b.split) { this.beltSplit.setMatrixAt(x++, m4.compose(spot(b.tile), facing(0), one)); continue; }
         if (side === opposite(b.dir)) this.beltStraight.setMatrixAt(s++, m4.compose(spot(b.tile), facing(b.dir), one));
         else {
           // The corner piece joins +x and +z. Turn it so those two sides are the way in and the way out.
@@ -550,16 +555,24 @@ export class Renderer {
       }
       this.beltStraight.count = s;
       this.beltCorner.count = c;
+      this.beltSplit.count = x;
+      this.beltSplit.instanceMatrix.needsUpdate = true;
       this.beltStraight.instanceMatrix.needsUpdate = this.beltCorner.instanceMatrix.needsUpdate = true;
     }
     // Arrows slide along with the belt while the game runs.
     const phase = this.still.matches ? 0.5 : (((w.tick + alpha) / 20) * 2) % 1;
-    w.belts.forEach((b, k) => {
-      const p = this.itemSpot(w, b.tile, b.dir, { res: 'blue', at: phase, from: inlet(w, b) });
-      const heading = phase < 0.5 ? opposite(inlet(w, b)) : b.dir;
-      this.beltArrow.setMatrixAt(k, m4.compose(at.set(p.x, 0, p.y), facing(heading), one));
-    });
-    this.beltArrow.count = w.belts.length;
+    let k = 0;
+    const arrow = (b: { tile: number }, dir: Dir, from: Dir, t: number) => {
+      if (k >= MAX_BELTS * 2) return;
+      const p = this.itemSpot(w, b.tile, dir, { res: 'blue', at: t, from });
+      this.beltArrow.setMatrixAt(k++, m4.compose(at.set(p.x, 0.02, p.y), facing(t < 0.5 ? opposite(from) : dir), one));
+    };
+    for (const b of w.belts) {
+      // A splitter shows one arrow for each way out.
+      if (b.split) for (const d of waysOut(b)) arrow(b, d, opposite(d), 0.8);
+      else arrow(b, b.dir, inlet(w, b), phase);
+    }
+    this.beltArrow.count = k;
     this.beltArrow.instanceMatrix.needsUpdate = true;
 
     const n = amounts();
@@ -749,10 +762,13 @@ export class Renderer {
     }
     if (v.fill && v.holds !== b.holds) {
       v.holds = b.holds;
-      for (const m of [v.fill, ...v.signs]) m.material = M[b.holds];
+      for (const m of v.signs) m.material = M[b.holds];
     }
     if (v.fill) {
-      const f = isStore(b) ? b.ore[b.holds] / def.storage[b.holds] : 0;
+      // While old contents are moved out, the heap still shows those.
+      const heap = leftovers(b)[0] ?? b.holds;
+      if (v.heap !== heap) { v.heap = heap; v.fill.material = M[heap]; }
+      const f = isStore(b) ? b.ore[heap] / def.storage[heap] : 0;
       v.fill.visible = f > 0;
       v.fill.scale.y = Math.max(0.02, f);
       v.fill.position.y = 0.2 + 0.3 * f;
@@ -792,7 +808,7 @@ export class Renderer {
     if (j.kind === 'move') to = j;
     else if (j.kind === 'mine') to = { x: (j.tile % w.size) + 0.5, y: Math.floor(j.tile / w.size) + 0.5 };
     else {
-      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.from);
+      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.from);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
@@ -824,7 +840,8 @@ export class Renderer {
         const full = b.ore[to] + toCount > def.storage[to];
         warn = !b.timer;
         text = b.timer ? `${b.ore[to]} ${NOUN[to]} ready` : full ? 'Output full' : b.ore[from] < fromCount ? `Needs ${NOUN[from]}` : '';
-      } else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${NOUN[b.holds]}`;
+      } else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
+      else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${NOUN[b.holds]}`;
       if (craft !== undefined) meter = craft;
       if (!text && (health < 1 || craft !== undefined)) text = def.name;
       if (!text) return [];

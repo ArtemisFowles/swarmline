@@ -11,6 +11,8 @@ export type Job =
   | { kind: 'refill'; turret: number }
   /** Keeps a machine stocked with what it needs. */
   | { kind: 'feed'; machine: number }
+  /** Moves out what a depot held before its type was changed. `loaded` once the cargo is from there. */
+  | { kind: 'clear'; depot: number; loaded: boolean }
   | { kind: 'move'; x: number; y: number };
 
 export type DroneStatus =
@@ -64,11 +66,16 @@ export interface BeltItem {
   at: number;
   /** The side of the tile it came in from. */
   from: Dir;
+  /** On a splitter: the way out it was given. */
+  to?: Dir;
 }
 
 export interface Belt {
   tile: number;
   dir: Dir;
+  /** Splitter: further ways out besides `dir`, and whose turn it is. */
+  split?: Dir[];
+  turn?: number;
   /** Front item first. */
   items: BeltItem[];
   dig: number;

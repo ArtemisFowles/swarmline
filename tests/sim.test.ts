@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, DRONE, TICKS_PER_SECOND, WAVES, amounts } from '../src/sim/data';
-import { canPlace, command, craftProgress, getCore, step, totalOre } from '../src/sim/sim';
+import { canPlace, command, craftProgress, getCore, step, totalOre, lostBySwitch, space } from '../src/sim/sim';
 import { centre, createWorld, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 
 const run = (w: World, seconds: number) => { for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) step(w); };
@@ -167,7 +167,7 @@ describe('two ores', () => {
       expect(inGround(w) / red).toBeGreaterThan(5);
     }
   });
-  it('depots match the nearest patch, never mix, and switch only when empty', () => {
+  it('depots match the nearest patch, and never mix', () => {
     const w = createWorld(1), t = redTile(w);
     command(w, { type: 'place', building: 'depot', ...spot(w, 'depot', t % w.size, t / w.size), drones: [] });
     const depot = w.buildings[1];
@@ -179,11 +179,6 @@ describe('two ores', () => {
     run(w, 60);
     expect(depot.ore.red).toBeGreaterThan(0);
     expect(depot.ore.blue).toBe(0);
-    command(w, { type: 'assign-depot', id: depot.id, holds: 'ammo' });
-    expect(depot.holds).toBe('red');
-    depot.ore.red = 0;
-    command(w, { type: 'assign-depot', id: depot.id, holds: 'ammo' });
-    expect(depot.holds).toBe('ammo');
   });
   it('a version 4 save gets the richer ore patches', () => {
     const w = createWorld(3), old: any = JSON.parse(JSON.stringify(w)), t = redTile(w);
@@ -191,6 +186,45 @@ describe('two ores', () => {
     const m = migrate(old)!;
     expect(m).toMatchObject({ version: WORLD_VERSION, nextWave: w.nextWave });
     expect([m.ore[t], m.oreMax[t]]).toEqual([w.ore[t] * 2, w.oreMax[t] * 2]);
+  });
+  describe('changing a depot that has things in it', () => {
+    const setup = (blue: number, core: number) => {
+      const w = createWorld(1);
+      w.autoLoad = false;
+      placeNearCore(w, 'depot', []);
+      const d = w.buildings[1];
+      Object.assign(d, { done: true, holds: 'blue', ore: amounts({ blue }) });
+      getCore(w).ore = amounts({ blue: core });
+      return { w, d };
+    };
+    it('drones move everything out, then go back to what they were doing', () => {
+      const { w, d } = setup(60, 0);
+      mine(w);
+      expect(command(w, { type: 'assign-depot', id: d.id, holds: 'ammo' })).toEqual([]);
+      expect(space(d, 'ammo')).toBe(40);
+      run(w, 90);
+      expect(d).toMatchObject({ holds: 'ammo', ore: amounts() });
+      expect(getCore(w).ore.blue + cargo(w)).toBe(60 + w.mined.blue);
+      expect(w.drones.every((x) => x.job?.kind === 'mine')).toBe(true);
+    });
+    it('loses only what has no room elsewhere', () => {
+      const { w, d } = setup(60, 130);
+      expect(lostBySwitch(w, d, 'red')).toBe(40);
+      expect(command(w, { type: 'assign-depot', id: d.id, holds: 'red' })[0]).toMatchObject({ type: 'notice' });
+      run(w, 40);
+      expect(d.ore.blue).toBe(0);
+      expect(getCore(w).ore.blue).toBe(150);
+      expect(w.drones.every((x) => !x.job && !x.cargo)).toBe(true);
+    });
+    it('can be changed straight back without losing anything', () => {
+      const { w, d } = setup(60, 50);
+      command(w, { type: 'assign-depot', id: d.id, holds: 'red' });
+      run(w, 6);
+      command(w, { type: 'assign-depot', id: d.id, holds: 'blue' });
+      run(w, 30);
+      expect(d.ore.blue + getCore(w).ore.blue).toBe(110);
+      expect(w.drones.every((x) => !x.job)).toBe(true);
+    });
   });
   it('a depot placed as red stays red, even beside blue ore', () => {
     const w = createWorld(1), t = coreOre(w);

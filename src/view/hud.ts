@@ -3,8 +3,8 @@ import { spawnPoint, waveAngles } from '../sim/combat';
 import { shields } from '../sim/shields';
 import { BELT, BUILDINGS, DRONE, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, inArea, totalOre } from '../sim/sim';
-import { centre, type DroneStatus, type World } from '../sim/world';
+import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, totalOre } from '../sim/sim';
+import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import { NOUN, type Renderer } from './renderer';
 
@@ -27,7 +27,7 @@ const KEYS = {
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, change what it will hold'],
-    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo'],
+    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw off or across a belt to split it'],
     ['6', 'Shield wall: click each corner in turn. Click a pylon to join it. Right-click to end'],
     ['7, 8', 'Smelter and ammo factory'],
     ['X', 'Remove what is selected. With nothing selected, drag over an area to clear it'],
@@ -49,6 +49,15 @@ const KEYS = {
     ['Place a building', 'Pick it below, tap a spot, then press Place here'],
   ],
 };
+
+/** What is in a depot, and what changing its type would cost. */
+function depotText(w: World, b: Building): string {
+  const old = leftovers(b), have = b.ore[b.holds];
+  if (old.length) return `Drones are moving out ${old.map((r) => `${b.ore[r]} ${NOUN[r]}`).join(' and ')}.`;
+  const lost = have ? lostBySwitch(w, b, b.holds === 'blue' ? 'red' : 'blue') : 0;
+  return `${have} of ${BUILDINGS.depot.storage[b.holds]} ${NOUN[b.holds]}. ` + (!have ? '' : lost
+    ? `If you change it, ${lost} will be lost: storage elsewhere is too full.` : 'If you change it, drones move these to other storage.');
+}
 
 export class Hud {
   private labels = new Map<number, HTMLElement>();
@@ -182,8 +191,7 @@ export class Hud {
     text('place-no', tool ? 'Done' : 'Cancel');
     $('remove-line').hidden = $('remove-tile').hidden = !!tool || !!ghost || !belt;
     const depot = ghost?.type === 'depot' ? ghost : !ghost && !tool && b?.type === 'depot' ? b : null;
-    const filled = !!depot && depot === b && RESOURCES.some((r) => b.ore[r] > 0);
-    $('holds').hidden = !depot || filled;
+    $('holds').hidden = !depot;
     $('holds-tab').hidden = !ghost || this.input.touch;
     for (const r of RESOURCES) attr($(`holds-${r}`), 'aria-pressed', depot?.holds === r);
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core';
@@ -203,7 +211,8 @@ export class Hud {
       const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
       text('p-text', !trace ? 'Hold and trace a path from ore or storage. Draw on through turrets to feed a whole row.'
-        : cost > have ? `${cost} blue needed, you have ${have}` : `${cost} blue${trace.end === null ? '. Trace into a building to connect it' : ', connected'}`);
+        : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
+        : cost > have ? `${cost} blue needed, you have ${have}` : `${cost} blue${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : ', connected'}`);
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? BUILDINGS[ghost.type].blurb : 'Blocked here. Find clear ground.');
@@ -211,7 +220,7 @@ export class Hud {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
-        ? (b.type === 'depot' ? (filled ? `${b.ore[b.holds]} of ${d.storage[b.holds]} ${NOUN[b.holds]}. Empty it to change what it holds.` : 'Empty. Holds 100 of one item:') : d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded: ${b.good} ammo (yellow), ${b.ammo - b.good} raw ore (blue). ` : '') + (b.type === 'depot' ? '' : d.blurb)
+        ? (b.type === 'depot' ? depotText(w, b) : d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded: ${b.good} ammo (yellow), ${b.ammo - b.good} raw ore (blue). ` : '') + (b.type === 'depot' ? '' : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${r}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);

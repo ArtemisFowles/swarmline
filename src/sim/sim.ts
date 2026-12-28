@@ -2,7 +2,7 @@ import {
   AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, MINE_SEARCH_RADIUS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
   amounts, type BuildingType, type Res,
 } from './data';
-import { beltAt, stepBelts } from './belts';
+import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { stepCombat } from './combat';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { OBJECTIVES } from './objectives';
@@ -16,6 +16,9 @@ export type Target =
   | { kind: 'building'; id: number }
   | { kind: 'ground'; x: number; y: number };
 
+/** A belt to lay. With `split`, the direction is added to the belt already there instead of replacing its own. */
+export interface BeltPlan { tile: number; dir: Dir; split?: boolean }
+
 export type Command =
   | { type: 'order'; drones: number[]; target: Target }
   | { type: 'place'; building: BuildingType; x: number; y: number; drones: number[]; holds?: Res }
@@ -23,7 +26,7 @@ export type Command =
   | { type: 'demolish'; id: number }
   | { type: 'remove-area'; x0: number; y0: number; x1: number; y1: number }
   | { type: 'assign-depot'; id: number; holds: Res }
-  | { type: 'lay-belt'; belts: { tile: number; dir: Dir }[] }
+  | { type: 'lay-belt'; belts: BeltPlan[] }
   | { type: 'remove-belts'; tiles: number[] }
   | { type: 'auto-load'; on: boolean }
   | { type: 'queue-drone' }
@@ -52,7 +55,19 @@ export const getBuilding = (w: World, id: number) => w.buildings.find((b) => b.i
 export const getCore = (w: World) => w.buildings.find((b) => b.type === 'core')!;
 export const isStore = (b: Building) => b.done && (b.type === 'core' || b.type === 'depot');
 export const accepts = (b: Building, r: Res) => isStore(b) && (b.type !== 'depot' || b.holds === r);
-export const space = (b: Building, r: Res) => (accepts(b, r) ? Math.max(0, BUILDINGS[b.type].storage[r] - b.ore[r]) : 0);
+/** A depot that is being cleared shares its room between old and new contents. */
+export const space = (b: Building, r: Res) => {
+  if (!accepts(b, r)) return 0;
+  const used = b.type === 'depot' ? RESOURCES.reduce((n, k) => n + b.ore[k], 0) : b.ore[r];
+  return Math.max(0, BUILDINGS[b.type].storage[r] - used);
+};
+/** Room for an item anywhere in storage. */
+export const roomFor = (w: World, r: Res) => w.buildings.reduce((n, b) => n + space(b, r), 0);
+/** Items left in a depot from before its type was changed. */
+export const leftovers = (b: Building): Res[] => (b.type === 'depot' ? RESOURCES.filter((r) => r !== b.holds && b.ore[r] > 0) : []);
+/** How much would be lost for lack of room if a depot changed to another type now. */
+export const lostBySwitch = (w: World, b: Building, to: Res) =>
+  RESOURCES.reduce((n, r) => n + (r === to ? 0 : Math.max(0, b.ore[r] - (roomFor(w, r) - space(b, r)))), 0);
 /** Whether drones and belts may take an item from a building: anything in storage, but only finished goods from a machine. */
 export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || BUILDINGS[b.type].recipe?.to === r);
 /** Room for an item a machine works with. */
@@ -291,8 +306,13 @@ export function command(w: World, c: Command): GameEvent[] {
     case 'assign-depot': {
       const b = getBuilding(w, c.id);
       if (b?.type !== 'depot') break;
-      if (b.ore[b.holds]) notice('Empty the depot before changing what it holds');
-      else b.holds = c.holds;
+      b.holds = c.holds;
+      // Drones move the old contents to other storage. Whatever has no room there is lost.
+      for (const r of leftovers(b)) {
+        const lost = Math.max(0, b.ore[r] - roomFor(w, r));
+        b.ore[r] -= lost;
+        if (lost) notice(`No room elsewhere: ${lost} ${r} lost`);
+      }
       break;
     }
     case 'lay-belt': {
@@ -311,9 +331,10 @@ export function command(w: World, c: Command): GameEvent[] {
         from.ore.blue -= n;
         left -= n;
       }
-      for (const { tile, dir } of c.belts) {
+      for (const { tile, dir, split } of c.belts) {
         const old = w.belts.find((b) => b.tile === tile);
-        if (old) { old.dir = dir; old.worn = 0; }
+        if (old && split) { if (!waysOut(old).includes(dir)) old.split = [...(old.split ?? []), dir]; }
+        else if (old) { old.dir = dir; old.worn = 0; delete old.split; }
         else w.belts.push({ tile, dir, items: [], dig: 0 });
       }
       w.beltRev++;
@@ -323,6 +344,13 @@ export function command(w: World, c: Command): GameEvent[] {
       const gone = w.belts.filter((b) => c.tiles.includes(b.tile));
       if (!gone.length) break;
       w.belts = w.belts.filter((b) => !gone.includes(b));
+      // A splitter that lost a branch goes on with the ways out it has left.
+      for (const b of w.belts) {
+        if (!b.split) continue;
+        const left = waysOut(b).filter((d) => !gone.some((g) => g.tile === neighbour(w, b.tile, d)));
+        if (left.length) b.dir = left[0];
+        if (left.length > 1) b.split = left.slice(1); else delete b.split;
+      }
       w.beltRev++;
       // Everything comes back: the belt itself and whatever it was carrying.
       const back = amounts({ blue: gone.length * BELT.cost });
@@ -592,6 +620,50 @@ function dispatchRefills(w: World) {
   }
 }
 
+/** Sends drones to move old contents out of depots whose type was changed. Idle ones first, then some miners. */
+function dispatchClearing(w: World, ev: GameEvent[]) {
+  if (w.tick % 5) return;
+  for (const b of w.buildings) {
+    for (const r of leftovers(b)) {
+      if (roomFor(w, r)) continue;
+      ev.push({ type: 'notice', text: `No room elsewhere: ${b.ore[r]} ${r} lost` });
+      b.ore[r] = 0;
+    }
+    const trips = leftovers(b).reduce((n, r) => n + Math.ceil(b.ore[r] / DRONE.capacity), 0);
+    if (!trips) continue;
+    const c = centre(b), crew = w.drones.filter((d) => d.job?.kind === 'clear' && d.job.depot === b.id).length;
+    let busy = w.drones.filter((d) => d.job?.kind === 'clear').length;
+    for (let need = trips - crew; need > 0; need--) {
+      let pick: Drone | undefined, best = Infinity;
+      for (const d of w.drones) {
+        if (d.job && !(d.job.kind === 'mine' && busy < w.drones.length * AUTO_LOAD.maxShareOfDrones)) continue;
+        const dist = Math.hypot(d.x - c.x, d.y - c.y) + (d.job ? 1000 : 0);
+        if (dist < best) { best = dist; pick = d; }
+      }
+      if (!pick) break;
+      pick.prev = pick.job;
+      pick.job = { kind: 'clear', depot: b.id, loaded: false };
+      pick.unloading = false;
+      busy++;
+    }
+  }
+}
+
+function stepClear(w: World, d: Drone, job: { depot: number; loaded: boolean }, ev: GameEvent[]) {
+  if (d.cargo) {
+    if (job.loaded && !roomFor(w, d.cargoType)) {
+      ev.push({ type: 'notice', text: `No room elsewhere: ${d.cargo} ${d.cargoType} lost` });
+      d.cargo = 0;
+    } else unload(w, d, undefined, !job.loaded);
+    return;
+  }
+  job.loaded = false;
+  const b = getBuilding(w, job.depot), r = b && leftovers(b)[0];
+  if (!b || !r) { d.job = d.prev; d.prev = null; d.timer = 0; return; }
+  d.status = 'ferrying';
+  if (flyToBuilding(d, b)) { pickUp(d, b, r, DRONE.capacity); job.loaded = d.cargo > 0; }
+}
+
 function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
   const job = d.job;
   if (!job) {
@@ -623,6 +695,9 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
       return;
     case 'supply':
       stepSupply(w, d, job);
+      return;
+    case 'clear':
+      stepClear(w, d, job, ev);
       return;
     case 'feed':
       stepFeed(w, d, job.machine);
@@ -682,6 +757,7 @@ export function step(w: World): GameEvent[] {
 
   for (const b of w.buildings) stepMachine(w, b);
   dispatchRefills(w);
+  dispatchClearing(w, ev);
   for (const d of w.drones) stepDrone(w, d, ev);
   stepBelts(w);
   stepCombat(w, ev);
