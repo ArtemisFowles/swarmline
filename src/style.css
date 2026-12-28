@@ -175,3 +175,5 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 /* Difficulty of the story. */
 .hards{display:inline-flex!important;flex-wrap:nowrap!important;gap:2px!important;padding:2px;background:var(--raised);border-radius:8px}.hards button{min-height:40px;padding:4px 14px;font-weight:600;background:none}.hards button:hover{background:#573760}.hards button[aria-pressed=true]{background:var(--hot);color:#2a1730}
 #m-hard{align-items:center;gap:8px 14px!important;margin-bottom:12px}#m-hard p,#brief-goals .hards+p{margin:0;font-size:15px}#brief-goals .hards{justify-self:start}#brief-goals h2:not(:first-child){margin-top:8px}
+#shop-lives{color:var(--red);font-size:19px}#shop::backdrop{background:#1a0d1f66}
+#shop header *{white-space:nowrap}@media(max-width:560px){#shop header{gap:10px}#shop h1{font-size:24px}#shop-cash,#shop-lives{font-size:15px}#shop-close{padding:6px 10px}}

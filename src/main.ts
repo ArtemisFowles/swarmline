@@ -102,7 +102,7 @@ function keepShown() {
   try { localStorage.setItem(SHOW_KEY, JSON.stringify({ folded, shut, showLabels })); } catch { /* storage unavailable */ }
 }
 const toggleLabels = () => { hud.showLabels = !hud.showLabels; keepShown(); };
-/** The game waits while one of the big screens is open. */
+/** The game waits while the research or swarm screen is open. */
 let before = 1;
 const show = (draw: () => void) => { before = speed; setSpeed(0); draw(); };
 const drawTree = () => hud.research(world, (id) => { send({ type: 'research', id }); drawTree(); });
@@ -127,7 +127,7 @@ function onKey(k: string) {
   if (world.siege) {
     const type = TOWER_TYPES[+k - 1];
     if (type) { input.startPlacing(type); return; }
-    if (k === 'b') { show(drawShop); return; }
+    if (k === 'b') { drawShop(); return; }
     if (BASE_KEYS.includes(k)) return;
   }
   if (k === '1') input.startPlacing('depot');
@@ -205,12 +205,13 @@ $('labels-on').onclick = toggleLabels;
 $('auto').onclick = toggleAuto;
 $('mend').onclick = toggleRepair;
 $('tree-open').onclick = () => show(drawTree);
-$('shop-open').onclick = () => show(drawShop);
+$('shop-open').onclick = drawShop;
 $('swarm-open').onclick = () => show(drawSwarm);
 for (const [id, close, key] of [['research', 'r-close', 't'], ['swarm', 'swarm-close', 'n'], ['shop', 'shop-close', 'b']]) {
   const d = $<HTMLDialogElement>(id);
   $(close).onclick = () => d.close();
-  d.addEventListener('close', () => setSpeed(before));
+  // The shop never stopped the game, so there is nothing to start again.
+  if (id !== 'shop') d.addEventListener('close', () => setSpeed(before));
   // Other keys are ignored while a screen is open, so its own key closes it here, before it could open it again.
   addEventListener('keydown', (e) => {
     if (!d.open || e.key.toLowerCase() !== key || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -275,8 +276,9 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   input.update(dt);
-  // The game waits while any screen covers it.
-  if (!document.querySelector('dialog[open]')) { owed += dt * speed * TICKS_PER_SECOND; if (speed) menu.update(dt); }
+  // The game waits while any screen covers it, except the shop.
+  const waits = !!document.querySelector('dialog[open]:not(#shop)');
+  if (!waits) { owed += dt * speed * TICKS_PER_SECOND; if (speed) menu.update(dt); }
   while (owed >= 1) {
     renderer.beforeStep(world);
     handle(step(world));
@@ -286,7 +288,8 @@ function frame(now: number) {
   const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
   renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area());
   hud.update(world, speed, now / 1000);
-  sound.update(speed > 0 && !world.lost && !document.querySelector('dialog[open]'));
+  sound.update(speed > 0 && !world.lost && !waits);
+  if ($<HTMLDialogElement>('shop').open) { if (waits || !world.siege) $<HTMLDialogElement>('shop').close(); else drawShop(); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

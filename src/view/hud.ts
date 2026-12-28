@@ -42,7 +42,7 @@ const KEYS = {
     ['W A S D or arrows', 'Move the camera. Dragging with the middle button also works'],
     ['Scroll', 'Zoom'],
     ['Q, E', 'Turn the view'],
-    ['B', 'The shop: upgrades for all turrets'],
+    ['B', 'The shop: upgrades for all turrets. The game goes on while you look'],
     ['Space', 'Pause. You can still build'],
     ['M', 'Sound on or off'],
     ['Esc', 'Cancel'],
@@ -216,11 +216,20 @@ export class Hud {
     if (!dialog.open) dialog.showModal();
   }
 
-  /** Draws the shop of tower defense. */
+  /** Draws the shop of tower defense. The game runs on behind it, so buttons are changed in place: a new one would lose a click under way. */
   shop(w: World, buy: (g: GoodId) => void, take: (r: RelicId) => void) {
-    const s = w.siege!, card = (name: string, lines: [string, string][], foot: string, off: boolean, go: () => void) => {
+    const s = w.siege!, card = (id: string, name: string, lines: [string, string][], foot: string, off: boolean, go: () => void) => {
+      const old = document.getElementById(id) as HTMLButtonElement | null;
+      if (old) {
+        const i = old.querySelector('i')!;
+        if (i.textContent !== foot) i.textContent = foot;
+        if (old.disabled !== off) old.disabled = off;
+        old.onclick = go;
+        return old;
+      }
       const b = document.createElement('button'), head = document.createElement('b'), low = document.createElement('i');
       b.className = 'card';
+      b.id = id;
       head.textContent = name;
       low.textContent = foot;
       b.append(head, ...lines.map(([cls, t]) => { const e = document.createElement('span'); e.className = cls; e.textContent = t; return e; }), low);
@@ -228,15 +237,18 @@ export class Hud {
       b.onclick = go;
       return b;
     };
+    // Taking a button out and putting it back would also lose the click.
+    const fill = (id: string, cards: HTMLElement[]) => { const at = $(id); if (at.children.length !== cards.length || cards.some((c, i) => at.children[i] !== c)) at.replaceChildren(...cards); };
     text('shop-cash', `${Math.floor(s.cash)} credits`);
-    $('goods').replaceChildren(...(Object.keys(GOODS) as GoodId[]).map((g) => {
+    text('shop-lives', `${s.lives} ${s.lives === 1 ? 'life' : 'lives'}`);
+    fill('goods', (Object.keys(GOODS) as GoodId[]).map((g) => {
       const have = s.goods[g], cost = goodPrice(w, g), full = have >= SHOP.most;
-      return card(GOODS[g].name, [['', GOODS[g].text]], full ? `Bought ${have} of ${SHOP.most}` : `${cost} credits${cost > s.cash ? `, ${Math.ceil(cost - s.cash)} short` : ''}. Bought ${have} of ${SHOP.most}`, full || cost > s.cash, () => buy(g));
+      return card(`good-${g}`, GOODS[g].name, [['', GOODS[g].text]], full ? `Bought ${have} of ${SHOP.most}` : `${cost} credits${cost > s.cash ? `, ${Math.ceil(cost - s.cash)} short` : ''}. Bought ${have} of ${SHOP.most}`, full || cost > s.cash, () => buy(g));
     }));
     text('relic-title', s.relic ? 'Bought with the swarm heart' : 'Swarm heart: pick one');
     text('relic-text', s.relic ? '' : s.hearts ? 'You have one swarm heart, and there will not be another. Choose what suits your turrets. This cannot be undone.' : `Beat wave ${SIEGE.heartAfter} to win a swarm heart. It buys one of these, and only one.`);
-    $('relics').replaceChildren(...(Object.keys(RELICS) as RelicId[]).filter((r) => !s.relic || s.relic === r).map((r) =>
-      card(RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : 'One swarm heart', !!s.relic || !s.hearts, () => take(r))));
+    fill('relics', (Object.keys(RELICS) as RelicId[]).filter((r) => !s.relic || s.relic === r).map((r) =>
+      card(`relic-${r}`, RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : 'One swarm heart', !!s.relic || !s.hearts, () => take(r))));
     const d = $<HTMLDialogElement>('shop');
     if (!d.open) d.showModal();
   }
