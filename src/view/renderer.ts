@@ -5,6 +5,8 @@ import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
+import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf } from './models';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
@@ -23,271 +25,11 @@ const PIPS = Object.entries(PIP).map(([k, c]) => [k as keyof typeof PIP, new THR
 const COLD_BUG = new THREE.Color(0.35, 0.75, 6);
 /** The bar under a special turret has the colour of what it is loaded with. */
 const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0' };
-/** How far a turret rises to let a belt pass underneath. */
-const LIFT = 0.58;
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
 const HOVER = 1.7;
-const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', screw: '#9fb2c4', flux: '#ff5ac0', sprocket: '#c9a16a', coil: '#d58cff', shell: '#ff6b4a', chem: '#4fd67a', cell: '#5ff0d8', shield: '#7fe9ff', study: '#b79bff', bad: '#ff3f55' };
-
-const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
-  new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
-const M = {
-  white: mat(C.white), grey: mat(C.grey), deep: mat(C.deep), trim: mat(C.trim),
-  blue: mat(C.blue, { roughness: 0.3, emissive: '#0a4f9e', emissiveIntensity: 0.6 }),
-  red: mat(C.red, { roughness: 0.3, emissive: '#8a0d22', emissiveIntensity: 0.6 }),
-  plate: mat(C.plate, { roughness: 0.35, metalness: 0.35 }),
-  ammo: mat(C.ammo, { roughness: 0.35, emissive: '#7a4300', emissiveIntensity: 0.5 }),
-  screw: mat(C.screw, { roughness: 0.35, metalness: 0.4 }),
-  flux: mat(C.flux, { roughness: 0.3, emissive: '#8a1060', emissiveIntensity: 0.8 }),
-  sprocket: mat(C.sprocket, { roughness: 0.4, metalness: 0.4 }),
-  coil: mat(C.coil, { roughness: 0.4, emissive: '#5a1f8a', emissiveIntensity: 0.6 }),
-  shell: mat(C.shell, { roughness: 0.4, emissive: '#7a1e08', emissiveIntensity: 0.4 }),
-  chem: mat(C.chem, { roughness: 0.3, emissive: '#0c5a26', emissiveIntensity: 0.6 }),
-  cell: mat(C.cell, { roughness: 0.3, emissive: '#0c6a60', emissiveIntensity: 0.8 }),
-  glow: new THREE.MeshBasicMaterial({ color: '#ff9a3c' }),
-  shield: new THREE.MeshBasicMaterial({ color: C.shield }),
-  study: new THREE.MeshBasicMaterial({ color: C.study }),
-  dome: mat('#5b4a78', { roughness: 0.25, metalness: 0.2 }),
-  ice: mat('#bfefff', { roughness: 0.15, emissive: '#2a7fa8', emissiveIntensity: 0.6 }),
-  mark: new THREE.MeshBasicMaterial({ color: PIP.mark }),
-  bug: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, flatShading: true }),
-  spark: new THREE.MeshBasicMaterial(),
-  rock: mat(C.rock, { roughness: 1 }),
-  ghostOk: new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.45, depthWrite: false }),
-  ghostBad: new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.5, depthWrite: false }),
-  site: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false }),
-};
-
-function part(parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) {
-  const p = new THREE.Mesh(geo, m);
-  p.position.set(x, y, z);
-  p.castShadow = p.receiveShadow = true;
-  parent.add(p);
-  return p;
-}
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const sum = (a: Record<Res, number>) => RESOURCES.reduce((n, r) => n + a[r], 0);
-const cyl = (r1: number, r2: number, h: number, n = 8) => new THREE.CylinderGeometry(r1, r2, h, n);
-
-/** Models are centred on the footprint, sitting on y = 0. */
-const MODELS: Record<BuildingType, () => THREE.Group> = {
-  core() {
-    const g = new THREE.Group();
-    part(g, cyl(1.45, 1.5, 0.35), M.deep, 0, 0.17).rotation.y = Math.PI / 8;
-    part(g, cyl(1.15, 1.4, 0.7), M.white, 0, 0.7).rotation.y = Math.PI / 8;
-    part(g, cyl(0.8, 0.8, 0.12), M.trim, 0, 1.1).rotation.y = Math.PI / 8;
-    part(g, cyl(0.62, 0.62, 0.16), M.deep, 0, 1.14).rotation.y = Math.PI / 8;
-    part(g, new THREE.OctahedronGeometry(0.3), M.blue, 0, 1.4);
-    for (let i = 0; i < 4; i++) {
-      const a = Math.PI / 4 + (i * Math.PI) / 2;
-      part(g, box(0.45, 0.9, 0.45), M.grey, Math.cos(a) * 1.5, 0.45, Math.sin(a) * 1.5).rotation.y = -a;
-    }
-    return g;
-  },
-  depot() {
-    const g = new THREE.Group();
-    part(g, box(1.85, 0.2, 1.85), M.deep, 0, 0.1);
-    for (const s of [-1, 1]) {
-      part(g, box(1.8, 0.75, 0.16), M.white, 0, 0.5, s * 0.82);
-      part(g, box(0.16, 0.75, 1.8), M.white, s * 0.82, 0.5, 0);
-      part(g, box(0.9, 0.2, 0.24), M.blue, 0, 0.92, s * 0.82).name = 'sign';
-    }
-    const heap = part(g, box(1.45, 0.6, 1.45), M.blue, 0, 0.2, 0);
-    heap.name = 'fill';
-    return g;
-  },
-  bay() {
-    const g = new THREE.Group();
-    part(g, box(1.85, 0.3, 1.85), M.deep, 0, 0.15);
-    for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      part(g, cyl(0.38, 0.42, 0.2, 12), M.white, x * 0.45, 0.4, z * 0.45);
-      part(g, cyl(0.2, 0.2, 0.06, 12), M.trim, x * 0.45, 0.52, z * 0.45);
-    }
-    part(g, box(0.16, 1, 0.16), M.grey, 0, 0.6, 0);
-    part(g, box(0.34, 0.12, 0.34), M.white, 0, 1.12, 0);
-    return g;
-  },
-  turret() {
-    const g = new THREE.Group(), head = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.3), M.deep, 0, 0.15);
-    head.name = 'head';
-    head.position.y = 0.52;
-    part(head, box(0.5, 0.36, 0.5), M.white);
-    part(head, box(0.3, 0.1, 0.3), M.trim, 0, 0.22, 0);
-    part(head, box(0.14, 0.14, 0.6), M.deep, 0, 0.02, -0.5);
-    g.add(head);
-    return g;
-  },
-  heavy() {
-    const g = new THREE.Group(), head = new THREE.Group();
-    part(g, cyl(0.9, 0.98, 0.35), M.deep, 0, 0.17);
-    part(g, cyl(0.68, 0.76, 0.3), M.grey, 0, 0.48);
-    head.name = 'head';
-    head.position.y = 0.95;
-    part(head, box(0.95, 0.6, 1.05), M.white);
-    part(head, box(0.5, 0.14, 0.5), M.red, 0, 0.36, 0.1);
-    for (const s of [-1, 1]) {
-      part(head, box(0.2, 0.2, 1), M.deep, s * 0.25, 0, -0.95);
-      part(head, box(0.26, 0.26, 0.16), M.trim, s * 0.25, 0, -1.4);
-    }
-    g.add(head);
-    return g;
-  },
-  mortar() {
-    const g = new THREE.Group(), head = new THREE.Group();
-    part(g, box(1.8, 0.3, 1.8), M.deep, 0, 0.15);
-    part(g, cyl(0.72, 0.8, 0.3, 10), M.grey, 0, 0.45);
-    head.name = 'head';
-    head.position.y = 0.75;
-    const tube = new THREE.Group();
-    tube.rotation.x = -0.6;
-    part(tube, cyl(0.34, 0.4, 1.2, 10), M.white, 0, 0.35);
-    part(tube, cyl(0.42, 0.42, 0.18, 10), M.shell, 0, 0.9);
-    part(tube, cyl(0.25, 0.25, 0.02, 10), M.deep, 0, 1);
-    head.add(tube);
-    for (const s of [-1, 1]) part(head, box(0.16, 0.6, 0.6), M.deep, s * 0.48, 0.05, 0);
-    g.add(head);
-    return g;
-  },
-  flame() {
-    const g = new THREE.Group(), head = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.3), M.deep, 0, 0.15);
-    head.name = 'head';
-    head.position.y = 0.5;
-    part(head, box(0.44, 0.34, 0.4), M.white, 0, 0, 0.02);
-    for (const s of [-1, 1]) part(head, cyl(0.12, 0.12, 0.42), M.chem, s * 0.18, 0.12, 0.28);
-    part(head, cyl(0.13, 0.07, 0.42), M.deep, 0, 0.02, -0.36).rotation.x = Math.PI / 2;
-    part(head, new THREE.OctahedronGeometry(0.08), M.glow, 0, 0.02, -0.6);
-    g.add(head);
-    return g;
-  },
-  venom() {
-    const g = new THREE.Group(), head = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.3), M.deep, 0, 0.15);
-    head.name = 'head';
-    head.position.y = 0.52;
-    part(head, new THREE.IcosahedronGeometry(0.32, 1), M.chem, 0, 0.1, 0.1);
-    part(head, cyl(0.34, 0.34, 0.1, 10), M.white, 0, 0, 0.1);
-    part(head, box(0.16, 0.16, 0.5), M.white, 0, 0, -0.35);
-    part(head, box(0.22, 0.22, 0.1), M.chem, 0, 0, -0.6);
-    g.add(head);
-    return g;
-  },
-  frost() {
-    const g = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.3), M.deep, 0, 0.15);
-    part(g, cyl(0.2, 0.32, 0.4), M.white, 0, 0.48);
-    for (let k = 0; k < 5; k++) {
-      const a = (k / 5) * 6.2832, c = part(g, new THREE.OctahedronGeometry(0.16).scale(0.7, 2, 0.7), M.ice, Math.cos(a) * 0.24, 0.78, Math.sin(a) * 0.24);
-      c.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
-    }
-    part(g, new THREE.OctahedronGeometry(0.2).scale(0.7, 2.2, 0.7), M.ice, 0, 0.98);
-    return g;
-  },
-  arc() {
-    const g = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.3), M.deep, 0, 0.15);
-    part(g, cyl(0.12, 0.2, 0.9), M.white, 0, 0.7);
-    for (const [y, r] of [[0.5, 0.3], [0.72, 0.25], [0.94, 0.2]]) part(g, new THREE.TorusGeometry(r, 0.05, 6, 14).rotateX(Math.PI / 2), M.coil, 0, y);
-    part(g, new THREE.IcosahedronGeometry(0.2, 1), M.white, 0, 1.25);
-    return g;
-  },
-  laser() {
-    const g = new THREE.Group(), head = new THREE.Group();
-    part(g, cyl(0.9, 0.98, 0.3, 6), M.deep, 0, 0.15);
-    part(g, cyl(0.5, 0.7, 0.35, 6), M.white, 0, 0.47);
-    head.name = 'head';
-    head.position.y = 0.95;
-    part(head, box(0.55, 0.5, 1.1), M.white, 0, 0, 0.15);
-    part(head, box(0.62, 0.16, 0.8), M.cell, 0, 0.2, 0.2);
-    for (const z of [-0.5, -0.75, -1]) part(head, cyl(0.24, 0.24, 0.08, 10), M.deep, 0, 0, z).rotation.x = Math.PI / 2;
-    part(head, cyl(0.12, 0.12, 0.8), M.cell, 0, 0, -0.7).rotation.x = Math.PI / 2;
-    g.add(head);
-    return g;
-  },
-  beacon() {
-    const g = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.24), M.deep, 0, 0.12);
-    part(g, box(0.14, 1.1, 0.14), M.white, 0, 0.75);
-    part(g, new THREE.OctahedronGeometry(0.24), M.mark, 0, 1.45);
-    part(g, new THREE.TorusGeometry(0.38, 0.04, 6, 18).rotateX(Math.PI / 2), M.mark, 0, 1.1);
-    return g;
-  },
-  assembler() {
-    const g = new THREE.Group();
-    part(g, box(2.85, 0.25, 2.85), M.deep, 0, 0.12);
-    part(g, box(2.3, 0.55, 2.3), M.white, 0, 0.5);
-    part(g, cyl(0.85, 0.95, 0.3, 12), M.grey, 0, 0.9);
-    part(g, cyl(0.6, 0.6, 0.06, 12), M.glow, 0, 1.06).name = 'glow';
-    // Two arms reach in over the table, one for each ingredient.
-    for (const s of [-1, 1]) {
-      part(g, box(0.3, 0.9, 0.3), M.trim, s * 0.95, 1.15, s * 0.95);
-      const arm = part(g, box(0.9, 0.14, 0.18), M.white, s * 0.62, 1.6, s * 0.62);
-      arm.rotation.y = -Math.PI / 4;
-      part(g, box(0.12, 0.3, 0.12), M.deep, s * 0.32, 1.46, s * 0.32);
-    }
-    for (const s of [-1, 1]) part(g, box(0.9, 0.3, 0.12), M.sprocket, 0, 0.5, s * 1.18).name = 'sign';
-    return g;
-  },
-  pylon() {
-    const g = new THREE.Group();
-    part(g, cyl(0.42, 0.48, 0.22, 6), M.deep, 0, 0.11);
-    part(g, cyl(0.16, 0.3, 1.1, 6), M.white, 0, 0.75);
-    part(g, new THREE.OctahedronGeometry(0.24), M.shield, 0, 1.45).castShadow = false;
-    return g;
-  },
-  smelter() {
-    const g = new THREE.Group();
-    part(g, box(1.85, 0.25, 1.85), M.deep, 0, 0.12);
-    part(g, box(1.5, 0.8, 1.3), M.white, 0, 0.6, 0.12);
-    part(g, box(0.9, 0.42, 0.1), M.deep, 0, 0.5, 0.79);
-    part(g, box(0.74, 0.28, 0.12), M.glow, 0, 0.48, 0.81).name = 'glow';
-    for (const x of [-0.45, 0.45]) {
-      part(g, cyl(0.17, 0.22, 1.1), M.grey, x, 1.1, -0.35);
-      part(g, cyl(0.2, 0.2, 0.12), M.trim, x, 1.6, -0.35);
-    }
-    for (const s of [-1, 1]) part(g, box(0.12, 0.26, 0.8), M.plate, s * 0.8, 0.62, 0.12).name = 'sign';
-    return g;
-  },
-  lab() {
-    const g = new THREE.Group();
-    part(g, box(1.85, 0.25, 1.85), M.deep, 0, 0.12);
-    part(g, cyl(0.8, 0.86, 0.5, 12), M.white, 0, 0.5);
-    part(g, new THREE.SphereGeometry(0.66, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), M.dome, 0, 0.75);
-    part(g, new THREE.TorusGeometry(0.68, 0.06, 6, 20).rotateX(Math.PI / 2), M.study, 0, 0.78).name = 'glow';
-    part(g, cyl(0.04, 0.04, 0.7), M.grey, 0, 1.6);
-    part(g, new THREE.OctahedronGeometry(0.14), M.study, 0, 2.0);
-    for (const s of [-1, 1]) part(g, box(0.5, 0.2, 0.16), M.blue, 0, 0.36, s * 0.88).name = 'sign';
-    return g;
-  },
-  factory() {
-    const g = new THREE.Group();
-    part(g, box(2.85, 0.25, 1.85), M.deep, 0, 0.12);
-    part(g, box(2.4, 0.7, 1.35), M.white, 0, 0.55);
-    for (const x of [-0.8, 0, 0.8]) part(g, box(0.5, 0.26, 1.35), M.grey, x, 1.0, 0);
-    for (const x of [-0.8, 0, 0.8]) part(g, box(0.34, 0.1, 0.9), M.glow, x, 1.15, 0).name = 'glow';
-    for (const x of [-0.18, 0.18]) part(g, cyl(0.12, 0.12, 0.5), M.ammo, x, 0.55, 0.78).rotation.x = Math.PI / 2;
-    return g;
-  },
-};
-
-/** The shape of each item, on belts and under drones, so colour is never the only difference. */
-const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
-  blue: () => new THREE.OctahedronGeometry(0.17),
-  red: () => new THREE.OctahedronGeometry(0.17).scale(0.75, 1.4, 0.75),
-  plate: () => box(0.32, 0.08, 0.24),
-  ammo: () => mergeGeometries([cyl(0.075, 0.075, 0.22).translate(-0.09, 0, 0), cyl(0.075, 0.075, 0.22).translate(0.09, 0, 0)])!,
-  screw: () => mergeGeometries([cyl(0.05, 0.03, 0.26, 6).translate(0, -0.03, 0), cyl(0.12, 0.12, 0.07, 6).translate(0, 0.12, 0)])!,
-  flux: () => new THREE.TetrahedronGeometry(0.2),
-  sprocket: () => mergeGeometries([cyl(0.13, 0.13, 0.09, 8), ...[0, 1, 2].map((k) => box(0.38, 0.08, 0.09).rotateY((k * Math.PI) / 3))].map((g) => g.toNonIndexed()))!,
-  coil: () => mergeGeometries([-0.09, 0, 0.09].map((y) => new THREE.TorusGeometry(0.13, 0.035, 5, 10).rotateX(Math.PI / 2).translate(0, y, 0)))!,
-  shell: () => mergeGeometries([cyl(0.12, 0.12, 0.18, 8).translate(0, -0.05, 0), cyl(0, 0.12, 0.18, 8).translate(0, 0.13, 0)])!,
-  chem: () => mergeGeometries([cyl(0.13, 0.13, 0.24, 10), cyl(0.05, 0.05, 0.08, 6).translate(0, 0.16, 0)])!,
-  cell: () => box(0.18, 0.28, 0.18),
-};
-
 const TYPES = Object.keys(ENEMIES) as EnemyType[];
 /** Body, head and leg colours of each creature. */
 const SKIN: Record<EnemyType, [string, string, string]> = {
@@ -370,25 +112,7 @@ function bugGeometry(type: EnemyType) {
 
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
-function droneModel() {
-  const g = new THREE.Group();
-  part(g, box(0.36, 0.2, 0.5), M.white);
-  part(g, box(0.2, 0.1, 0.12), M.trim, 0, 0.06, -0.26);
-  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-    part(g, box(0.12, 0.07, 0.12), M.grey, x * 0.25, 0.04, z * 0.25);
-    const r = part(g, cyl(0.21, 0.21, 0.03, 10), M.deep, x * 0.34, 0.11, z * 0.34);
-    r.castShadow = false;
-  }
-  part(g, new THREE.OctahedronGeometry(0.2), M.blue, 0, -0.22, 0).name = 'cargo';
-  const ring = part(g, new THREE.RingGeometry(0.56, 0.68, 24), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true }), 0, -0.1, 0);
-  ring.rotation.x = -Math.PI / 2;
-  ring.castShadow = ring.receiveShadow = false;
-  ring.renderOrder = 5;
-  ring.name = 'ring';
-  return g;
-}
-
-interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; px: number; py: number; x: number; y: number; h: number }
+interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; px: number; py: number; x: number; y: number; h: number }
 interface BuildingView { type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
 interface BugView { x: number; y: number; px: number; py: number; turn: number }
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number; color: THREE.Color; life: number; fall: number }
@@ -437,7 +161,11 @@ export class Renderer {
   private beltStraight: THREE.InstancedMesh;
   private beltCorner: THREE.InstancedMesh;
   private beltSplit: THREE.InstancedMesh;
+  private beltCap: THREE.InstancedMesh;
+  private beltSlats: THREE.InstancedMesh;
   private beltArrow: THREE.InstancedMesh;
+  private puffMesh: THREE.InstancedMesh;
+  private puffs: { x: number; y: number; z: number; born: number; size: number }[] = [];
   private beltPlan: THREE.InstancedMesh;
   private items: Record<Res, THREE.InstancedMesh>;
   private itemAt = new WeakMap<BeltItem, { x: number; y: number }>();
@@ -461,7 +189,7 @@ export class Renderer {
     this.gl.shadowMap.enabled = true;
     this.scene.background = new THREE.Color(C.dark);
     this.scene.add(this.map, this.things);
-    this.scene.add(new THREE.HemisphereLight('#fff1fb', '#6b4470', 1.7));
+    this.scene.add(new THREE.HemisphereLight('#f6f4ff', '#6a5a86', 1.75));
     this.routes = new THREE.LineSegments(new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthTest: false }));
     this.routes.frustumCulled = false;
@@ -477,37 +205,38 @@ export class Renderer {
       this.scene.add(mesh);
       return mesh;
     };
-    // Belt pieces are modelled running toward +x and turned into place.
-    const tint = (g: THREE.BufferGeometry, color: string) => {
-      const o = g.index ? g.toNonIndexed() : g, c = new THREE.Color(color), a = new Float32Array(o.attributes.position.count * 3);
-      for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
-      return o.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    /** The same, with an outline. */
+    const inked = (g: THREE.BufferGeometry, m: THREE.Material, max: number) => { const mesh = many(g, m, max, true); this.scene.add(inkMany(mesh)); return mesh; };
+    const pieces = beltPieces();
+    const belt = (p: (typeof pieces)['cap']) => {
+      const mesh = many(p.body, solid, MAX_BELTS, true);
+      this.scene.add(inkMany(mesh, p.ink));
+      if (p.light) { const l = inkMany(mesh, p.light); l.material = shine; this.scene.add(l); }
+      return mesh;
     };
-    const bed = () => tint(box(1, 0.1, 1).translate(0, 0.05, 0), '#43334d');
-    const rail = (z: number) => tint(box(1, 0.2, 0.1).translate(0, 0.1, z), '#d9cddb');
-    this.beltStraight = many(mergeGeometries([bed(), rail(-0.45), rail(0.45)])!, M.bug, MAX_BELTS, true);
-    // Corner: open toward +x and +z.
-    this.beltCorner = many(mergeGeometries([bed(), rail(-0.45), tint(box(0.1, 0.2, 1).translate(-0.45, 0.1, 0), '#d9cddb'),
-      tint(box(0.1, 0.2, 0.1).translate(0.45, 0.1, 0.45), '#d9cddb')])!, M.bug, MAX_BELTS, true);
-    // Splitter: open on all sides, with a turntable in the middle.
-    this.beltSplit = many(mergeGeometries([bed(), ...[-1, 1].flatMap((x) => [-1, 1].map((z) => tint(box(0.14, 0.26, 0.14).translate(x * 0.43, 0.13, z * 0.43), C.trim))),
-      tint(cyl(0.34, 0.34, 0.03, 16).translate(0, 0.105, 0), '#6b5478')])!, M.bug, MAX_BELTS, true);
+    this.beltStraight = belt(pieces.straight);
+    this.beltCorner = belt(pieces.corner);
+    this.beltSplit = belt(pieces.split);
+    this.beltCap = belt(pieces.cap);
+    // The plates of the moving part are told apart by the dark lines between them.
+    this.beltSlats = many(box(0.035, 0.01, 0.7), new THREE.MeshBasicMaterial({ color: '#12121c' }), MAX_BELTS * 2);
     const chevron = new THREE.Shape([[0.14, 0], [-0.04, 0.2], [-0.14, 0.2], [0.04, 0], [-0.14, -0.2], [-0.04, -0.2]].map(([x, y]) => new THREE.Vector2(x, y)));
-    const arrow = new THREE.ShapeGeometry(chevron).rotateX(-Math.PI / 2).translate(0, 0.115, 0);
-    this.beltArrow = many(arrow, new THREE.MeshBasicMaterial({ color: '#8d7896' }), MAX_BELTS * 2);
+    const arrow = new THREE.ShapeGeometry(chevron).rotateX(-Math.PI / 2).translate(0, BED, 0);
+    this.beltArrow = many(arrow, new THREE.MeshBasicMaterial({ color: '#7d80a0' }), MAX_BELTS * 2);
     this.beltPlan = many(mergeGeometries([box(0.9, 0.04, 0.9).toNonIndexed().translate(0, 0.14, 0),
       new THREE.ShapeGeometry(chevron).toNonIndexed().rotateX(-Math.PI / 2).scale(1.6, 1, 1.6).translate(0, 0.2, 0)])!,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }), MAX_BELTS);
-    this.items = Object.fromEntries(RESOURCES.map((r) => [r, many(ITEM_SHAPE[r](), M[r], MAX_ITEMS, true)])) as typeof this.items;
+    this.items = Object.fromEntries(RESOURCES.map((r) => [r, inked(ITEM_SHAPE[r](), M[r], MAX_ITEMS)])) as typeof this.items;
     this.scene.add(this.fields, this.planPosts, this.area);
-    this.bugs = Object.fromEntries(TYPES.map((t) => [t, many(bugGeometry(t), M.bug, 600, true)])) as typeof this.bugs;
+    this.bugs = Object.fromEntries(TYPES.map((t) => [t, inked(bugGeometry(t), M.bug, 600)])) as typeof this.bugs;
     this.sparkMesh = new THREE.InstancedMesh(box(0.13, 0.13, 0.13), M.spark, 600);
     // Light is added to what is behind it, so fading to black fades it out.
     const light = () => new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
     this.beamMesh = many(box(1, 1, 1), light(), 500);
     this.ringMesh = many(new THREE.RingGeometry(0.93, 1, 56).rotateX(-Math.PI / 2), light(), 80);
     this.fireMesh = many(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), light(), EFFECTS.flame.groundMost);
-    this.shellMesh = many(ITEM_SHAPE.shell().scale(1.6, 1.6, 1.6), M.shell, 60, true);
+    this.shellMesh = inked(ITEM_SHAPE.shell().scale(1.6, 1.6, 1.6), M.shell, 60);
+    this.puffMesh = many(new THREE.IcosahedronGeometry(0.2, 1), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#8a88a0', transparent: true, opacity: 0.55, depthWrite: false }), 300);
     this.mounds = many(new THREE.DodecahedronGeometry(0.36).scale(1, 0.55, 1), mat('#6b4a50', { roughness: 1 }), 200, true);
     this.bars = many(box(1, 0.03, 0.12), new THREE.MeshBasicMaterial(), 600);
     this.gooMesh = many(new THREE.CircleGeometry(1, 22).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#8fbf2c', roughness: 0.15, transparent: true, opacity: 0.6, depthWrite: false }), 60);
@@ -540,6 +269,7 @@ export class Renderer {
     this.shots = [];
     this.beams = [];
     this.rings = [];
+    this.puffs = [];
     const n = w.size, rand = rng(w.seed + 99);
 
     const sun = new THREE.DirectionalLight('#fff0dc', 2.6);
@@ -590,7 +320,7 @@ export class Renderer {
       rockMesh.setMatrixAt(k, m4);
     });
     rockMesh.castShadow = rockMesh.receiveShadow = true;
-    this.map.add(rockMesh);
+    this.map.add(rockMesh, inkMany(rockMesh));
 
     // Red crystals are taller and thinner than blue, so shape tells them apart as well as colour.
     this.oreMeshes = (['blue', 'red'] as Res[]).map((res) => {
@@ -608,7 +338,7 @@ export class Renderer {
       const mesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.26), M[res], slots.length);
       mesh.castShadow = true;
       mesh.frustumCulled = false;
-      this.map.add(mesh);
+      this.map.add(mesh, inkMany(mesh));
       return { mesh, slots, seen: [], res };
     });
   }
@@ -642,6 +372,7 @@ export class Renderer {
     this.camera.position.set(this.target.x + Math.sin(this.yaw) * back, Math.cos(TILT) * this.distance, this.target.y + Math.cos(this.yaw) * back);
     this.camera.lookAt(this.target.x, 0, this.target.y);
     this.camera.updateMatrixWorld();
+    inkWidth.value = Math.min(0.042, this.distance * 0.0011);
   }
 
   /** Turns a screen direction (right, down) into a ground direction. */
@@ -668,11 +399,15 @@ export class Renderer {
     cam.lookAt(0, 0.32, 0);
     sun.position.set(-2, 5, -3);
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), M.bug);
-    scene.add(new THREE.HemisphereLight('#fff1fb', '#6b4470', 1.9), sun, mesh);
+    const edge = new THREE.Mesh(new THREE.BufferGeometry(), ink);
+    inkWidth.value = 0.014;
+    scene.add(new THREE.HemisphereLight('#fff1fb', '#6b4470', 1.9), sun, mesh, edge);
     this.faces = {};
     for (const t of TYPES) {
       mesh.geometry = this.bugs[t].geometry.clone();
+      edge.geometry = inkOf(mesh.geometry);
       gl.render(scene, cam);
+      edge.geometry.dispose();
       this.faces[t] = gl.domElement.toDataURL();
       mesh.geometry.dispose();
     }
@@ -803,7 +538,7 @@ export class Renderer {
     for (const g of this.ghosts.values()) g.visible = false;
     if (ghost) {
       let g = this.ghosts.get(ghost.type);
-      if (!g) { g = MODELS[ghost.type](); this.ghosts.set(ghost.type, g); this.things.add(g); }
+      if (!g) { g = modelOf(ghost.type); this.ghosts.set(ghost.type, g); this.things.add(g); }
       const c = centre(ghost);
       g.visible = true;
       const { w: gw, h: gh } = BUILDINGS[ghost.type];
@@ -837,7 +572,7 @@ export class Renderer {
   }
 
   private paint(g: THREE.Group, m: THREE.Material) {
-    g.traverse((o) => { if (o instanceof THREE.Mesh) { o.material = m; o.castShadow = o.receiveShadow = false; } });
+    g.traverse((o) => { if (o instanceof THREE.Mesh) { o.material = m; o.castShadow = o.receiveShadow = false; if (o.name === 'ink') o.visible = false; } });
   }
 
   /** Where an item sits: in from one side to the middle, then out toward the belt's direction. */
@@ -854,9 +589,15 @@ export class Renderer {
     const key = `${w.beltRev}:${w.belts.length}`;
     if (key !== this.beltKey) {
       this.beltKey = key;
-      let s = 0, c = 0, x = 0;
+      let s = 0, c = 0, x = 0, ends = 0;
+      const cap = (b: { tile: number }, d: Dir) => {
+        const tx = (b.tile % w.size) + DX[d], ty = Math.floor(b.tile / w.size) + DY[d];
+        if (tx >= 0 && ty >= 0 && tx < w.size && ty < w.size && beltAt(w, ty * w.size + tx)) return;
+        if (ends < MAX_BELTS) this.beltCap.setMatrixAt(ends++, m4.compose(spot(b.tile), facing(d), one));
+      };
       for (const b of w.belts) {
         const side = inlet(w, b);
+        if (!b.split) { cap(b, b.dir); cap(b, side); }
         if (b.split) { this.beltSplit.setMatrixAt(x++, m4.compose(spot(b.tile), facing(0), one)); continue; }
         if (side === opposite(b.dir)) this.beltStraight.setMatrixAt(s++, m4.compose(spot(b.tile), facing(b.dir), one));
         else {
@@ -867,6 +608,8 @@ export class Renderer {
       }
       this.beltStraight.count = s;
       this.beltCorner.count = c;
+      this.beltCap.count = ends;
+      this.beltCap.instanceMatrix.needsUpdate = true;
       this.beltSplit.count = x;
       this.beltSplit.instanceMatrix.needsUpdate = true;
       this.beltStraight.instanceMatrix.needsUpdate = this.beltCorner.instanceMatrix.needsUpdate = true;
@@ -885,6 +628,17 @@ export class Renderer {
       else arrow(b, b.dir, inlet(w, b), phase);
     }
     this.beltArrow.count = k;
+    let lines = 0;
+    for (const b of w.belts) {
+      if (b.split) continue;
+      const from = inlet(w, b);
+      for (const t of [(phase + 0.33) % 1, (phase + 0.67) % 1]) {
+        const p = this.itemSpot(w, b.tile, b.dir, { res: 'blue', at: t, from });
+        this.beltSlats.setMatrixAt(lines++, m4.compose(at.set(p.x, BED + 0.006, p.y), facing(t < 0.5 ? opposite(from) : b.dir), one));
+      }
+    }
+    this.beltSlats.count = lines;
+    this.beltSlats.instanceMatrix.needsUpdate = true;
     this.beltArrow.instanceMatrix.needsUpdate = true;
 
     const n = amounts();
@@ -892,7 +646,7 @@ export class Renderer {
     for (const b of w.belts) for (const i of b.items) {
       if (n[i.res] >= MAX_ITEMS) continue;
       const now = this.itemSpot(w, b.tile, b.dir, i), was = this.itemAt.get(i) ?? now;
-      this.items[i.res].setMatrixAt(n[i.res]++, m4.makeTranslation(was.x + (now.x - was.x) * alpha, 0.29, was.y + (now.y - was.y) * alpha));
+      this.items[i.res].setMatrixAt(n[i.res]++, m4.makeTranslation(was.x + (now.x - was.x) * alpha, ON_BELT, was.y + (now.y - was.y) * alpha));
     }
     for (const r of RESOURCES) { this.items[r].count = n[r]; this.items[r].instanceMatrix.needsUpdate = true; }
 
@@ -953,7 +707,7 @@ export class Renderer {
     for (const b of inArea(w, a.x0, a.y0, a.x1, a.y1)) {
       const v = this.buildings.get(b.id);
       if (!v) continue;
-      if (!v.doomed) { v.doomed = MODELS[b.type](); v.doomed.scale.setScalar(1.04); this.paint(v.doomed, M.ghostBad); v.g.add(v.doomed); }
+      if (!v.doomed) { v.doomed = modelOf(b.type); v.doomed.scale.setScalar(1.04); this.paint(v.doomed, M.ghostBad); v.g.add(v.doomed); }
       v.doomed.visible = true;
       this.marked.push(v.doomed);
     }
@@ -1058,6 +812,14 @@ export class Renderer {
     });
     done(this.sparkMesh, this.sparks.length);
 
+    // Smoke drifts up and away, swelling and then thinning out.
+    this.puffs = this.puffs.filter((o) => this.now - o.born < 2);
+    this.puffs.forEach((o, k) => {
+      const t = (this.now - o.born) / 2;
+      this.puffMesh.setMatrixAt(k, m4.compose(at.set(o.x + t * 0.5, o.y + t * 1.1, o.z - t * 0.25), q.identity(), size.setScalar(o.size * Math.min(1, t * 4 + 0.3) * (1 - t * t) * (0.7 + t))));
+    });
+    done(this.puffMesh, this.puffs.length);
+
     this.beams = this.beams.filter((b) => this.now - b.born < b.life).slice(-500);
     this.beams.forEach((b, k) => {
       const len = b.from.distanceTo(b.to) || 0.01, fade = 1 - (this.now - b.born) / b.life;
@@ -1111,15 +873,7 @@ export class Renderer {
     if (open.length && v.housingKey !== key) {
       if (v.housing) { v.g.remove(v.housing); v.housing.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); }); }
       v.housingKey = key;
-      const { w: bw, h: bh } = BUILDINGS[b.type], g = v.housing = new THREE.Group();
-      part(g, box(bw - 0.04, 0.1, bh - 0.04), M.grey, 0, LIFT - 0.05);
-      for (const x of [-1, 1]) for (const y of [-1, 1]) part(g, box(0.14, LIFT - 0.1, 0.14), M.deep, x * (bw / 2 - 0.09), (LIFT - 0.1) / 2, y * (bh / 2 - 0.09));
-      // Walls on every side the belt does not use.
-      for (let x = 0; x < bw; x++) for (let y = 0; y < bh; y++) for (let s = 0; s < 4; s++) {
-        const ox = x + DX[s], oy = y + DY[s];
-        if ((ox >= 0 && oy >= 0 && ox < bw && oy < bh) || open.includes(`${(b.y + y) * w.size + b.x + x}:${s}`)) continue;
-        part(g, box(DX[s] ? 0.08 : 0.8, LIFT - 0.1, DX[s] ? 0.8 : 0.08), M.white, x + 0.5 - bw / 2 + DX[s] * 0.44, (LIFT - 0.1) / 2, y + 0.5 - bh / 2 + DY[s] * 0.44);
-      }
+      const { w: bw, h: bh } = BUILDINGS[b.type], g = v.housing = housing(bw, bh, (x, y, s) => open.includes(`${(b.y + y) * w.size + b.x + x}:${s}`));
       v.g.add(g);
     }
     if (v.housing) {
@@ -1133,7 +887,7 @@ export class Renderer {
   private drawBuilding(w: World, b: Building) {
     let v = this.buildings.get(b.id);
     if (!v) {
-      const g = new THREE.Group(), model = MODELS[b.type](), ghost = MODELS[b.type](), c = centre(b);
+      const g = new THREE.Group(), model = modelOf(b.type), ghost = modelOf(b.type), c = centre(b);
       this.paint(ghost, M.site);
       g.position.set(c.x, 0, c.y);
       g.add(model, ghost);
@@ -1149,6 +903,9 @@ export class Renderer {
     v.model.visible = b.done || sum(b.delivered) > 0;
     v.model.scale.y = b.done ? 1 : Math.max(0.05, sum(b.delivered) / sum(def.cost));
     for (const o of v.glow) o.visible = b.timer > 0;
+    if (b.done && b.timer > 0 && !this.still.matches && this.frame) for (const [x, y, z] of SMOKE[b.type] ?? []) {
+      if (Math.random() < this.frame * 2.5 && this.puffs.length < 300) this.puffs.push({ x: v.g.position.x + x, y, z: v.g.position.z + z, born: this.now, size: 0.7 + Math.random() * 0.6 });
+    }
     if (v.head) {
       const t = v.aim - v.head.rotation.y;
       v.head.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * 0.35;
@@ -1174,7 +931,7 @@ export class Renderer {
     if (!v) {
       const g = droneModel();
       this.things.add(g);
-      v = { g, cargo: g.getObjectByName('cargo') as THREE.Mesh, ring: g.getObjectByName('ring')!, px: d.x, py: d.y, x: d.x, y: d.y, h: HOVER };
+      v = { g, cargo: g.getObjectByName('cargo') as THREE.Mesh, ring: g.getObjectByName('ring')!, crate: g.getObjectByName('crate')!, fans: g.children.filter((o) => o.name === 'fan'), px: d.x, py: d.y, x: d.x, y: d.y, h: HOVER };
       this.drones.set(d.id, v);
     }
     const x = v.px + (d.x - v.px) * alpha, y = v.py + (d.y - v.py) * alpha;
@@ -1189,10 +946,12 @@ export class Renderer {
     v.x = x;
     v.y = y;
     v.g.position.set(x, v.h + bob, y);
-    v.cargo.visible = d.cargo > 0;
+    v.crate.visible = d.cargo > 0;
+    if (!this.still.matches) for (const f of v.fans) f.rotation.y = time * 14;
     if (v.cargo.material !== M[d.cargoType]) {
       v.cargo.material = M[d.cargoType];
-      v.cargo.geometry = CARGO[d.cargoType] ??= ITEM_SHAPE[d.cargoType]().scale(1.25, 1.25, 1.25);
+      (v.crate.getObjectByName('band') as THREE.Mesh).material = M[d.cargoType];
+      v.cargo.geometry = CARGO[d.cargoType] ??= ITEM_SHAPE[d.cargoType]().scale(1.3, 1.3, 1.3);
     }
     v.cargo.scale.setScalar(0.6 + d.cargo * 0.15);
     v.ring.visible = selected;

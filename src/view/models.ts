@@ -1,0 +1,451 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { BuildingType, Res } from '../sim/data';
+import { Kit, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, vault, type Light, type Paint } from './kit';
+
+// Every building, belt piece, item and drone. Models are centred on their footprint and stand on y = 0.
+// The camera looks from +z, so that is the front. Turret heads aim along -z.
+
+/** How far a turret rises to let a belt pass underneath. */
+export const LIFT = 0.66;
+export const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', screw: '#9fb2c4', flux: '#ff5ac0', sprocket: '#c9a16a', coil: '#d58cff', shell: '#ff6b4a', chem: '#4fd67a', cell: '#5ff0d8', shield: '#7fe9ff', bad: '#ff3f55' };
+export const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
+  new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
+export const M = {
+  blue: mat(C.blue, { roughness: 0.3, emissive: '#0a4f9e', emissiveIntensity: 0.6 }),
+  red: mat(C.red, { roughness: 0.3, emissive: '#8a0d22', emissiveIntensity: 0.6 }),
+  plate: mat(C.plate, { roughness: 0.35, metalness: 0.35 }),
+  ammo: mat(C.ammo, { roughness: 0.35, emissive: '#7a4300', emissiveIntensity: 0.5 }),
+  screw: mat(C.screw, { roughness: 0.35, metalness: 0.4 }),
+  flux: mat(C.flux, { roughness: 0.3, emissive: '#8a1060', emissiveIntensity: 0.8 }),
+  sprocket: mat(C.sprocket, { roughness: 0.4, metalness: 0.4 }),
+  coil: mat(C.coil, { roughness: 0.4, emissive: '#5a1f8a', emissiveIntensity: 0.6 }),
+  shell: mat(C.shell, { roughness: 0.4, emissive: '#7a1e08', emissiveIntensity: 0.4 }),
+  chem: mat(C.chem, { roughness: 0.3, emissive: '#0c5a26', emissiveIntensity: 0.6 }),
+  cell: mat(C.cell, { roughness: 0.3, emissive: '#0c6a60', emissiveIntensity: 0.8 }),
+  glow: new THREE.MeshBasicMaterial({ color: '#ffa640' }),
+  study: new THREE.MeshBasicMaterial({ color: '#c99aff' }),
+  bug: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, flatShading: true }),
+  spark: new THREE.MeshBasicMaterial(),
+  rock: mat(C.rock, { roughness: 1 }),
+  ghostOk: new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.45, depthWrite: false }),
+  ghostBad: new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.5, depthWrite: false }),
+  site: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false }),
+};
+
+const { PI } = Math;
+const SIDES = [0, 1, 2, 3].map((k) => (k * PI) / 2);
+const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+
+/** The paved ground a building stands on, with amber marks at the corners. */
+function pad(k: Kit, w: number, h: number) {
+  k.add(block(w - 0.08, 0.1, h - 0.08, 0.12, 0.03), 'pad');
+  for (const [x, z] of CORNERS) {
+    k.add(box(0.26, 0.015, 0.06), 'amber', x * (w / 2 - 0.27), 0.105, z * (h / 2 - 0.13), [0, 0, 0], false);
+    k.add(box(0.06, 0.015, 0.26), 'amber', x * (w / 2 - 0.13), 0.105, z * (h / 2 - 0.27), [0, 0, 0], false);
+  }
+}
+/** A doorway in a wall facing +z: slate frame, amber lintel and a strip of light. */
+function gate(k: Kit, w: number, h: number) {
+  k.add(block(w, h, 0.22, 0.07, 0.07, 0.05), 'slate');
+  k.add(box(w * 0.62, h * 0.66, 0.05), 'dark', 0, h * 0.33, 0.1, [0, 0, 0], false);
+  k.add(box(w * 0.74, 0.07, 0.1), 'amber', 0, h * 0.82, 0.09);
+  k.light(box(w * 0.5, 0.06, 0.04), 'cyan', 0, h * 0.64, 0.12);
+}
+/** Chimney with a lit band. */
+function stack(k: Kit, x: number, y: number, z: number, h: number, r = 0.17) {
+  k.add(tube(r * 1.25, r * 1.4, h * 0.22), 'white', x, y, z).add(tube(r * 1.32, r * 1.32, 0.06), 'amber', x, y + h * 0.22, z);
+  k.add(tube(r, r * 1.1, h * 0.6), 'white', x, y + h * 0.26, z).add(tube(r * 1.12, r * 1.12, h * 0.17), 'slate', x, y + h * 0.83, z);
+  k.light(tube(r * 1.15, r * 1.15, h * 0.06), 'cyan', x, y + h * 0.77, z);
+  k.add(tube(r * 0.75, r * 0.75, 0.02), 'dark', x, y + h, z, [0, 0, 0], false);
+}
+function silo(k: Kit, x: number, y: number, z: number, h: number, r: number, band: Paint = 'blue') {
+  k.add(tube(r * 1.08, r * 1.12, 0.1), 'slate', x, y, z).add(tube(r, r, h * 0.8), 'white', x, y + 0.08, z).add(tube(r * 0.4, r, h * 0.2), 'white', x, y + 0.08 + h * 0.8, z);
+  for (const t of [0.22, 0.66]) k.add(tube(r * 1.05, r * 1.05, 0.07), band, x, y + h * t, z, [0, 0, 0], false);
+  k.add(tube(r * 0.35, r * 0.4, 0.08), 'slate', x, y + h + 0.06, z);
+}
+function antenna(k: Kit, x: number, y: number, z: number, h: number, light: Light = 'red') {
+  k.add(block(0.12, 0.1, 0.12, 0.02, 0.02), 'slate', x, y, z).add(tube(0.018, 0.028, h, 6), 'dark', x, y + 0.08, z);
+  k.light(new THREE.IcosahedronGeometry(0.055, 1), light, x, y + h + 0.1, z);
+}
+/** Glass roof held by pale ribs, along x. */
+const skylight = (k: Kit, x: number, y: number, z: number, r: number, len: number) => {
+  k.add(block(len + 0.14, 0.09, r * 2 + 0.14, 0.06, 0.02), 'slate', x, y, z).add(vault(r, len, 0.8), 'glass', x, y + 0.07, z);
+  for (const t of [-0.5, -0.17, 0.17, 0.5]) k.add(vault(r * 1.05, 0.05, 0.82), 'shade', x + t * len, y + 0.07, z, [0, 0, 0], false);
+};
+
+/** The foot of every turret: a pale base with a dark ring of lights that the head turns on. */
+function foot(k: Kit, w: number, light: Light) {
+  const r = w * 0.36;
+  k.add(block(w * 0.94, 0.12, w * 0.94, w * 0.2, 0.03), 'slate').add(block(w * 0.84, 0.16, w * 0.84, w * 0.22, 0.06, w * 0.05), 'white', 0, 0.1, 0);
+  for (const a of SIDES) k.put(0, 0, 0, a, () => {
+    k.add(box(w * 0.26, 0.1, 0.05), 'amber', 0, 0.17, w * 0.4, [0, 0, 0], false);
+  });
+  k.add(tube(r, r * 1.12, 0.12), 'slate', 0, 0.24, 0);
+  for (let i = 0; i < 8; i++) { const a = (i / 8 + 1 / 16) * PI * 2; k.light(box(r * 0.45, 0.05, 0.05), light, Math.sin(a) * r * 1.02, 0.315, Math.cos(a) * r * 1.02, [0, a, 0]); }
+  k.add(tube(r * 0.62, r * 0.75, 0.12), 'dark', 0, 0.34, 0);
+}
+/** Puts a head that can turn on top of a base. `y` is the height shots leave from. */
+function turret(w: number, light: Light, y: number, build: (k: Kit) => void) {
+  const base = new Kit(), k = new Kit();
+  foot(base, w, light);
+  build(k);
+  const g = base.done(), head = k.done();
+  head.name = 'head';
+  head.position.y = y;
+  return g.add(head);
+}
+/** The rounded shell of a turret head, with a coloured plate on top and a lamp on each side. */
+function shell(k: Kit, s: number, plate: Paint, light: Light) {
+  k.add(new THREE.SphereGeometry(0.31 * s, 14, 9).scale(0.95, 0.82, 1.1), 'white', 0, 0.04 * s, 0.06 * s);
+  k.add(block(0.3 * s, 0.1 * s, 0.44 * s, 0.06 * s, 0.04 * s), plate, 0, 0.22 * s, 0.05 * s).light(box(0.15 * s, 0.03, 0.13 * s), light, 0, 0.32 * s, -0.02 * s);
+  for (const q of [-1, 1]) {
+    k.add(cyl(0.13 * s, 0.13 * s, 0.1 * s, 12).rotateZ(PI / 2), 'slate', q * 0.3 * s, 0.02 * s, 0.1 * s);
+    k.light(cyl(0.075 * s, 0.075 * s, 0.03, 12).rotateZ(PI / 2), light, q * (0.35 * s + 0.006), 0.02 * s, 0.1 * s);
+  }
+}
+/** A stepped barrel with a glowing mouth. */
+function gun(k: Kit, x: number, y: number, z: number, r: number, len: number, light: Light) {
+  k.add(barrel(r * 1.35, r * 1.5, len * 0.35), 'slate', x, y, z).add(barrel(r, r * 1.1, len * 0.5), 'steel', x, y, z - len * 0.33);
+  k.add(barrel(r * 1.4, r * 1.4, len * 0.2), 'slate', x, y, z - len * 0.8).light(barrel(r * 1.45, r * 1.45, len * 0.05), light, x, y, z - len * 0.86);
+  k.light(cyl(r * 0.8, r * 0.8, 0.01, 12).rotateX(PI / 2), light, x, y, z - len - 0.004);
+}
+
+const BUILD: Record<BuildingType, () => THREE.Group> = {
+  core() {
+    const k = new Kit();
+    pad(k, 3, 3);
+    k.add(block(2.5, 0.55, 2.5, 0.6, 0.08, 0.06), 'white', 0, 0.08).add(block(2.52, 0.1, 2.52, 0.6, 0.02), 'slate', 0, 0.09);
+    for (const [x, z] of CORNERS) {
+      k.add(block(0.62, 0.85, 0.62, 0.16, 0.08, 0.06), 'white', x * 1.02, 0.08, z * 1.02).add(block(0.5, 0.08, 0.5, 0.13, 0.02), 'amber', x * 1.02, 0.9, z * 1.02);
+      k.add(block(0.34, 0.1, 0.34, 0.08, 0.03), 'slate', x * 1.02, 0.97, z * 1.02).light(box(0.17, 0.03, 0.17), 'cyan', x * 1.02, 1.07, z * 1.02);
+    }
+    for (const a of SIDES) k.put(0, 0, 0, a, () => {
+      k.put(0, 0.08, 1.24, 0, () => gate(k, 0.95, 0.62));
+    });
+    k.add(tube(0.92, 1.05, 0.22, 20), 'slate', 0, 0.62).add(tube(0.86, 0.9, 0.2, 20), 'white', 0, 0.82).add(hoop(0.88, 0.05), 'amber', 0, 1.02);
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * PI * 2; k.light(box(0.2, 0.07, 0.04), 'cyan', Math.sin(a) * 1.0, 0.74, Math.cos(a) * 1.0, [0, a, 0]); }
+    k.add(dome(0.76, 0.75, 20), 'glass', 0, 1.02).add(tube(0.26, 0.32, 0.1), 'white', 0, 1.53).add(tube(0.17, 0.17, 0.02), 'dark', 0, 1.63, 0, [0, 0, 0], false);
+    for (const a of [0, PI / 2]) k.add(new THREE.TorusGeometry(0.77, 0.03, 6, 16, PI).scale(1, 0.76, 1), 'shade', 0, 1.02, 0, [0, a + PI / 4, 0], false);
+    antenna(k, 1.02, 1.03, -1.02, 0.7);
+    return k.done();
+  },
+  depot() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => {
+      k.add(block(1.35, 0.72, 0.18, 0.03, 0.05), 'white', 0, 0.08, 0.8).add(box(1.3, 0.1, 0.06), 'slate', 0, 0.2, 0.89);
+      k.light(box(0.3, 0.05, 0.03), 'cyan', -0.42, 0.2, 0.925).light(box(0.3, 0.05, 0.03), 'cyan', 0.42, 0.2, 0.925);
+      k.name('sign', block(0.62, 0.24, 0.26, 0.05, 0.04), M.blue, 0, 0.68, 0.8);
+    });
+    for (const [x, z] of CORNERS) {
+      k.add(block(0.36, 0.8, 0.36, 0.1, 0.06), 'slate', x * 0.76, 0.08, z * 0.76).add(block(0.38, 0.14, 0.38, 0.1, 0.05), 'amber', x * 0.76, 0.84, z * 0.76);
+    }
+    k.add(box(1.45, 0.03, 1.45), 'dark', 0, 0.12, 0, [0, 0, 0], false);
+    const g = k.done(), lumps = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => new THREE.DodecahedronGeometry(0.27).rotateY(x * 2 + z).rotateX(z + x * 0.7).scale(1, 0.6, 1).translate(x * 0.45, 0.27 + ((x + z + 2) % 2) * 0.07, z * 0.45)));
+    const heap = new THREE.Mesh(mergeGeometries([box(1.42, 0.6, 1.42).toNonIndexed(), ...lumps])!, M.blue);
+    heap.name = 'fill';
+    heap.position.y = 0.2;
+    heap.castShadow = heap.receiveShadow = true;
+    return g.add(heap);
+  },
+  bay() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.8, 0.24, 1.8, 0.25, 0.06), 'white', 0, 0.08);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => { k.add(box(0.5, 0.1, 0.05), 'amber', 0, 0.19, 0.9).light(box(0.26, 0.05, 0.04), 'cyan', 0.45, 0.19, 0.895).light(box(0.26, 0.05, 0.04), 'cyan', -0.45, 0.19, 0.895); });
+    for (const [x, z] of CORNERS) {
+      k.add(tube(0.36, 0.38, 0.06, 20), 'slate', x * 0.44, 0.31, z * 0.44).add(hoop(0.29, 0.03).scale(1, 0.4, 1), 'amber', x * 0.44, 0.375, z * 0.44, [0, 0, 0], false);
+      k.light(tube(0.11, 0.11, 0.015), 'cyan', x * 0.44, 0.37, z * 0.44);
+    }
+    k.add(block(0.26, 0.62, 0.26, 0.07, 0.04, 0.03), 'slate', 0, 0.3).add(block(0.46, 0.2, 0.46, 0.12, 0.05), 'white', 0, 0.9).add(box(0.47, 0.07, 0.3), 'glass', 0, 1.0, 0, [0, 0, 0], false).add(box(0.3, 0.07, 0.47), 'glass', 0, 1.0, 0, [0, 0, 0], false);
+    antenna(k, 0, 1.1, 0, 0.4);
+    return k.done();
+  },
+  turret: () => turret(1, 'cyan', 0.62, (k) => {
+    shell(k, 0.92, 'blue', 'cyan');
+    gun(k, 0, 0.02, -0.2, 0.075, 0.6, 'cyan');
+    antenna(k, -0.17, 0.2, 0.24, 0.3, 'cyan');
+  }),
+  heavy: () => turret(2, 'red', 0.92, (k) => {
+    k.add(block(1, 0.62, 1.15, 0.2, 0.14, 0.05), 'white', 0, -0.32, 0.1).add(block(0.6, 0.14, 0.8, 0.12, 0.05), 'red', 0, 0.27, 0.12).light(box(0.32, 0.03, 0.2), 'red', 0, 0.41, -0.04);
+    for (const s of [-1, 1]) {
+      k.add(block(0.2, 0.46, 0.72, 0.06, 0.05), 'slate', s * 0.54, -0.24, 0.12).light(box(0.03, 0.12, 0.34), 'red', s * 0.65, 0, 0.12).add(box(0.22, 0.08, 0.2), 'amber', s * 0.54, 0.2, 0.36);
+      gun(k, s * 0.25, 0.02, -0.42, 0.11, 1.05, 'red');
+    }
+    k.add(block(0.86, 0.34, 0.16, 0.05, 0.04), 'slate', 0, -0.14, -0.48);
+    antenna(k, 0.3, 0.28, 0.5, 0.42);
+  }),
+  mortar: () => turret(2, 'amber', 0.78, (k) => {
+    const tilt = -0.6, along = (d: number): [number, number, number] => [0, -0.12 + Math.cos(tilt) * d, Math.sin(tilt) * d];
+    for (const [r1, r2, h, at, p] of [[0.44, 0.48, 0.34, -0.2, 'slate'], [0.35, 0.4, 0.75, 0.12, 'white'], [0.42, 0.42, 0.12, 0.5, 'amber'], [0.45, 0.42, 0.26, 0.84, 'slate']] as const) k.add(tube(r1, r2, h, 18), p, ...along(at), [tilt, 0, 0]);
+    k.add(tube(0.3, 0.3, 0.02, 18), 'dark', ...along(1.1), [tilt, 0, 0], false).name('ring-light', hoop(0.34, 0.035), M.shell, ...along(1.11), [tilt, 0, 0]);
+    for (const s of [-1, 1]) k.add(block(0.2, 0.72, 0.8, 0.08, 0.08, 0.02), 'white', s * 0.56, -0.38, 0).add(cyl(0.17, 0.17, 0.08, 14).rotateZ(PI / 2), 'slate', s * 0.68, 0.02, 0).light(cyl(0.09, 0.09, 0.03, 12).rotateZ(PI / 2), 'amber', s * 0.73, 0.02, 0);
+    for (const x of [-0.3, 0, 0.3]) k.add(tube(0.1, 0.1, 0.24, 10), 'red', x, -0.36, 0.56).add(tube(0, 0.1, 0.14, 10), 'red', x, -0.12, 0.56);
+  }),
+  flame: () => turret(1, 'fire', 0.56, (k) => {
+    k.add(block(0.4, 0.36, 0.42, 0.1, 0.07), 'white', 0, -0.17, -0.02).add(block(0.24, 0.07, 0.28, 0.05, 0.03), 'orange', 0, 0.18, -0.04);
+    for (const s of [-1, 1]) k.add(tube(0.12, 0.12, 0.34, 12), 'green', s * 0.17, -0.12, 0.28).add(dome(0.12, 0.7, 12), 'green', s * 0.17, 0.22, 0.28).add(tube(0.13, 0.13, 0.06, 12), 'slate', s * 0.17, 0, 0.28, [0, 0, 0], false);
+    k.add(barrel(0.09, 0.11, 0.26), 'slate', 0, 0, -0.2).add(barrel(0.17, 0.09, 0.2), 'amber', 0, 0, -0.44).light(cyl(0.12, 0.12, 0.01, 12).rotateX(PI / 2), 'fire', 0, 0, -0.65);
+    k.light(new THREE.OctahedronGeometry(0.07), 'fire', 0, 0.14, -0.6);
+  }),
+  venom: () => turret(1, 'green', 0.6, (k) => {
+    k.add(new THREE.SphereGeometry(0.29, 14, 10), 'green', 0, 0.08, 0.1).add(tube(0.33, 0.33, 0.1), 'white', 0, -0.02, 0.1).add(tube(0.16, 0.2, 0.08), 'slate', 0, 0.32, 0.1);
+    k.add(block(0.3, 0.2, 0.3, 0.06, 0.04), 'white', 0, -0.12, -0.2);
+    gun(k, 0, 0, -0.3, 0.07, 0.42, 'green');
+    for (const s of [-1, 1]) k.add(pipe(0.03, [s * 0.18, 0.28, 0.1], [s * 0.3, 0.16, -0.05], [s * 0.13, 0, -0.28]), 'slate');
+  }),
+  frost() {
+    const k = new Kit();
+    foot(k, 1, 'ice');
+    k.add(tube(0.2, 0.28, 0.22), 'white', 0, 0.44).add(hoop(0.24, 0.04), 'slate', 0, 0.66);
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * PI * 2; k.add(new THREE.OctahedronGeometry(0.15).scale(0.7, 2, 0.7), 'ice', Math.cos(a) * 0.24, 0.8, Math.sin(a) * 0.24, [Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5]); }
+    k.add(new THREE.OctahedronGeometry(0.2).scale(0.7, 2.2, 0.7), 'ice', 0, 1.02);
+    return k.done();
+  },
+  arc() {
+    const k = new Kit();
+    foot(k, 1, 'violet');
+    k.add(tube(0.1, 0.17, 0.72), 'slate', 0, 0.44);
+    for (const [y, r] of [[0.56, 0.27], [0.76, 0.23], [0.96, 0.19]]) k.add(hoop(r, 0.06), 'violet', 0, y);
+    k.add(new THREE.SphereGeometry(0.21, 14, 10), 'white', 0, 1.25).light(tube(0.215, 0.215, 0.05, 14), 'violet', 0, 1.225);
+    return k.done();
+  },
+  laser: () => turret(2, 'teal', 0.95, (k) => {
+    k.add(block(0.72, 0.56, 1.15, 0.16, 0.13, 0.04), 'white', 0, -0.3, 0.2).add(block(0.4, 0.1, 0.8, 0.1, 0.04), 'teal', 0, 0.24, 0.25).light(box(0.18, 0.03, 0.5), 'teal', 0, 0.34, 0.2);
+    for (const s of [-1, 1]) k.add(block(0.16, 0.7, 0.6, 0.05, 0.05), 'slate', s * 0.45, -0.42, 0.1).light(box(0.03, 0.08, 0.36), 'teal', s * 0.54, 0.02, 0.1).add(box(0.17, 0.08, 0.3), 'amber', s * 0.45, 0.26, 0.1);
+    k.light(barrel(0.1, 0.1, 0.95), 'teal', 0, 0, -0.35);
+    for (const z of [-0.36, -0.62, -0.88]) k.add(barrel(0.23, 0.23, 0.12), 'slate', 0, 0, z);
+    k.add(barrel(0.17, 0.25, 0.22), 'white', 0, 0, -1.08).light(cyl(0.12, 0.12, 0.01, 14).rotateX(PI / 2), 'teal', 0, 0, -1.305);
+  }),
+  beacon() {
+    const k = new Kit();
+    foot(k, 1, 'pink');
+    k.add(block(0.2, 0.8, 0.2, 0.05, 0.03, 0.03), 'white', 0, 0.44).add(box(0.21, 0.06, 0.21), 'amber', 0, 0.7);
+    k.light(hoop(0.36, 0.045), 'pink', 0, 1.12).add(new THREE.OctahedronGeometry(0.23).scale(0.85, 1.2, 0.85), 'pink', 0, 1.5);
+    for (const a of SIDES) k.add(box(0.26, 0.04, 0.05), 'slate', Math.cos(a) * 0.2, 1.12, -Math.sin(a) * 0.2, [0, a, 0]);
+    return k.done();
+  },
+  /** The big processing plant: gates, a glass roof, silos, a domed tower and two chimneys. */
+  assembler() {
+    const k = new Kit();
+    pad(k, 3, 3);
+    k.add(block(2.6, 0.12, 2.6, 0.2, 0.03), 'slate', 0, 0.08);
+    k.add(block(1.95, 0.72, 2.1, 0.22, 0.12, 0.04), 'white', 0.3, 0.16, -0.05).add(block(0.95, 0.5, 0.6, 0.14, 0.1, 0.04), 'white', 0.75, 0.16, 0.95);
+    // Windows wrap round the front and the right.
+    k.add(box(1.0, 0.15, 0.05), 'glass', 0.45, 0.62, 0.97, [0, 0, 0], false).add(box(0.05, 0.16, 1.3), 'glass', 1.255, 0.58, -0.15, [0, 0, 0], false);
+    k.put(-0.3, 0.14, 1.0, 0, () => { k.add(block(0.98, 0.76, 0.34, 0.18, 0.09, 0.05), 'white'); k.put(0, 0, 0.12, 0, () => gate(k, 0.72, 0.62)); });
+    k.put(0.8, 0.14, 1.22, 0, () => gate(k, 0.5, 0.42));
+    k.put(1.24, 0.14, 0.62, PI / 2, () => gate(k, 0.5, 0.45));
+    skylight(k, 0.42, 0.88, 0.28, 0.33, 0.95);
+    k.name('glow', vault(0.345, 0.26, 0.82), M.glow, 0.26, 0.95, 0.28).name('glow', vault(0.345, 0.26, 0.82), M.glow, 0.58, 0.95, 0.28);
+    for (const x of [0.5, 1.02]) stack(k, x, 0.86, -0.72, 0.95, 0.17);
+    // The domed tower, and silos with their pipes.
+    k.add(tube(0.48, 0.52, 0.86, 18), 'slate', -0.72, 0.16, -0.72).add(tube(0.52, 0.52, 0.18, 18), 'white', -0.72, 0.92, -0.72).add(hoop(0.52, 0.035), 'amber', -0.72, 1.1, -0.72);
+    k.add(dome(0.48, 0.75, 18), 'white', -0.72, 1.1, -0.72).add(dome(0.37, 0.72, 18), 'glass', -0.72, 1.24, -0.72).add(tube(0.14, 0.17, 0.08), 'slate', -0.72, 1.48, -0.72);
+    silo(k, -1.03, 0.18, 0.12, 0.78, 0.22);
+    silo(k, -1.03, 0.18, 0.66, 0.78, 0.22);
+    k.add(pipe(0.055, [-1.03, 1.05, 0.66], [-0.98, 1.2, 0.5], [-0.72, 1.18, 0.4], [-0.55, 0.85, 0.3]), 'steel').add(pipe(0.055, [-1.03, 1.05, 0.12], [-1.05, 1.2, 0], [-1.0, 1.05, -0.3]), 'amber');
+    antenna(k, 1.1, 0.85, 0.3, 0.45);
+    k.name('sign', block(0.42, 0.08, 0.42, 0.08, 0.02), M.sprocket, 0.75, 0.64, 1.0).name('sign', box(0.36, 0.13, 0.05), M.sprocket, -0.3, 0.83, 1.18);
+    k.add(block(0.2, 0.18, 0.2, 0.03, 0.03), 'amber', 1.22, 0.1, 1.22);
+    return k.done();
+  },
+  pylon() {
+    const k = new Kit();
+    k.add(block(0.9, 0.14, 0.9, 0.24, 0.04), 'slate').add(block(0.66, 0.2, 0.66, 0.18, 0.06, 0.06), 'white', 0, 0.12);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => {
+      k.add(box(0.22, 0.09, 0.05), 'amber', 0, 0.2, 0.31).light(box(0.07, 0.46, 0.03), 'cyan', 0, 0.72, 0.14);
+      k.add(block(0.1, 0.34, 0.12, 0.02, 0.03), 'slate', 0, 1.1, 0.2, [0.3, 0, 0]);
+    });
+    k.add(block(0.32, 0.85, 0.32, 0.08, 0.04, 0.03), 'white', 0, 0.3).add(block(0.4, 0.12, 0.4, 0.1, 0.03), 'slate', 0, 1.06);
+    k.add(new THREE.OctahedronGeometry(0.22).scale(0.85, 1.3, 0.85), 'ice', 0, 1.5).light(hoop(0.2, 0.025), 'cyan', 0, 1.2);
+    return k.done();
+  },
+  smelter() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.6, 0.14, 1.6, 0.18, 0.03), 'slate', 0, 0.08).add(block(1.42, 0.72, 1.2, 0.2, 0.12, 0.05), 'white', 0, 0.18, 0.1);
+    k.put(0, 0.1, 0.72, 0, () => {
+      k.add(block(0.96, 0.68, 0.24, 0.16, 0.08, 0.05), 'slate').add(box(0.8, 0.08, 0.1), 'amber', 0, 0.56, 0.08).add(box(0.62, 0.36, 0.05), 'dark', 0, 0.26, 0.1, [0, 0, 0], false);
+      k.name('glow', box(0.56, 0.3, 0.06), M.glow, 0, 0.26, 0.11);
+    });
+    k.add(tube(0.3, 0.38, 0.22), 'slate', 0, 0.88, 0.2).add(hoop(0.3, 0.035), 'amber', 0, 1.1, 0.2).add(tube(0.25, 0.25, 0.02), 'dark', 0, 1.09, 0.2, [0, 0, 0], false).name('glow', tube(0.24, 0.24, 0.03), M.glow, 0, 1.095, 0.2);
+    for (const x of [-0.45, 0.45]) stack(k, x, 0.3, -0.55, 1.35, 0.17);
+    for (const s of [-1, 1]) k.name('sign', box(0.07, 0.24, 0.6), M.plate, s * 0.7, 0.5, 0.12).light(box(0.04, 0.05, 0.4), 'cyan', s * 0.71, 0.3, 0.12);
+    return k.done();
+  },
+  lab() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.7, 0.42, 1.7, 0.42, 0.08, 0.05), 'white', 0, 0.08).add(tube(0.76, 0.8, 0.16, 20), 'slate', 0, 0.48).name('glow', hoop(0.74, 0.05), M.study, 0, 0.64);
+    k.add(dome(0.66, 0.85, 20), 'violet', 0, 0.64);
+    for (const a of [0, 1, 2]) k.add(new THREE.TorusGeometry(0.67, 0.028, 6, 16, PI).scale(1, 0.86, 1), 'white', 0, 0.64, 0, [0, (a * PI) / 3, 0], false);
+    k.add(tube(0.18, 0.22, 0.08), 'white', 0, 1.17);
+    antenna(k, 0, 1.24, 0, 0.42, 'violet');
+    for (const s of [-1, 1]) k.name('sign', box(0.5, 0.2, 0.08), M.blue, 0, 0.28, s * 0.83).add(box(0.6, 0.06, 0.1), 'amber', 0, 0.43, s * 0.82);
+    for (const [x, z] of CORNERS) k.add(block(0.3, 0.58, 0.3, 0.08, 0.05), 'slate', x * 0.68, 0.08, z * 0.68).light(box(0.15, 0.03, 0.15), 'violet', x * 0.68, 0.67, z * 0.68);
+    return k.done();
+  },
+  factory() {
+    const k = new Kit();
+    pad(k, 3, 2);
+    k.add(block(2.6, 0.12, 1.6, 0.18, 0.03), 'slate', 0, 0.08).add(block(2.35, 0.62, 1.3, 0.2, 0.1, 0.04), 'white', 0, 0.16, -0.05);
+    k.put(-0.55, 0.12, 0.62, 0, () => gate(k, 0.8, 0.62));
+    skylight(k, -0.35, 0.78, -0.05, 0.36, 1.15);
+    k.name('glow', vault(0.375, 0.32, 0.82), M.glow, -0.545, 0.85, -0.05).name('glow', vault(0.375, 0.32, 0.82), M.glow, -0.155, 0.85, -0.05);
+    // Two great cartridges say what it makes.
+    for (const x of [0.32, 0.72]) k.add(tube(0.17, 0.17, 0.5), 'amber', x, 0.12, 0.72).add(tube(0.06, 0.17, 0.22), 'orange', x, 0.62, 0.72).add(tube(0.185, 0.185, 0.06), 'slate', x, 0.12, 0.72);
+    k.light(box(0.5, 0.05, 0.03), 'cyan', 0.52, 0.66, 0.6).add(box(0.05, 0.16, 0.8), 'glass', 1.15, 0.52, -0.05, [0, 0, 0], false);
+    stack(k, 0.85, 0.72, -0.35, 0.9, 0.18);
+    k.add(block(0.44, 0.1, 0.34, 0.05, 0.03), 'slate', 0.75, 0.77, 0.2).add(box(0.32, 0.02, 0.05), 'dark', 0.75, 0.875, 0.14, [0, 0, 0], false).add(box(0.32, 0.02, 0.05), 'dark', 0.75, 0.875, 0.25, [0, 0, 0], false);
+    return k.done();
+  },
+};
+
+const built = new Map<BuildingType, THREE.Group>();
+/** A copy of a model. Copies share their shapes, so a hundred turrets cost little more memory than one. */
+export function model(type: BuildingType): THREE.Group {
+  let g = built.get(type);
+  if (!g) built.set(type, g = BUILD[type]());
+  return g.clone(true);
+}
+/** Where smoke comes out while a building works. */
+export const SMOKE: Partial<Record<BuildingType, [number, number, number][]>> = {
+  assembler: [[0.5, 1.85, -0.72], [1.02, 1.85, -0.72]], smelter: [[-0.45, 1.7, -0.55], [0.45, 1.7, -0.55]], factory: [[0.85, 1.65, -0.35]],
+};
+
+/**
+ * The arch that carries a turret over a belt. `open` says, for a cell and a side, whether the belt passes there.
+ * Striped legs stand at the corners, and sides the belt does not use are closed with panels.
+ */
+export function housing(w: number, h: number, open: (x: number, y: number, side: number) => boolean): THREE.Group {
+  const k = new Kit(), top = LIFT - 0.14;
+  k.add(block(w - 0.02, 0.14, h - 0.02, 0.12, 0.05), 'white', 0, top);
+  for (const [x, z] of CORNERS) {
+    const px = x * (w / 2 - 0.09), pz = z * (h / 2 - 0.09);
+    k.add(block(0.2, 0.1, 0.2, 0.03, 0.03), 'slate', px, 0, pz).add(box(0.13, top, 0.13), 'amber', px, top / 2, pz);
+    for (const y of [0.2, 0.38]) k.add(box(0.142, 0.07, 0.142), 'dark', px, y, pz, [0, 0, 0], false);
+  }
+  for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) for (let s = 0; s < 4; s++) {
+    const dx = [1, 0, -1, 0][s], dy = [0, 1, 0, -1][s], ox = x + dx, oy = y + dy;
+    if (ox >= 0 && oy >= 0 && ox < w && oy < h) continue;
+    k.put(x + 0.5 - w / 2 + dx * 0.45, 0, y + 0.5 - h / 2 + dy * 0.45, Math.atan2(dx, dy), () => {
+      if (open(x, y, s)) k.light(box(0.34, 0.05, 0.03), 'cyan', 0, top + 0.05, 0.05);
+      else k.add(box(0.94, top - 0.02, 0.07), 'shade', 0, top / 2, 0).light(box(0.3, 0.06, 0.03), 'cyan', 0, top * 0.55, 0.035);
+    });
+  }
+  return k.done();
+}
+
+/** Height of the moving part of a belt, and of what lies on it. */
+export const BED = 0.15, ON_BELT = 0.31;
+/** Outlines stop at the edge of a tile, so belts in a row look like one. */
+const seam = (sides: string) => (x: number, _y: number, z: number, n: THREE.Vector3) => {
+  if (Math.abs(x) > 0.495 && sides.includes(x > 0 ? 'E' : 'W')) n.x = 0;
+  if (Math.abs(z) > 0.495 && sides.includes(z > 0 ? 'S' : 'N')) n.z = 0;
+};
+interface Piece { body: THREE.BufferGeometry; light?: THREE.BufferGeometry; ink: THREE.BufferGeometry }
+/** Belt pieces run toward +x and are turned into place. A corner joins +x and +z. */
+export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; cap: Piece } {
+  const bed = () => box(1, BED, 0.8).translate(0, BED / 2, 0);
+  const piece = (sides: string, make: (k: Kit, line: (g: THREE.BufferGeometry) => void) => void): Piece => {
+    const k = new Kit(), lines: THREE.BufferGeometry[] = [];
+    make(k, (g) => lines.push(g));
+    let light: THREE.BufferGeometry | undefined;
+    try { light = k.shining(); } catch { light = undefined; }
+    return { body: k.merged(), light, ink: mergeGeometries(lines.map((g) => inkOf(g, seam(sides))))! };
+  };
+  const rail = (k: Kit, line: (g: THREE.BufferGeometry) => void, x: number, z: number, len: number, turn = 0) => {
+    const place = (g: THREE.BufferGeometry) => g.rotateY(turn).translate(x, 0, z);
+    k.add(place(box(len, 0.17, 0.1).translate(0, 0.085, 0)), 'slate', 0, 0, 0, [0, 0, 0], false).add(place(box(len, 0.07, 0.12).translate(0, 0.205, 0)), 'white', 0, 0, 0, [0, 0, 0], false);
+    line(place(box(len, 0.24, 0.12).translate(0, 0.12, 0)));
+  };
+  return {
+    straight: piece('EW', (k, line) => {
+      k.add(bed(), 'dark', 0, 0, 0, [0, 0, 0], false);
+      for (const z of [-0.41, 0.41]) { rail(k, line, 0, z, 1); k.light(box(0.24, 0.05, 0.02), 'cyan', 0, 0.09, z * 1.13); for (const x of [-0.3, 0.3]) k.light(box(0.22, 0.05, 0.02), 'amber', x, 0.09, z * 1.13); }
+    }),
+    corner: piece('ES', (k, line) => {
+      k.add(box(0.94, BED, 0.94).translate(0.03, BED / 2, 0.03), 'dark', 0, 0, 0, [0, 0, 0], false);
+      rail(k, line, 0.03, -0.41, 0.94);
+      rail(k, line, -0.41, 0.03, 0.94, PI / 2);
+      for (const [x, z] of [[-0.4, -0.4], [0.42, 0.42]]) { const g = () => box(0.16, 0.27, 0.16).translate(x, 0.135, z); k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false); line(g()); }
+    }),
+    split: piece('', (k, line) => {
+      k.add(box(1, BED, 1).translate(0, BED / 2, 0), 'dark', 0, 0, 0, [0, 0, 0], false).add(tube(0.36, 0.36, 0.02, 20), 'slate', 0, BED, 0, [0, 0, 0], false);
+      k.light(new THREE.RingGeometry(0.3, 0.35, 24).rotateX(-PI / 2), 'cyan', 0, BED + 0.025, 0);
+      for (const [x, z] of CORNERS) { const g = () => block(0.18, 0.29, 0.18, 0.04, 0.04).translate(x * 0.4, 0, z * 0.4); k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false); line(g()); }
+    }),
+    // Amber ends where a line starts or stops.
+    cap: piece('', (k, line) => {
+      for (const z of [-0.41, 0.41]) {
+        const g = () => block(0.2, 0.31, 0.17, 0.04, 0.05).translate(0.39, 0, z);
+        k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false).light(box(0.02, 0.12, 0.07), 'cyan', 0.495, 0.14, z).light(box(0.1, 0.1, 0.02), 'cyan', 0.39, 0.14, z * 1.225);
+        line(g());
+      }
+      k.add(cyl(0.075, 0.075, 0.72, 10).rotateX(PI / 2), 'steel', 0.42, 0.08, 0, [0, 0, 0], false);
+    }),
+  };
+}
+
+/** The shape of each item, on belts and under drones, so colour is never the only difference. */
+export const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
+  blue: () => new THREE.OctahedronGeometry(0.17),
+  red: () => new THREE.OctahedronGeometry(0.17).scale(0.75, 1.4, 0.75),
+  plate: () => box(0.32, 0.08, 0.24),
+  ammo: () => mergeGeometries([cyl(0.075, 0.075, 0.22).translate(-0.09, 0, 0), cyl(0.075, 0.075, 0.22).translate(0.09, 0, 0)])!,
+  screw: () => mergeGeometries([cyl(0.05, 0.03, 0.26, 6).translate(0, -0.03, 0), cyl(0.12, 0.12, 0.07, 6).translate(0, 0.12, 0)])!,
+  flux: () => new THREE.TetrahedronGeometry(0.2),
+  sprocket: () => mergeGeometries([cyl(0.13, 0.13, 0.09, 8), ...[0, 1, 2].map((k) => box(0.38, 0.08, 0.09).rotateY((k * PI) / 3))].map((g) => g.toNonIndexed()))!,
+  coil: () => mergeGeometries([-0.09, 0, 0.09].map((y) => new THREE.TorusGeometry(0.13, 0.035, 5, 10).rotateX(PI / 2).translate(0, y, 0)))!,
+  shell: () => mergeGeometries([cyl(0.12, 0.12, 0.18, 8).translate(0, -0.05, 0), cyl(0, 0.12, 0.18, 8).translate(0, 0.13, 0)])!,
+  chem: () => mergeGeometries([cyl(0.13, 0.13, 0.24, 10), cyl(0.05, 0.05, 0.08, 6).translate(0, 0.16, 0)])!,
+  cell: () => box(0.18, 0.28, 0.18),
+};
+
+/** A cargo flyer: glass canopy, a fan pod on each side, and a crate on a cable. Flies toward -z. */
+let flyer: THREE.Group | undefined;
+export function droneModel(): THREE.Group {
+  if (!flyer) {
+    const k = new Kit(), body = () => new THREE.SphereGeometry(0.25, 16, 10);
+    k.add(body().scale(0.95, 0.62, 1.4), 'white', 0, 0, 0.03).add(body().scale(0.99, 0.3, 1.44), 'amber', 0, -0.03, 0.03, [0, 0, 0], false);
+    k.add(body().scale(0.72, 0.62, 0.82), 'glass', 0, 0.06, -0.12).add(new THREE.TorusGeometry(0.185, 0.02, 6, 18).rotateX(PI / 2).scale(1, 1, 1.13), 'slate', 0, 0.07, -0.12, [0.12, 0, 0], false);
+    k.add(block(0.16, 0.06, 0.22, 0.04, 0.02), 'amber', 0, 0.12, 0.2).add(box(0.09, 0.02, 0.1), 'dark', 0, 0.185, 0.2, [0, 0, 0], false);
+    for (const s of [-1, 1]) {
+      k.add(box(0.2, 0.05, 0.13), 'slate', s * 0.27, 0.01, 0.05).light(box(0.1, 0.03, 0.02), 'cyan', s * 0.12, -0.03, -0.31, [0, s * -0.4, 0]);
+      k.add(new THREE.TorusGeometry(0.145, 0.065, 8, 18).rotateX(PI / 2), 'white', s * 0.45, 0.02, 0.03).add(new THREE.TorusGeometry(0.145, 0.05, 6, 18).rotateX(PI / 2), 'amber', s * 0.45, 0.045, 0.03, [0, 0, 0], false);
+      k.add(tube(0.13, 0.13, 0.03), 'dark', s * 0.45, 0, 0.03, [0, 0, 0], false).light(tube(0.13, 0.09, 0.03), 'cyan', s * 0.45, -0.07, 0.03);
+    }
+    antenna(k, 0.09, 0.12, 0.28, 0.16);
+    flyer = k.done();
+    for (const s of [-1, 1]) {
+      const f = new Kit();
+      for (let i = 0; i < 3; i++) f.add(box(0.25, 0.012, 0.04), 'steel', 0, 0, 0, [0, (i * PI) / 3, 0], false);
+      f.light(tube(0.045, 0.045, 0.03, 10), 'cyan');
+      const fan = f.done();
+      fan.name = 'fan';
+      fan.position.set(s * 0.45, 0.045, 0.03);
+      flyer.add(fan);
+    }
+    // An open crate, so what is in it can be seen.
+    const c = new Kit();
+    c.add(tube(0.018, 0.018, 0.36, 6), 'dark', 0, -0.44, 0);
+    c.add(block(0.52, 0.26, 0.52, 0.08, 0.04), 'white', 0, -0.76).add(block(0.54, 0.07, 0.54, 0.08, 0.02), 'slate', 0, -0.77);
+    for (const q of [-1, 1]) c.name('band', box(0.12, 0.24, 0.54), M.blue, q * 0.14, -0.625, 0);
+    const crate = c.done(), load = new THREE.Mesh(ITEM_SHAPE.blue(), M.blue);
+    crate.name = 'crate';
+    load.name = 'cargo';
+    load.position.y = -0.42;
+    load.castShadow = true;
+    crate.add(load);
+    flyer.add(crate);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.84, 28), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true }));
+    ring.position.y = -0.1;
+    ring.rotation.x = -PI / 2;
+    ring.renderOrder = 5;
+    ring.name = 'ring';
+    flyer.add(ring);
+  }
+  return flyer.clone(true);
+}
