@@ -1,7 +1,8 @@
 import './style.css';
-import { BUILDINGS, TICKS_PER_SECOND, type BuildingType } from './sim/data';
+import { beltAt, wholeLine } from './sim/belts';
+import { BELT, BUILDINGS, TICKS_PER_SECOND, type BuildingType } from './sim/data';
 import { OBJECTIVES } from './sim/objectives';
-import { command, getBuilding, step, type Command, type GameEvent } from './sim/sim';
+import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { createWorld, migrate, type World } from './sim/world';
 import { $, Hud } from './view/hud';
 import { Input } from './view/input';
@@ -44,18 +45,30 @@ function setSpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
 const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) => d.id));
 const pickAll = () => input.select(world.drones.map((d) => d.id));
 
+const toggleAuto = () => send({ type: 'auto-load', on: !world.autoLoad });
+const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
+function removeBelts(all: boolean) {
+  if (input.belt === null) return;
+  send({ type: 'remove-belts', tiles: all ? wholeLine(world, input.belt) : [input.belt] });
+  input.belt = null;
+}
+
 function onKey(k: string) {
   if (k === '1') input.startPlacing('depot');
   if (k === '2') input.startPlacing('bay');
   if (k === '3') input.startPlacing('turret');
   if (k === '4') input.startPlacing('heavy');
+  if (k === '5') input.toggleBelts();
+  if (k === 'tab') input.flipDepot();
+  if (k === 'r') toggleAuto();
+  if (k === 'x' || k === 'delete') { if (input.belt !== null) removeBelts(true); else demolish(); }
   if (k === 'f') pickIdle();
   if (k === 'g') pickAll();
   if (k === 'b') send({ type: 'queue-drone' });
   if (k === 'c') hud.goToCore(world);
   if (k === 'h') hud.help();
   if (k === ' ') setSpeed(speed ? 0 : resumeSpeed);
-  if (k === 'escape') { if (input.ghost) input.ghost = null; else input.reset(); }
+  if (k === 'escape') { if (!input.cancelTool()) input.reset(); }
 }
 
 function start(w: World) {
@@ -73,10 +86,14 @@ $('idle').onclick = pickIdle;
 $('all').onclick = pickAll;
 $('drone').onclick = () => send({ type: 'queue-drone' });
 $('cancel-drone').onclick = () => send({ type: 'cancel-drone' });
-$('demolish').onclick = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
-$('switch').onclick = () => { if (input.building !== null) send({ type: 'switch-depot', id: input.building }); };
+$('demolish').onclick = demolish;
+$('remove-line').onclick = () => removeBelts(true);
+$('remove-tile').onclick = () => removeBelts(false);
+$('belt').onclick = () => input.toggleBelts();
+$('auto').onclick = toggleAuto;
+$('switch').onclick = () => { if (input.ghost) input.flipDepot(); else if (input.building !== null) send({ type: 'switch-depot', id: input.building }); };
 $('place-ok').onclick = () => input.confirmPlace();
-$('place-no').onclick = () => { input.ghost = null; };
+$('place-no').onclick = () => { input.cancelTool(); };
 $('help-open').onclick = () => hud.help();
 $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
 $('new-map').onclick = () => { $<HTMLDialogElement>('help').close(); start(createWorld(newSeed())); save(); };
@@ -120,7 +137,9 @@ function frame(now: number) {
     handle(step(world));
     owed--;
   }
-  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost);
+  const plan = input.trace?.belts() ?? null;
+  const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
+  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt);
   hud.update(world, speed, now / 1000);
   requestAnimationFrame(frame);
 }

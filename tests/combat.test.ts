@@ -53,24 +53,27 @@ describe('waves', () => {
   });
 });
 
+/** Automatic loading off, to test one thing at a time. */
+const quiet = () => Object.assign(createWorld(5), { autoLoad: false });
+
 describe('turrets', () => {
   it('kill what comes into range, spending one shot per hit', () => {
-    const w = createWorld(5), c = centre(getCore(w));
-    const b = turret(w, c.x + 3, c.y, 40);
+    const w = quiet(), c = centre(getCore(w));
+    const b = turret(w, c.x + 3, c.y, 32);
     w.enemies.push({ id: 999, x: c.x + 7, y: c.y, hp: 30, timer: 0 });
     run(w, 4);
     expect(w.kills).toBe(1);
-    expect(b.ammo).toBe(37);
+    expect(b.ammo).toBe(32 - 30 / TURRET.damage);
   });
   it('do nothing without ammo', () => {
-    const w = createWorld(5), c = centre(getCore(w));
+    const w = quiet(), c = centre(getCore(w));
     turret(w, c.x + 3, c.y, 0);
     w.enemies.push({ id: 999, x: c.x + 6, y: c.y, hp: 30, timer: 0 });
     run(w, 5);
     expect(w.kills).toBe(0);
   });
   it('one supply drone fills a cluster, and no ore is lost', () => {
-    const w = createWorld(5), c = centre(getCore(w));
+    const w = quiet(), c = centre(getCore(w));
     getCore(w).ore.blue = 100;
     const a = turret(w, c.x + 4, c.y, 0), b = turret(w, c.x + 4, c.y + 3, 0);
     command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'building', id: a.id } });
@@ -83,7 +86,7 @@ describe('turrets', () => {
 
 describe('damage', () => {
   it('destroys buildings, frees their drones, and mends once left alone', () => {
-    const w = createWorld(5), c = centre(getCore(w));
+    const w = quiet(), c = centre(getCore(w));
     const b = turret(w, c.x + 6, c.y, 0);
     command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'building', id: b.id } });
     b.hp = 3;
@@ -101,6 +104,7 @@ describe('damage', () => {
 /** A simple scripted player: grows, adds a turret facing each coming wave, keeps drones on supply. */
 function play(seed: number, turretsPerWave: number, supply = true): World {
   const w = createWorld(seed), c = centre(getCore(w));
+  w.autoLoad = supply;
   const oreNear = (x: number, y: number, red = 0) => {
     let best = 0, bd = Infinity;
     w.ore.forEach((o, i) => {
@@ -125,9 +129,6 @@ function play(seed: number, turretsPerWave: number, supply = true): World {
     }
     const bay = w.buildings.some((b) => b.type === 'bay' && b.done);
     if (!core.queue && core.ore.blue >= 20 && w.drones.length < (bay ? 8 : 4)) command(w, { type: 'queue-drone' });
-    const post = w.buildings.find((b) => b.done && BUILDINGS[b.type].turret);
-    const suppliers = w.drones.filter((d) => d.job?.kind === 'supply').length;
-    if (supply && post && suppliers < (w.drones.length > 5 ? 2 : 1)) send(w.drones[suppliers].id, { kind: 'building', id: post.id });
     const full = w.buildings.find((b) => b.type === 'depot' && b.holds === 'blue' && b.ore.blue >= 20);
     const ferry = w.drones.find((d) => d.job?.kind === 'ferry');
     if (full && core.ore.blue < 30 && !ferry) send(w.drones[2].id, { kind: 'building', id: full.id });

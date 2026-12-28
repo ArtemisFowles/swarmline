@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, and keeps the turrets loaded to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, and keeps the turrets loaded to survive ten waves of a swarm. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -46,6 +46,8 @@
     <div id="p-actions">
       <button id="cancel-drone">Cancel a drone</button>
       <button id="switch"></button>
+      <button id="remove-line">Remove whole line</button>
+      <button id="remove-tile">Remove this tile</button>
       <button id="demolish">Remove</button>
       <button id="place-ok">Place here</button>
       <button id="place-no">Cancel</button>
@@ -55,10 +57,12 @@
     <button id="idle"><b>Idle drones</b><span id="idle-n"></span><kbd>F</kbd></button>
     <button id="all"><b>All drones</b><span>select</span><kbd>G</kbd></button>
     <button id="drone"><b>Build drone</b><span id="drone-n"></span><kbd>B</kbd></button>
+    <button id="auto"><b>Auto-load</b><span id="auto-n"></span><kbd>R</kbd></button>
     <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
     <button data-build="bay"><b>Drone bay</b><span></span><kbd>2</kbd></button>
     <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
     <button data-build="heavy"><b>Heavy turret</b><span></span><kbd>4</kbd></button>
+    <button id="belt"><b>Belt</b><span>1 blue a tile</span><kbd>5</kbd></button>
     <button id="help-open"><b>Controls</b><span>and new map</span><kbd>H</kbd></button>
   </div>
 </footer>

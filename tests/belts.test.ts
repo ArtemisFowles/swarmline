@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+import { beltAt, destination, wholeLine } from '../src/sim/belts';
+import { BELT, BUILDINGS, TICKS_PER_SECOND, type BuildingType, type Res } from '../src/sim/data';
+import { command, getCore, step } from '../src/sim/sim';
+import { createWorld, makeBuilding, migrate, WORLD_VERSION, type Dir, type World } from '../src/sim/world';
+import { Trace } from '../src/view/trace';
+
+const N = 64, at = (x: number, y: number) => y * N + x;
+const run = (w: World, seconds: number) => { for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) step(w); };
+
+/** An empty map with only the Core (31..33) and no waves. */
+function empty(): World {
+  const w = createWorld(1);
+  w.rocks.fill(0); w.ore.fill(0); w.oreMax.fill(0); w.red.fill(0);
+  w.nextWave = 1e9;
+  w.autoLoad = false;
+  getCore(w).ore = { blue: 100, red: 20 };
+  return w;
+}
+function add(w: World, type: BuildingType, x: number, y: number, ore: Partial<Record<Res, number>> = {}, holds: Res = 'blue') {
+  const b = makeBuilding(w.nextId++, type, x, y);
+  Object.assign(b, { done: true, holds, ore: { blue: 0, red: 0, ...ore } });
+  w.buildings.push(b);
+  return b;
+}
+function trace(w: World, ...points: [number, number][]) {
+  const t = new Trace(w, at(...points[0]));
+  points.slice(1).forEach((p) => t.to(at(...p)));
+  return t;
+}
+const lay = (w: World, ...points: [number, number][]) => command(w, { type: 'lay-belt', belts: trace(w, ...points).belts() });
+const onBelts = (w: World, r: Res) => w.belts.reduce((n, b) => n + b.items.filter((i) => i.res === r).length, 0);
+
+describe('tracing', () => {
+  it('runs from building to building with corners, using only tiles between them', () => {
+    const w = empty();
+    add(w, 'depot', 10, 10); add(w, 'depot', 20, 15);
+    const t = trace(w, [10, 10], [15, 10], [15, 15], [20, 15]);
+    expect(t.belts()[0]).toEqual({ tile: at(12, 10), dir: 0 });
+    expect(t.belts().find((b) => b.tile === at(15, 10))!.dir).toBe(1);
+    expect(t.belts().at(-1)).toEqual({ tile: at(19, 15), dir: 0 });
+    expect(t.end).toBe(at(20, 15));
+  });
+  it('undoes itself when traced backwards, right into the starting building', () => {
+    const w = empty();
+    add(w, 'depot', 10, 10);
+    const t = trace(w, [11, 10], [18, 10]);
+    t.to(at(14, 10));
+    expect(t.tiles).toEqual([12, 13, 14].map((x) => at(x, 10)));
+    t.to(at(11, 10));
+    expect(t.tiles).toEqual([]);
+  });
+  it('fills in fast mouse movement with connected steps, and goes around rocks', () => {
+    const w = empty();
+    for (let y = 8; y < 13; y++) w.rocks[at(15, y)] = 1;
+    const t = trace(w, [10, 10], [20, 10]);
+    expect(t.tiles.at(-1)).toBe(at(20, 10));
+    t.tiles.forEach((a, i) => {
+      expect(w.rocks[a]).toBe(0);
+      const b = t.tiles[i + 1];
+      if (b) expect(Math.abs((a % N) - (b % N)) + Math.abs(Math.floor(a / N) - Math.floor(b / N))).toBe(1);
+    });
+  });
+  it('continues an existing belt, and joins one it runs into', () => {
+    const w = empty();
+    lay(w, [5, 5], [10, 5]);
+    lay(w, [10, 5], [10, 9]);
+    expect(beltAt(w, at(10, 5))!.dir).toBe(1);
+    const t = trace(w, [7, 9], [7, 5]);
+    expect(t.end).toBe(at(7, 5));
+    expect(beltAt(w, at(7, 5))!.dir).toBe(0);
+  });
+});
+
+describe('moving ore', () => {
+  it('empties one depot into another around corners, losing nothing', () => {
+    const w = empty(), a = add(w, 'depot', 10, 10, { blue: 60 }), b = add(w, 'depot', 20, 16);
+    lay(w, [11, 10], [15, 10], [15, 16], [20, 16]);
+    expect(getCore(w).ore.blue + a.ore.blue).toBe(160 - w.belts.length * BELT.cost);
+    const start = a.ore.blue;
+    run(w, 6);
+    expect(a.ore.blue + b.ore.blue + onBelts(w, 'blue')).toBe(start);
+    run(w, 40);
+    expect(b.ore.blue).toBe(start);
+    expect(w.belted).toBe(start);
+  });
+  it('carries about speed / gap ore per second when full', () => {
+    const w = empty(), a = add(w, 'depot', 10, 10, { blue: 100 }), b = add(w, 'depot', 20, 10);
+    lay(w, [11, 10], [20, 10]);
+    a.ore.blue = 100;
+    run(w, 8);
+    const before = b.ore.blue;
+    run(w, 10);
+    expect((b.ore.blue - before) / 10).toBeGreaterThan(3.2);
+    expect((b.ore.blue - before) / 10).toBeLessThanOrEqual(4.1);
+  });
+  it('backs up without losing ore when the destination is full, then resumes', () => {
+    const w = empty(), a = add(w, 'depot', 10, 10, { blue: 60 }), b = add(w, 'depot', 20, 10, { blue: 95 });
+    lay(w, [11, 10], [20, 10]);
+    const all = a.ore.blue + b.ore.blue;
+    run(w, 30);
+    expect(b.ore.blue).toBe(100);
+    expect(a.ore.blue + b.ore.blue + onBelts(w, 'blue')).toBe(all);
+    b.ore.blue = 0;
+    run(w, 30);
+    expect(b.ore.blue).toBeGreaterThan(40);
+  });
+  it('only picks up what the destination can hold', () => {
+    const w = empty(), red = add(w, 'depot', 40, 31, {}, 'red'), t = add(w, 'turret', 32, 40);
+    lay(w, [33, 31], [40, 31]);
+    lay(w, [32, 33], [32, 40]);
+    run(w, 20);
+    expect(red.ore.red).toBeGreaterThan(0);
+    expect(red.ore.blue).toBe(0);
+    expect(t.ammo).toBe(BUILDINGS.turret.turret!.maxShots);
+    expect(onBelts(w, 'red')).toBe(0);
+  });
+  it('digs a patch it runs through and delivers it', () => {
+    const w = empty();
+    for (let x = 20; x < 24; x++) for (let y = 31; y < 34; y++) w.ore[at(x, y)] = w.oreMax[at(x, y)] = 10;
+    getCore(w).ore.blue = 20;
+    lay(w, [20, 32], [31, 32]);
+    run(w, 60);
+    expect(w.mined.blue).toBeGreaterThan(40);
+    expect(getCore(w).ore.blue + onBelts(w, 'blue') - w.mined.blue).toBe(20 - 11);
+    run(w, 120);
+    expect(w.ore.every((o) => o === 0)).toBe(true);
+  });
+  it('merges two belts into one', () => {
+    const w = empty(), a = add(w, 'depot', 10, 10, { blue: 30 }), b = add(w, 'depot', 14, 5, { blue: 30 }), c = add(w, 'depot', 25, 10);
+    lay(w, [11, 10], [25, 10]);
+    lay(w, [14, 6], [14, 10]);
+    const all = a.ore.blue + b.ore.blue;
+    run(w, 60);
+    expect(c.ore.blue).toBe(all);
+  });
+  it('a belt that leads nowhere takes nothing, and a loop does not hang', () => {
+    const w = empty(), a = add(w, 'depot', 10, 10, { blue: 50 });
+    lay(w, [11, 10], [18, 10]);
+    const before = a.ore.blue;
+    run(w, 5);
+    expect(a.ore.blue).toBe(before);
+    const ring: [number, number, Dir][] = [[40, 50, 0], [41, 50, 1], [41, 51, 2], [40, 51, 3]];
+    command(w, { type: 'lay-belt', belts: ring.map(([x, y, dir]) => ({ tile: at(x, y), dir })) });
+    run(w, 2);
+    expect(destination(w, beltAt(w, at(40, 50))!)).toBeUndefined();
+  });
+});
+
+describe('belt upkeep', () => {
+  it('refuses a belt it cannot afford, and returns everything on removal', () => {
+    const w = empty();
+    getCore(w).ore.blue = 5;
+    expect(lay(w, [1, 1], [20, 1])[0].type).toBe('notice');
+    expect(w.belts.length).toBe(0);
+    getCore(w).ore.blue = 50;
+    const a = add(w, 'depot', 10, 10, { blue: 40 });
+    add(w, 'depot', 20, 10);
+    const all = () => w.buildings.reduce((n, b) => n + b.ore.blue, 0) + onBelts(w, 'blue') + w.belts.length * BELT.cost;
+    const before = all();
+    lay(w, [11, 10], [20, 10]);
+    run(w, 3);
+    command(w, { type: 'remove-belts', tiles: wholeLine(w, at(15, 10)) });
+    expect(w.belts.length).toBe(0);
+    expect(all()).toBe(before);
+    expect(a.done).toBe(true);
+  });
+  it('survives save and load, and upgrades a version 2 save', () => {
+    const w = empty();
+    add(w, 'depot', 10, 10, { blue: 60 }); add(w, 'depot', 20, 10);
+    lay(w, [11, 10], [20, 10]);
+    run(w, 3);
+    const copy: World = JSON.parse(JSON.stringify(w));
+    run(w, 10); run(copy, 10);
+    expect(copy).toEqual(w);
+    const old: any = JSON.parse(JSON.stringify(createWorld(2)));
+    for (const k of ['belts', 'beltRev', 'belted', 'autoLoad']) delete old[k];
+    Object.assign(old, { version: 2, objective: 7 });
+    old.buildings.push({ ...makeBuilding(50, 'turret', 5, 5), done: true, ammo: 40 });
+    const m = migrate(old)!;
+    run(m, 5);
+    expect(m).toMatchObject({ version: WORLD_VERSION, objective: 8, autoLoad: true });
+    expect(m.buildings[1].ammo).toBeLessThanOrEqual(BUILDINGS.turret.turret!.maxShots);
+  });
+});
+
+describe('automatic loading', () => {
+  it('fills turrets with idle drones, borrows miners when low, and sends them back', () => {
+    const w = empty(), t = add(w, 'turret', 38, 32), far = add(w, 'turret', 25, 32);
+    for (let x = 40; x < 44; x++) w.ore[at(x, 40)] = w.oreMax[at(x, 40)] = 500;
+    command(w, { type: 'order', drones: w.drones.map((d) => d.id), target: { kind: 'ore', tile: at(41, 40) } });
+    run(w, 30);
+    expect(t.ammo + far.ammo).toBe(0);
+    command(w, { type: 'auto-load', on: true });
+    run(w, 60);
+    expect(t.ammo).toBeGreaterThanOrEqual(16);
+    expect(far.ammo).toBeGreaterThanOrEqual(16);
+    expect(w.drones.every((d) => d.job?.kind === 'mine')).toBe(true);
+    command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'ground', x: 32, y: 36 } });
+    run(w, 40);
+    expect([t.ammo, far.ammo].every((a) => a >= 25)).toBe(true);
+  });
+});

@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { DX, DY, beltAt, destination, inlet, opposite } from '../sim/belts';
 import { BUILDINGS, RESOURCES, type BuildingType, type Res } from '../sim/data';
 import { crewOf, getBuilding, isStore, type GameEvent } from '../sim/sim';
-import { centre, rng, type Building, type Drone, type World } from '../sim/world';
+import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
 // Sim (x, y) is ground (x, z) here; one tile is one unit.
 
+const MAX_BELTS = 4096, MAX_ITEMS = 8192;
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
@@ -147,7 +149,7 @@ interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group;
 interface BugView { x: number; y: number; px: number; py: number; turn: number }
 interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number }
 
-export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean }
+export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
 
 export class Renderer {
   readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 250);
@@ -168,6 +170,13 @@ export class Renderer {
   private tracers: THREE.LineSegments;
   private range: THREE.LineLoop;
   private now = 0;
+  private beltStraight: THREE.InstancedMesh;
+  private beltCorner: THREE.InstancedMesh;
+  private beltArrow: THREE.InstancedMesh;
+  private beltPlan: THREE.InstancedMesh;
+  private items: Record<Res, THREE.InstancedMesh>;
+  private itemAt = new WeakMap<BeltItem, { x: number; y: number }>();
+  private beltKey = '';
   private drones = new Map<number, DroneView>();
   private buildings = new Map<number, BuildingView>();
   private ghosts = new Map<BuildingType, THREE.Group>();
@@ -189,6 +198,34 @@ export class Renderer {
     this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(box(1, 0.02, 1)),
       new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false }));
     this.outline.renderOrder = 5;
+    const many = (g: THREE.BufferGeometry, m: THREE.Material, max: number, shadow = false) => {
+      const mesh = new THREE.InstancedMesh(g, m, max);
+      mesh.count = 0;
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      mesh.castShadow = shadow;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    // Belt pieces are modelled running toward +x and turned into place.
+    const tint = (g: THREE.BufferGeometry, color: string) => {
+      const o = g.index ? g.toNonIndexed() : g, c = new THREE.Color(color), a = new Float32Array(o.attributes.position.count * 3);
+      for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
+      return o.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    };
+    const bed = () => tint(box(1, 0.1, 1).translate(0, 0.05, 0), '#43334d');
+    const rail = (z: number) => tint(box(1, 0.2, 0.1).translate(0, 0.1, z), '#d9cddb');
+    this.beltStraight = many(mergeGeometries([bed(), rail(-0.45), rail(0.45)])!, M.bug, MAX_BELTS, true);
+    // Corner: open toward +x and +z.
+    this.beltCorner = many(mergeGeometries([bed(), rail(-0.45), tint(box(0.1, 0.2, 1).translate(-0.45, 0.1, 0), '#d9cddb'),
+      tint(box(0.1, 0.2, 0.1).translate(0.45, 0.1, 0.45), '#d9cddb')])!, M.bug, MAX_BELTS, true);
+    const chevron = new THREE.Shape([[0.14, 0], [-0.04, 0.2], [-0.14, 0.2], [0.04, 0], [-0.14, -0.2], [-0.04, -0.2]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const arrow = new THREE.ShapeGeometry(chevron).rotateX(-Math.PI / 2).translate(0, 0.115, 0);
+    this.beltArrow = many(arrow, new THREE.MeshBasicMaterial({ color: '#8d7896' }), MAX_BELTS);
+    this.beltPlan = many(mergeGeometries([box(0.9, 0.04, 0.9).toNonIndexed().translate(0, 0.14, 0),
+      new THREE.ShapeGeometry(chevron).toNonIndexed().rotateX(-Math.PI / 2).scale(1.6, 1, 1.6).translate(0, 0.2, 0)])!,
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }), MAX_BELTS);
+    this.items = { blue: many(new THREE.OctahedronGeometry(0.17), M.blue, MAX_ITEMS, true), red: many(new THREE.OctahedronGeometry(0.17), M.red, MAX_ITEMS, true) };
     this.bugs = new THREE.InstancedMesh(bugGeometry(), M.bug, 600);
     this.sparkMesh = new THREE.InstancedMesh(box(0.13, 0.13, 0.13), M.spark, 240);
     this.bugs.castShadow = true;
@@ -212,6 +249,7 @@ export class Renderer {
     this.buildings.clear();
     this.ghosts.clear();
     this.bugViews.clear();
+    this.beltKey = '';
     this.sparks = [];
     this.shots = [];
     const n = w.size, rand = rng(w.seed + 99);
@@ -301,6 +339,7 @@ export class Renderer {
       const v = this.drones.get(d.id);
       if (v) { v.px = d.x; v.py = d.y; }
     }
+    for (const b of w.belts) for (const i of b.items) this.itemAt.set(i, this.itemSpot(w, b.tile, b.dir, i));
     for (const e of w.enemies) {
       const v = this.bugViews.get(e.id);
       if (v) { v.px = e.x; v.py = e.y; }
@@ -367,10 +406,11 @@ export class Renderer {
     return this.toScreen(v?.x ?? d.x, v?.y ?? d.y, v?.h ?? HOVER);
   }
 
-  draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null) {
+  draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null) {
     this.now = time;
     this.placeCamera(w.size);
     this.drawOre(w);
+    this.drawBelts(w, alpha, plan, planOk);
     this.drawBugs(w, alpha);
     this.drawEffects();
     for (const b of w.buildings) this.drawBuilding(b);
@@ -382,7 +422,7 @@ export class Renderer {
     this.routes.geometry.dispose();
     this.routes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 
-    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost ? 0.5 : 0.16;
+    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost || plan ? 0.5 : 0.16;
     for (const g of this.ghosts.values()) g.visible = false;
     if (ghost) {
       let g = this.ghosts.get(ghost.type);
@@ -391,9 +431,18 @@ export class Renderer {
       g.visible = true;
       g.position.set(c.x, 0.03, c.y);
       this.paint(g, ghost.ok ? M.ghostOk : M.ghostBad);
+      // A depot shows its ore colour in solid, so blue and red cannot be confused.
+      if (ghost.ok && ghost.type === 'depot') {
+        g.traverse((o) => { if (o instanceof THREE.Mesh && (o.name === 'fill' || o.name === 'sign')) o.material = M[ghost.holds]; });
+      }
     }
     const sel = selectedBuilding === null ? undefined : getBuilding(w, selectedBuilding);
-    this.outline.visible = !!(ghost || sel);
+    const onBelt = !ghost && !sel && selectedBelt !== null;
+    this.outline.visible = !!(ghost || sel || onBelt);
+    if (onBelt) {
+      this.outline.position.set((selectedBelt % w.size) + 0.5, 0.25, Math.floor(selectedBelt / w.size) + 0.5);
+      this.outline.scale.set(1.05, 1, 1.05);
+    }
     const o = ghost ?? sel;
     this.range.visible = !!o && !!BUILDINGS[o.type].turret;
     if (o) {
@@ -410,6 +459,59 @@ export class Renderer {
 
   private paint(g: THREE.Group, m: THREE.Material) {
     g.traverse((o) => { if (o instanceof THREE.Mesh) { o.material = m; o.castShadow = o.receiveShadow = false; } });
+  }
+
+  /** Where an item sits: in from one side to the middle, then out toward the belt's direction. */
+  private itemSpot(w: World, tile: number, dir: Dir, i: BeltItem) {
+    const x = (tile % w.size) + 0.5, y = Math.floor(tile / w.size) + 0.5, t = i.at;
+    const d = t < 0.5 ? i.from : dir, k = Math.abs(t - 0.5);
+    return { x: x + DX[d] * k, y: y + DY[d] * k };
+  }
+
+  private drawBelts(w: World, alpha: number, plan: { tile: number; dir: Dir }[] | null, planOk: boolean) {
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const spot = (tile: number) => at.set((tile % w.size) + 0.5, 0, Math.floor(tile / w.size) + 0.5);
+    const facing = (d: Dir) => q.setFromAxisAngle(up, -d * Math.PI / 2);
+    const key = `${w.beltRev}:${w.belts.length}`;
+    if (key !== this.beltKey) {
+      this.beltKey = key;
+      let s = 0, c = 0;
+      for (const b of w.belts) {
+        const side = inlet(w, b);
+        if (side === opposite(b.dir)) this.beltStraight.setMatrixAt(s++, m4.compose(spot(b.tile), facing(b.dir), one));
+        else {
+          // The corner piece joins +x and +z. Turn it so those two sides are the way in and the way out.
+          const turn = ((side + 1) % 4 === b.dir ? side : b.dir) as Dir;
+          this.beltCorner.setMatrixAt(c++, m4.compose(spot(b.tile), facing(turn), one));
+        }
+      }
+      this.beltStraight.count = s;
+      this.beltCorner.count = c;
+      this.beltStraight.instanceMatrix.needsUpdate = this.beltCorner.instanceMatrix.needsUpdate = true;
+    }
+    // Arrows slide along with the belt while the game runs.
+    const phase = this.still.matches ? 0.5 : (((w.tick + alpha) / 20) * 2) % 1;
+    w.belts.forEach((b, k) => {
+      const p = this.itemSpot(w, b.tile, b.dir, { res: 'blue', at: phase, from: inlet(w, b) });
+      const heading = phase < 0.5 ? opposite(inlet(w, b)) : b.dir;
+      this.beltArrow.setMatrixAt(k, m4.compose(at.set(p.x, 0, p.y), facing(heading), one));
+    });
+    this.beltArrow.count = w.belts.length;
+    this.beltArrow.instanceMatrix.needsUpdate = true;
+
+    const n = { blue: 0, red: 0 };
+    q.identity();
+    for (const b of w.belts) for (const i of b.items) {
+      if (n[i.res] >= MAX_ITEMS) continue;
+      const now = this.itemSpot(w, b.tile, b.dir, i), was = this.itemAt.get(i) ?? now;
+      this.items[i.res].setMatrixAt(n[i.res]++, m4.makeTranslation(was.x + (now.x - was.x) * alpha, 0.29, was.y + (now.y - was.y) * alpha));
+    }
+    for (const r of RESOURCES) { this.items[r].count = n[r]; this.items[r].instanceMatrix.needsUpdate = true; }
+
+    (this.beltPlan.material as THREE.MeshBasicMaterial).color.set(planOk ? '#8fd0ff' : C.bad);
+    plan?.forEach((b, k) => this.beltPlan.setMatrixAt(k, m4.compose(spot(b.tile), facing(b.dir), one)));
+    this.beltPlan.count = plan?.length ?? 0;
+    this.beltPlan.instanceMatrix.needsUpdate = true;
   }
 
   private drawBugs(w: World, alpha: number) {
@@ -457,7 +559,8 @@ export class Renderer {
     for (const { mesh, slots, seen, res } of this.oreMeshes) {
       let changed = false;
       slots.forEach((o, k) => {
-        const left = w.ore[o.tile];
+        // Crystals under a belt are flattened, but still there to dig.
+        const left = beltAt(w, o.tile) ? 0 : w.ore[o.tile];
         if (seen[k] === left) return;
         seen[k] = left;
         changed = true;
@@ -532,30 +635,36 @@ export class Renderer {
     if (j.kind === 'move') to = j;
     else if (j.kind === 'mine') to = { x: (j.tile % w.size) + 0.5, y: Math.floor(j.tile / w.size) + 0.5 };
     else {
-      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' ? j.turret : j.from);
+      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.from);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
   }
 
   /** Text shown under buildings. `health` is 0 to 1. */
-  labels(w: World): { id: number; text: string; warn: boolean; health: number; x: number; y: number }[] {
-    return w.buildings.flatMap((b) => {
+  labels(w: World): { id: number; text: string; warn: boolean; health: number; ammo?: number; x: number; y: number }[] {
+    // The end of a line that leads nowhere gets a note, since it will not carry anything.
+    const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
+      id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,
+      ...this.toScreen((b.tile % w.size) + 0.5, Math.floor(b.tile / w.size) + 0.9),
+    }));
+    return loose.concat(w.buildings.flatMap((b) => {
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
-      let text = '', warn = false;
+      let text = '', warn = false, ammo: number | undefined;
       if (!b.done) {
         const left = RESOURCES.filter((r) => b.delivered[r] < def.cost[r]);
         warn = crewOf(w, b.id) === 0;
         text = warn ? 'Needs a drone' : left.map((r) => `${b.delivered[r]}/${def.cost[r]} ${r}`).join(', ');
       } else if (def.turret) {
-        warn = b.ammo < def.turret.maxShots * 0.2;
-        text = b.ammo ? (warn ? `${b.ammo} shots left` : '') : 'No ammo';
+        ammo = b.ammo / def.turret.maxShots;
+        warn = ammo < 0.2;
+        text = `${b.ammo}/${def.turret.maxShots}`;
       } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
       else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${b.holds}`;
       if (!text && health < 1) text = def.name;
       if (!text) return [];
       const down = this.toGround(0, def.h * 0.68 + 0.35);
-      return [{ id: b.id, text, warn, health, ...this.toScreen(c.x + down.x, c.y + down.y) }];
-    });
+      return [{ id: b.id, text, warn, health, ammo, ...this.toScreen(c.x + down.x, c.y + down.y) }];
+    }));
   }
 }

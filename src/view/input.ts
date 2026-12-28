@@ -1,18 +1,28 @@
-import { BUILDINGS, type BuildingType } from '../sim/data';
-import { buildingAt, canPlace, type Command, type Target } from '../sim/sim';
-import type { World } from '../sim/world';
+import { beltAt } from '../sim/belts';
+import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
+import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
+import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
+import { Trace } from './trace';
 
 /** What the player has selected or is doing. Not part of the simulation and not saved. */
 export class Input {
   selected = new Set<number>();
   building: number | null = null;
   ghost: Ghost | null = null;
+  /** Belt tool: on or off, the tile under the pointer, and the path being drawn. */
+  belting = false;
+  hover: number | null = null;
+  trace: Trace | null = null;
+  /** Selected belt tile. */
+  belt: number | null = null;
+  /** Which ore new depots hold, once the player has chosen with Tab. */
+  private depotFor: Res | null = null;
   touch = matchMedia('(pointer: coarse)').matches;
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
   private start = { x: 0, y: 0 };
-  private mode: 'none' | 'click' | 'box' | 'pan' = 'none';
+  private mode: 'none' | 'click' | 'box' | 'pan' | 'belt' = 'none';
   private pinched = false;
 
   constructor(private r: Renderer, private world: () => World, private send: (c: Command) => void,
@@ -22,6 +32,7 @@ export class Input {
     c.addEventListener('pointerdown', (e) => this.down(e));
     c.addEventListener('pointermove', (e) => this.move(e));
     c.addEventListener('pointerup', (e) => this.up(e));
+    c.addEventListener('pointerleave', () => { this.hover = null; });
     c.addEventListener('pointercancel', (e) => this.cancel(e));
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -31,7 +42,7 @@ export class Input {
     addEventListener('keydown', (e) => {
       if (document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k.startsWith('arrow') || k === ' ') e.preventDefault();
+      if (k.startsWith('arrow') || k === ' ' || (k === 'tab' && this.ghost)) e.preventDefault();
       this.keys.add(k);
       if (!e.repeat) onKey(k);
     });
@@ -43,20 +54,48 @@ export class Input {
     addEventListener('blur', () => this.keys.clear());
   }
 
-  reset() { this.selected.clear(); this.building = null; this.ghost = null; }
+  /** Drops the current tool, or the selection if no tool is out. */
+  cancelTool(): boolean {
+    const had = !!this.ghost || this.belting;
+    this.ghost = this.trace = null;
+    this.belting = false;
+    return had;
+  }
 
-  select(ids: number[]) { this.selected = new Set(ids); this.building = null; }
+  reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = null; }
+
+  select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = null; }
+
+  toggleBelts() {
+    const on = !this.belting;
+    this.cancelTool();
+    this.belting = on;
+  }
+
+  /** Switches the depot being placed between blue and red. The choice sticks for later depots. */
+  flipDepot() {
+    if (this.ghost?.type !== 'depot') return;
+    this.depotFor = this.ghost.holds = this.ghost.holds === 'blue' ? 'red' : 'blue';
+  }
+
+  private tileAt(sx: number, sy: number): number {
+    const p = this.r.groundAt(sx, sy), n = this.world().size, x = Math.floor(p.x), y = Math.floor(p.y);
+    return x < 0 || y < 0 || x >= n || y >= n ? -1 : y * n + x;
+  }
 
   startPlacing(type: BuildingType) {
-    if (this.ghost?.type === type) { this.ghost = null; return; }
-    this.ghost = { type, x: 0, y: 0, ok: false };
+    const same = this.ghost?.type === type;
+    this.cancelTool();
+    if (same) return;
+    this.depotFor = null;
+    this.ghost = { type, x: 0, y: 0, ok: false, holds: 'blue' };
     this.moveGhost(innerWidth / 2, innerHeight / 2);
   }
 
   confirmPlace(keep = false) {
     const g = this.ghost;
     if (!g) return;
-    this.send({ type: 'place', building: g.type, x: g.x, y: g.y, drones: [...this.selected] });
+    this.send({ type: 'place', building: g.type, x: g.x, y: g.y, drones: [...this.selected], holds: g.holds });
     if (g.ok && !keep) this.ghost = null;
   }
 
@@ -78,6 +117,8 @@ export class Input {
     g.x = Math.max(0, Math.min(n - d.w, Math.round(p.x - d.w / 2)));
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
     g.ok = canPlace(this.world(), g.type, g.x, g.y);
+    const c = centre(g);
+    g.holds = this.depotFor ?? nearestPatch(this.world(), c.x, c.y);
   }
 
   /** Zooms while keeping the point under the cursor in place. */
@@ -103,18 +144,23 @@ export class Input {
     try { this.r.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.start = { x: e.clientX, y: e.clientY };
-    if (this.pointers.size > 1) { this.pinched = true; return; }
+    if (this.pointers.size > 1) { this.pinched = true; this.trace = null; return; }
     this.pinched = false;
     if (e.button === 1) { e.preventDefault(); this.mode = 'pan'; }
     else if (e.button === 2) {
       this.mode = 'none';
-      if (this.ghost) this.ghost = null;
-      else this.order(e.clientX, e.clientY);
+      if (this.trace) this.trace = null;
+      else if (!this.cancelTool()) this.order(e.clientX, e.clientY);
+    } else if (this.belting) {
+      const t = this.tileAt(e.clientX, e.clientY);
+      this.mode = 'belt';
+      this.trace = t < 0 ? null : new Trace(this.world(), t);
     } else this.mode = 'click';
   }
 
   private move(e: PointerEvent) {
     const p = this.pointers.get(e.pointerId);
+    this.hover = this.belting ? this.tileAt(e.clientX, e.clientY) : null;
     if (!p) { if (e.pointerType !== 'touch') this.moveGhost(e.clientX, e.clientY); return; }
     const x0 = p.x, y0 = p.y;
     if (this.pointers.size === 2) {
@@ -125,6 +171,7 @@ export class Input {
     } else if (!this.pinched) {
       const far = Math.hypot(e.clientX - this.start.x, e.clientY - this.start.y) > (this.touch ? 10 : 5);
       if (this.mode === 'click' && far) this.mode = this.touch ? 'pan' : this.ghost ? 'click' : 'box';
+      if (this.mode === 'belt' && this.trace && this.hover !== null && this.hover >= 0) this.trace.to(this.hover);
       if (this.mode === 'pan') this.pan(x0, y0, e.clientX, e.clientY);
       if (this.mode === 'box') this.showBox(e.clientX, e.clientY);
       if (!this.touch) this.moveGhost(e.clientX, e.clientY);
@@ -140,6 +187,11 @@ export class Input {
     this.mode = 'none';
     this.boxEl.hidden = true;
     if (mode === 'click') this.click(e);
+    if (mode === 'belt') {
+      const belts = this.trace?.belts() ?? [];
+      this.trace = null;
+      if (belts.length) this.send({ type: 'lay-belt', belts });
+    }
     if (mode === 'box') {
       const [x0, x1] = [this.start.x, e.clientX].sort((a, b) => a - b);
       const [y0, y1] = [this.start.y, e.clientY].sort((a, b) => a - b);
@@ -154,6 +206,7 @@ export class Input {
   private cancel(e: PointerEvent) {
     this.pointers.delete(e.pointerId);
     this.mode = 'none';
+    this.trace = null;
     this.boxEl.hidden = true;
   }
 
@@ -194,6 +247,8 @@ export class Input {
     }
     this.selected.clear();
     this.building = b?.id ?? null;
+    const t = this.tileAt(x, y);
+    this.belt = !b && t >= 0 && beltAt(w, t) ? t : null;
   }
 
   private order(sx: number, sy: number) {

@@ -9,6 +9,10 @@ body{background:#38233f;color:var(--ink);font:500 16px/1.35 "Saira Semi Condense
 #labels span{position:absolute;left:0;top:0;padding:1px 7px;border-radius:4px;background:var(--panel);font-size:13px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 #labels .warn{background:var(--hot);color:#2a1730}
 #labels .hurt{box-shadow:none;padding-bottom:7px;background-image:linear-gradient(#c2f04a,#c2f04a),linear-gradient(#1a0d1f,#1a0d1f);background-repeat:no-repeat;background-position:0 100%;background-size:var(--hp) 5px,100% 5px}
+/* Turrets: ammo as a bar under the count, with health above it when damaged. */
+#labels .gun{min-width:58px;text-align:center;padding-bottom:9px;background-image:linear-gradient(var(--hot),var(--hot)),linear-gradient(#1a0d1f,#1a0d1f);background-repeat:no-repeat;background-position:0 100%;background-size:var(--ammo) 7px,100% 7px}
+#labels .gun.warn{background-color:var(--red)}
+#labels .gun.hurt{padding-top:6px;background-image:linear-gradient(var(--hot),var(--hot)),linear-gradient(#1a0d1f,#1a0d1f),linear-gradient(#c2f04a,#c2f04a),linear-gradient(#1a0d1f,#1a0d1f);background-position:0 100%,0 100%,0 0,0 0;background-size:var(--ammo) 7px,100% 7px,var(--hp) 4px,100% 4px}
 #marks span{position:fixed;z-index:2;left:0;top:0;padding:3px 10px;border-radius:5px;background:var(--hot);color:#2a1730;font-weight:700;font-size:15px;white-space:nowrap;pointer-events:none}
 #marks span::after{content:"";position:absolute;left:calc(50% - 7px);top:calc(50% - 8px);border:8px solid transparent;border-left:14px solid var(--hot);border-right:0;transform:rotate(var(--turn)) translateX(42px)}
 #box{position:fixed;border:2px solid var(--ore);background:#6cc1ff22;pointer-events:none}
@@ -52,7 +56,7 @@ dt{font-weight:700;color:var(--ore)}dd{margin:0}
 dialog p{color:var(--soft)}
 dialog div{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:820px){#build{gap:4px}#build button{padding:6px 22px 6px 9px}#top{gap:14px}.stat span{font-size:13px}#mini{width:104px;height:104px}#goal{width:240px}}
-@media(max-width:960px){#build{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;max-width:640px;overflow:visible}#build button{align-content:start}}
+@media(max-width:1180px){#build{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%;max-width:760px;overflow:visible}#build button{align-content:start}}
 @media(max-width:620px),(pointer:coarse){kbd{display:none}#build button{padding-right:12px}}
 @media(max-width:620px){
 #top{flex-wrap:wrap;gap:2px 14px;padding:6px 10px}.stat b{font-size:18px}.stat span{font-size:13px}#speed{margin:0;width:100%}#speed button{flex:1}

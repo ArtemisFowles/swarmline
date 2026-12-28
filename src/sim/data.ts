@@ -48,15 +48,15 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { blue: 150, red: 50 }, droneCap: 4, hp: 600, buildable: false,
     blurb: 'Builds drones, using only the blue ore stored here.' },
   depot: { name: 'Depot', w: 2, h: 2, cost: { blue: 30, red: 0 }, storage: { blue: 100, red: 100 }, droneCap: 0, hp: 160, buildable: true,
-    blurb: 'Holds 100 of one ore, blue or red. It matches the nearest patch, and you can switch it while it is empty.' },
+    blurb: 'Holds 100 of one ore, blue or red. Press Tab to choose which. You can also switch it later while it is empty.' },
   bay: { name: 'Drone bay', w: 2, h: 2, cost: { blue: 40, red: 10 }, storage: NONE, droneCap: 4, hp: 160, buildable: true,
     blurb: 'Raises the drone limit by 4.' },
   turret: { name: 'Turret', w: 1, h: 1, cost: { blue: 25, red: 0 }, storage: NONE, droneCap: 0, hp: 140, buildable: true,
-    blurb: 'Fires blue ore at the swarm. Send a drone to it to keep it and nearby turrets loaded.',
-    turret: { range: 8, damage: 10, shotsPerSecond: 2, shotsPerOre: 2, maxShots: 40 } },
+    blurb: 'Fires fast and holds little, so it needs steady deliveries of blue ore by drone or belt.',
+    turret: { range: 8, damage: 5, shotsPerSecond: 6, shotsPerOre: 4, maxShots: 32 } },
   heavy: { name: 'Heavy turret', w: 2, h: 2, cost: { blue: 50, red: 20 }, storage: NONE, droneCap: 0, hp: 320, buildable: true,
-    blurb: 'Kills with one shot, from farther away. Fires blue ore.',
-    turret: { range: 11, damage: 30, shotsPerSecond: 1.5, shotsPerOre: 1, maxShots: 30 } },
+    blurb: 'Kills with one shot, from farther away. Uses more blue ore.',
+    turret: { range: 11, damage: 30, shotsPerSecond: 3, shotsPerOre: 1, maxShots: 12 } },
 };
 
 export const START_ORE = 40;
@@ -67,6 +67,16 @@ export const MINE_SEARCH_RADIUS = 3;
 
 /** A supply drone also looks after turrets this close to the one it was sent to. */
 export const SUPPLY_RADIUS = 8;
+
+/** Automatic loading: drones top up any turret below this share, and leave mining for ones below the second. */
+export const AUTO_LOAD = { topUpBelow: 0.8, borrowMinersBelow: 0.6, maxShareOfDrones: 0.5 };
+
+export const BELT = {
+  speed: 2, // tiles per second
+  gap: 0.5, // tiles between items, so a full belt carries speed / gap = 4 ore per second
+  cost: 1, // blue ore per tile
+  digSeconds: 4, // each belt tile on or beside an ore patch digs one ore this often
+};
 
 export const ENEMY = {
   hp: 30,
@@ -80,7 +90,7 @@ export const WAVES = {
   everySeconds: 75,
   /** Survive this many to win. Waves keep coming afterwards. */
   goal: 10,
-  size: (wave: number) => 2 + 3 * wave,
+  size: (wave: number) => Math.round(2 + 2 * wave + 0.25 * wave * wave),
   /** From this wave on, attacks come from two sides. */
   twoSidesFrom: 6,
 };

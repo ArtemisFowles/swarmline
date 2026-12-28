@@ -1,5 +1,6 @@
+import { beltAt, destination } from '../sim/belts';
 import { spawnPoint, waveAngles } from '../sim/combat';
-import { BUILDINGS, DRONE, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
+import { BELT, BUILDINGS, DRONE, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, totalOre } from '../sim/sim';
 import { centre, type DroneStatus, type World } from '../sim/world';
@@ -24,6 +25,10 @@ const KEYS = {
     ['Scroll', 'Zoom'],
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
+    ['Tab', 'While placing a depot, switch it between blue and red'],
+    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo'],
+    ['X', 'Remove the selected building or belt line'],
+    ['R', 'Auto-load turrets on or off'],
     ['F, G', 'Select idle drones, or all drones'],
     ['B', 'Build a drone'],
     ['Space', 'Pause. You can still give orders'],
@@ -35,6 +40,7 @@ const KEYS = {
     ['Tap with drones selected', 'Send them to ore, a site, a depot or a turret'],
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
+    ['Belt', 'Pick Belt below, then drag along the path with one finger'],
     ['Place a building', 'Pick it below, tap a spot, then press Place here'],
   ],
 };
@@ -88,6 +94,9 @@ export class Hud {
     for (const b of document.querySelectorAll<HTMLElement>('[data-speed]')) attr(b, 'aria-pressed', +b.dataset.speed! === speed);
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) attr(b, 'aria-pressed', this.input.ghost?.type === b.dataset.build);
 
+    attr($('belt'), 'aria-pressed', this.input.belting);
+    attr($('auto'), 'aria-pressed', w.autoLoad);
+    text('auto-n', w.autoLoad ? 'on' : 'off');
     text('idle-n', `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
     const secs = Math.ceil(core.timer / TICKS_PER_SECOND);
@@ -157,17 +166,26 @@ export class Hud {
   }
 
   private panel(w: World) {
-    const { ghost, selected, building } = this.input;
+    const { ghost, selected, building, belting, trace } = this.input;
+    const belt = this.input.belt === null ? undefined : beltAt(w, this.input.belt);
     const b = building === null ? undefined : getBuilding(w, building);
-    $('panel').hidden = !ghost && !selected.size && !b;
+    $('panel').hidden = !ghost && !belting && !selected.size && !b && !belt;
     $('place-ok').hidden = !ghost || !this.input.touch;
-    $('place-no').hidden = !ghost;
-    $('switch').hidden = !!ghost || b?.type !== 'depot' || b.ore[b.holds] > 0;
-    if (b) text('switch', `Store ${b.holds === 'blue' ? 'red' : 'blue'} instead`);
-    $('demolish').hidden = !!ghost || !b || b.type === 'core';
-    $('cancel-drone').hidden = !!ghost || b?.type !== 'core' || !b.queue;
-    if (ghost) {
-      text('p-title', BUILDINGS[ghost.type].name);
+    $('place-no').hidden = !ghost && !belting;
+    text('place-no', belting ? 'Done' : 'Cancel');
+    $('remove-line').hidden = $('remove-tile').hidden = belting || !!ghost || !belt;
+    const depot = ghost?.type === 'depot' ? ghost : !ghost && !belting && b?.type === 'depot' && !b.ore[b.holds] ? b : null;
+    $('switch').hidden = !depot;
+    if (depot) text('switch', `${depot.holds === 'blue' ? 'Red' : 'Blue'} instead${ghost && !this.input.touch ? ' (Tab)' : ''}`);
+    $('demolish').hidden = belting || !!ghost || !b || b.type === 'core';
+    $('cancel-drone').hidden = belting || !!ghost || b?.type !== 'core' || !b.queue;
+    if (belting) {
+      const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
+      text('p-title', 'Belt');
+      text('p-text', !trace ? 'Hold and trace a path from ore or storage into another building.'
+        : cost > have ? `${cost} blue needed, you have ${have}` : `${cost} blue${trace.end === null ? '. Trace into a building to connect it' : ', connected'}`);
+    } else if (ghost) {
+      text('p-title', ghost.type === 'depot' ? `${ghost.holds === 'blue' ? 'Blue' : 'Red'} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? BUILDINGS[ghost.type].blurb : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
@@ -175,6 +193,10 @@ export class Hud {
       text('p-text', b.done
         ? (d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded. ` : '') + d.blurb
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${r}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
+    } else if (belt) {
+      const d = destination(w, belt);
+      text('p-title', 'Belt');
+      text('p-text', d ? `Delivers to: ${d.type === 'depot' ? `${d.holds} depot` : BUILDINGS[d.type].name}` : 'Leads nowhere. Extend it into a building.');
     } else if (selected.size) {
       const n = new Map<string, number>();
       for (const d of w.drones) if (selected.has(d.id)) n.set(STATUS[d.status], (n.get(STATUS[d.status]) ?? 0) + 1);
@@ -190,7 +212,8 @@ export class Hud {
       let e = this.labels.get(l.id);
       if (!e) { e = document.createElement('span'); $('labels').append(e); this.labels.set(l.id, e); }
       if (e.textContent !== l.text) e.textContent = l.text;
-      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}`;
+      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}${l.ammo === undefined ? '' : ' gun'}`;
+      e.style.setProperty('--ammo', `${(l.ammo ?? 0) * 100}%`);
       e.style.setProperty('--hp', `${l.health * 100}%`);
       e.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) translate(-50%,0)`;
     }
@@ -223,6 +246,8 @@ export class Hud {
       g.fillStyle = w.rocks[i] ? '#523558' : w.red[i] ? '#ff5468' : '#5cb8ff';
       g.fillRect(i % n, Math.floor(i / n), 1.05, 1.05);
     }
+    g.fillStyle = '#e6d9ea';
+    for (const b of w.belts) g.fillRect(b.tile % n, Math.floor(b.tile / n), 1, 1);
     const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
     for (const b of w.buildings) {
       const d = BUILDINGS[b.type];

@@ -176,6 +176,14 @@ describe('two ores', () => {
     command(w, { type: 'switch-depot', id: depot.id });
     expect(depot.holds).toBe('blue');
   });
+  it('a depot placed as red stays red, even beside blue ore', () => {
+    const w = createWorld(1), t = coreOre(w);
+    getCore(w).ore.blue = 100;
+    mine(w);
+    command(w, { type: 'place', building: 'depot', ...spot(w, 'depot', t % w.size, t / w.size), drones: ids(w), holds: 'red' });
+    run(w, 90);
+    expect(w.buildings[1]).toMatchObject({ done: true, holds: 'red', ore: { blue: 0, red: 0 } });
+  });
   it('a drone sent from blue to red drops its blue first', () => {
     const w = createWorld(1), d = w.drones[0];
     Object.assign(d, { cargo: 3, cargoType: 'blue' });
