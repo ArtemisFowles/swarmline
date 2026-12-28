@@ -30,6 +30,7 @@ export const M = {
   rock: mat(C.rock, { roughness: 1 }),
   ghostOk: new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.45, depthWrite: false }),
   ghostBad: new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.5, depthWrite: false }),
+  depth: new THREE.MeshBasicMaterial({ colorWrite: false }),
   site: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false }),
 };
 
@@ -43,6 +44,7 @@ function pad(k: Kit, w: number, h: number) {
   for (const [x, z] of CORNERS) {
     k.add(box(0.26, 0.015, 0.06), 'amber', x * (w / 2 - 0.27), 0.105, z * (h / 2 - 0.13), [0, 0, 0], false);
     k.add(box(0.06, 0.015, 0.26), 'amber', x * (w / 2 - 0.13), 0.105, z * (h / 2 - 0.27), [0, 0, 0], false);
+    k.add(tube(0.03, 0.03, 0.02, 6), 'steel', x * (w / 2 - 0.23), 0.1, z * (h / 2 - 0.23), [0, 0, 0], false);
   }
 }
 /** A doorway in a wall facing +z: slate frame, amber lintel and a strip of light. */
@@ -51,6 +53,8 @@ function gate(k: Kit, w: number, h: number) {
   k.add(box(w * 0.62, h * 0.66, 0.05), 'dark', 0, h * 0.33, 0.1, [0, 0, 0], false);
   k.add(box(w * 0.74, 0.07, 0.1), 'amber', 0, h * 0.82, 0.09);
   k.light(box(w * 0.5, 0.06, 0.04), 'cyan', 0, h * 0.64, 0.12);
+  for (const t of [0.12, 0.26, 0.4]) k.add(box(w * 0.58, 0.02, 0.02), 'steel', 0, h * t, 0.13, [0, 0, 0], false);
+  for (const s of [-1, 1]) k.add(box(0.05, h * 0.5, 0.04), 'amber', s * w * 0.37, h * 0.28, 0.11, [0, 0, 0], false);
 }
 /** Chimney with a lit band. */
 function stack(k: Kit, x: number, y: number, z: number, h: number, r = 0.17) {
@@ -63,11 +67,61 @@ function silo(k: Kit, x: number, y: number, z: number, h: number, r: number, ban
   k.add(tube(r * 1.08, r * 1.12, 0.1), 'slate', x, y, z).add(tube(r, r, h * 0.8), 'white', x, y + 0.08, z).add(tube(r * 0.4, r, h * 0.2), 'white', x, y + 0.08 + h * 0.8, z);
   for (const t of [0.22, 0.66]) k.add(tube(r * 1.05, r * 1.05, 0.07), band, x, y + h * t, z, [0, 0, 0], false);
   k.add(tube(r * 0.35, r * 0.4, 0.08), 'slate', x, y + h + 0.06, z);
+  for (const s of [-1, 1]) k.add(box(0.015, h * 0.75, 0.015), 'slate', x + s * 0.045, y + h * 0.48, z + r * 1.05, [0, 0, 0], false);
+  for (let i = 0; i < 6; i++) k.add(box(0.09, 0.015, 0.015), 'slate', x, y + h * (0.16 + i * 0.13), z + r * 1.05, [0, 0, 0], false);
 }
 function antenna(k: Kit, x: number, y: number, z: number, h: number, light: Light = 'red') {
   k.add(block(0.12, 0.1, 0.12, 0.02, 0.02), 'slate', x, y, z).add(tube(0.018, 0.028, h, 6), 'dark', x, y + 0.08, z);
   k.light(new THREE.IcosahedronGeometry(0.055, 1), light, x, y + h + 0.1, z);
 }
+// Small things that make a building look used. Those with a height sit on whatever is there.
+const flat3: [number, number, number] = [0, 0, 0];
+const thin = (k: Kit, x: number, y: number, z: number, w: number, d: number, paint: Paint = 'steel') => k.add(box(w, 0.012, d), paint, x, y, z, flat3, false);
+/** A grille in the roof. */
+function vent(k: Kit, x: number, y: number, z: number, w: number, d: number) {
+  k.add(block(w, 0.07, d, 0.03, 0.02), 'slate', x, y, z);
+  const n = Math.max(2, Math.round(d / 0.09));
+  for (let i = 0; i < n; i++) thin(k, x, y + 0.075, z + ((i + 0.5) / n - 0.5) * (d - 0.06), w - 0.08, 0.03, 'dark');
+}
+/** A roof fan in a round housing. */
+function fan(k: Kit, x: number, y: number, z: number, r: number) {
+  k.add(tube(r, r * 1.1, 0.09, 14), 'slate', x, y, z).add(tube(r * 0.82, r * 0.82, 0.01, 14), 'dark', x, y + 0.088, z, flat3, false);
+  for (let i = 0; i < 3; i++) k.add(box(r * 1.5, 0.012, r * 0.26), 'steel', x, y + 0.105, z, [0, (i * PI) / 3 + 0.3, 0], false);
+  k.add(tube(r * 0.24, r * 0.24, 0.03, 8), 'amber', x, y + 0.1, z, flat3, false);
+}
+/** Amber railing along x. */
+function rails(k: Kit, x: number, y: number, z: number, len: number, turn = 0) {
+  k.put(x, y, z, turn, () => {
+    const n = Math.max(2, Math.round(len / 0.24));
+    for (let i = 0; i <= n; i++) k.add(box(0.022, 0.15, 0.022), 'amber', (i / n - 0.5) * len, 0.075, 0, flat3, false);
+    for (const h of [0.08, 0.15]) k.add(box(len, 0.02, 0.022), 'amber', 0, h, 0, flat3, false);
+  });
+}
+/** A strapped crate. */
+function crate(k: Kit, x: number, y: number, z: number, s: number, paint: Paint = 'amber', turn = 0) {
+  k.put(x, y, z, turn, () => { k.add(block(s, s * 0.8, s, s * 0.14, s * 0.08), paint).add(box(s * 1.03, s * 0.12, s * 1.03), 'slate', 0, s * 0.38, 0, flat3, false).add(box(s * 0.2, s * 0.82, s * 1.03), 'slate', 0, s * 0.42, 0, flat3, false); });
+}
+/** A low post with a lit top. */
+function lamp(k: Kit, x: number, z: number, light: Light = 'cyan') {
+  k.add(tube(0.05, 0.065, 0.12, 8), 'slate', x, 0.1, z).light(tube(0.042, 0.042, 0.09, 8), light, x, 0.22, z).add(tube(0.05, 0.05, 0.025, 8), 'slate', x, 0.31, z, flat3, false);
+}
+/** A row of framed windows on a wall facing +z. */
+function windows(k: Kit, x: number, y: number, z: number, n: number, w = 0.2, h = 0.15, turn = 0) {
+  k.put(x, y, z, turn, () => {
+    k.add(box(n * w + 0.05, h + 0.05, 0.03), 'slate', 0, 0, 0, flat3, false);
+    for (let i = 0; i < n; i++) k.add(box(w - 0.04, h, 0.03), 'glass', (i - (n - 1) / 2) * w, 0, 0.012, flat3, false);
+  });
+}
+/** A dish that listens to the sky. */
+function dish(k: Kit, x: number, y: number, z: number, r: number, turn: number) {
+  k.add(tube(0.03, 0.05, 0.14, 6), 'slate', x, y, z);
+  k.put(x, y + 0.17, z, turn, () => { k.add(new THREE.SphereGeometry(r, 12, 4, 0, PI * 2, 0, PI * 0.32).scale(1, 0.8, 1).rotateX(PI * 0.75).translate(0, r * 0.35, -r * 0.5), 'white'); k.light(new THREE.IcosahedronGeometry(0.03, 0), 'red', 0, r * 0.75, r * 0.45); });
+}
+/** Black and amber stripes on the floor, along x. */
+function stripes(k: Kit, x: number, y: number, z: number, w: number, d: number, turn = 0) {
+  k.put(x, y, z, turn, () => { thin(k, 0, 0, 0, w, d, 'amber'); const n = Math.round(w / 0.13); for (let i = 0; i < n; i++) k.add(box(0.05, 0.012, d * 1.02), 'dark', ((i + 0.5) / n - 0.5) * w, 0.003, 0, flat3, false); });
+}
+
 /** Glass roof held by pale ribs, along x. */
 const skylight = (k: Kit, x: number, y: number, z: number, r: number, len: number) => {
   k.add(block(len + 0.14, 0.09, r * 2 + 0.14, 0.06, 0.02), 'slate', x, y, z).add(vault(r, len, 0.8), 'glass', x, y + 0.07, z);
@@ -84,6 +138,8 @@ function foot(k: Kit, w: number, light: Light) {
   k.add(tube(r, r * 1.12, 0.12), 'slate', 0, 0.24, 0);
   for (let i = 0; i < 8; i++) { const a = (i / 8 + 1 / 16) * PI * 2; k.light(box(r * 0.45, 0.05, 0.05), light, Math.sin(a) * r * 1.02, 0.315, Math.cos(a) * r * 1.02, [0, a, 0]); }
   k.add(tube(r * 0.62, r * 0.75, 0.12), 'dark', 0, 0.34, 0);
+  for (const [x, z] of CORNERS) k.add(tube(0.035 * w, 0.04 * w, 0.03, 6), 'steel', x * w * 0.31, 0.255, z * w * 0.31, [0, 0, 0], false);
+  for (const a of SIDES) k.put(0, 0, 0, a, () => { for (const s of [-1, 1]) k.add(box(0.03 * w, 0.105, 0.055), 'dark', s * w * 0.06, 0.17, w * 0.4, [0, 0, 0], false); });
 }
 /** Puts a head that can turn on top of a base. `y` is the height shots leave from. */
 function turret(w: number, light: Light, y: number, build: (k: Kit) => void) {
@@ -128,6 +184,16 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     k.add(dome(0.76, 0.75, 20), 'glass', 0, 1.02).add(tube(0.26, 0.32, 0.1), 'white', 0, 1.53).add(tube(0.17, 0.17, 0.02), 'dark', 0, 1.63, 0, [0, 0, 0], false);
     for (const a of [0, PI / 2]) k.add(new THREE.TorusGeometry(0.77, 0.03, 6, 16, PI).scale(1, 0.76, 1), 'shade', 0, 1.02, 0, [0, a + PI / 4, 0], false);
     antenna(k, 1.02, 1.03, -1.02, 0.7);
+    dish(k, -1.02, 1.03, -1.02, 0.22, -0.5);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => {
+      vent(k, 0.5, 0.63, 1.02, 0.24, 0.2);
+      vent(k, -0.5, 0.63, 1.02, 0.24, 0.2);
+      windows(k, 1.02, 0.6, 1.3, 2, 0.13, 0.14);
+      k.add(box(0.36, 0.05, 0.03), 'amber', 1.02, 0.32, 1.31, [0, 0, 0], false);
+      stripes(k, 0, 0.1, 1.42, 0.8, 0.08);
+      k.add(block(0.1, 0.2, 0.18, 0.02, 0.03), 'white', 0.46, 0.7, 0.8, [0, 0.5, 0]).add(block(0.1, 0.2, 0.18, 0.02, 0.03), 'white', -0.46, 0.7, 0.8, [0, -0.5, 0]);
+    });
+    k.add(new THREE.OctahedronGeometry(0.1).scale(0.8, 1.4, 0.8), 'ice', 0, 1.74);
     return k.done();
   },
   depot() {
@@ -141,6 +207,11 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const [x, z] of CORNERS) {
       k.add(block(0.36, 0.8, 0.36, 0.1, 0.06), 'slate', x * 0.76, 0.08, z * 0.76).add(block(0.38, 0.14, 0.38, 0.1, 0.05), 'amber', x * 0.76, 0.84, z * 0.76);
     }
+    for (const a of SIDES) k.put(0, 0, 0, a, () => {
+      for (const x of [-0.5, 0.5]) k.add(block(0.09, 0.62, 0.1, 0.02, 0.04), 'slate', x, 0.1, 0.9).add(tube(0.025, 0.025, 0.02, 6), 'steel', x, 0.6, 0.955, [PI / 2, 0, 0], false);
+      k.add(box(0.56, 0.2, 0.03), 'shade', 0, 0.44, 0.9, [0, 0, 0], false);
+      k.add(box(0.1, 0.03, 0.1), 'dark', 0.76, 0.985, 0.76, [0, PI / 4, 0], false);
+    });
     k.add(box(1.45, 0.03, 1.45), 'dark', 0, 0.12, 0, [0, 0, 0], false);
     const g = k.done(), lumps = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((z) => new THREE.DodecahedronGeometry(0.27).rotateY(x * 2 + z).rotateX(z + x * 0.7).scale(1, 0.6, 1).translate(x * 0.45, 0.27 + ((x + z + 2) % 2) * 0.07, z * 0.45)));
     const heap = new THREE.Mesh(mergeGeometries([box(1.42, 0.6, 1.42).toNonIndexed(), ...lumps])!, M.blue);
@@ -160,12 +231,20 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     }
     k.add(block(0.26, 0.62, 0.26, 0.07, 0.04, 0.03), 'slate', 0, 0.3).add(block(0.46, 0.2, 0.46, 0.12, 0.05), 'white', 0, 0.9).add(box(0.47, 0.07, 0.3), 'glass', 0, 1.0, 0, [0, 0, 0], false).add(box(0.3, 0.07, 0.47), 'glass', 0, 1.0, 0, [0, 0, 0], false);
     antenna(k, 0, 1.1, 0, 0.4);
+    for (const [x, z] of CORNERS) {
+      for (let i = 0; i < 4; i++) { const a = (i * PI) / 2 + PI / 4; k.add(box(0.1, 0.012, 0.035), 'white', x * 0.44 + Math.sin(a) * 0.2, 0.375, z * 0.44 + Math.cos(a) * 0.2, [0, a, 0], false); }
+      lamp(k, x * 0.86, z * 0.86);
+    }
+    for (const a of SIDES) k.put(0, 0, 0, a, () => { vent(k, 0, 0.32, 0.72, 0.18, 0.18); k.add(pipe(0.03, [0, 0.36, 0.13], [0, 0.36, 0.4], [0, 0.34, 0.62]), 'steel', 0, 0, 0, [0, 0, 0], false); });
     return k.done();
   },
   turret: () => turret(1, 'cyan', 0.62, (k) => {
     shell(k, 0.92, 'blue', 'cyan');
     gun(k, 0, 0.02, -0.2, 0.075, 0.6, 'cyan');
     antenna(k, -0.17, 0.2, 0.24, 0.3, 'cyan');
+    // Ammunition box on the back, and the seams of the shell.
+    k.add(block(0.24, 0.2, 0.16, 0.04, 0.03), 'slate', 0.03, -0.12, 0.36).add(box(0.16, 0.05, 0.17), 'amber', 0.03, 0.02, 0.36, [0, 0, 0], false);
+    for (const s of [-1, 1]) k.add(box(0.05, 0.07, 0.12), 'glass', s * 0.2, 0.13, -0.14, [0, s * 0.5, s * -0.6], false);
   }),
   heavy: () => turret(2, 'red', 0.92, (k) => {
     k.add(block(1, 0.62, 1.15, 0.2, 0.14, 0.05), 'white', 0, -0.32, 0.1).add(block(0.6, 0.14, 0.8, 0.12, 0.05), 'red', 0, 0.27, 0.12).light(box(0.32, 0.03, 0.2), 'red', 0, 0.41, -0.04);
@@ -175,12 +254,22 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     }
     k.add(block(0.86, 0.34, 0.16, 0.05, 0.04), 'slate', 0, -0.14, -0.48);
     antenna(k, 0.3, 0.28, 0.5, 0.42);
+    // Ammunition drum at the back, with cooling fins and hatches.
+    k.add(cyl(0.22, 0.22, 0.52, 14).rotateZ(PI / 2), 'slate', 0, -0.05, 0.74);
+    for (const x of [-0.16, 0, 0.16]) k.add(cyl(0.232, 0.232, 0.05, 14).rotateZ(PI / 2), 'amber', x, -0.05, 0.74, [0, 0, 0], false);
+    for (const s of [-1, 1]) {
+      for (const z of [-0.12, -0.02, 0.08]) k.add(box(0.09, 0.03, 0.05), 'dark', s * 0.38, 0.295, z, [0, 0, 0], false);
+      k.add(box(0.12, 0.05, 0.02), 'dark', s * 0.25, 0.1, -0.49, [0, 0, 0], false);
+      k.add(tube(0.03, 0.03, 0.02, 6), 'steel', s * 0.4, 0.29, 0.42, [0, 0, 0], false);
+    }
   }),
   mortar: () => turret(2, 'amber', 0.78, (k) => {
     const tilt = -0.6, along = (d: number): [number, number, number] => [0, -0.12 + Math.cos(tilt) * d, Math.sin(tilt) * d];
     for (const [r1, r2, h, at, p] of [[0.44, 0.48, 0.34, -0.2, 'slate'], [0.35, 0.4, 0.75, 0.12, 'white'], [0.42, 0.42, 0.12, 0.5, 'amber'], [0.45, 0.42, 0.26, 0.84, 'slate']] as const) k.add(tube(r1, r2, h, 18), p, ...along(at), [tilt, 0, 0]);
     k.add(tube(0.3, 0.3, 0.02, 18), 'dark', ...along(1.1), [tilt, 0, 0], false).name('ring-light', hoop(0.34, 0.035), M.shell, ...along(1.11), [tilt, 0, 0]);
     for (const s of [-1, 1]) k.add(block(0.2, 0.72, 0.8, 0.08, 0.08, 0.02), 'white', s * 0.56, -0.38, 0).add(cyl(0.17, 0.17, 0.08, 14).rotateZ(PI / 2), 'slate', s * 0.68, 0.02, 0).light(cyl(0.09, 0.09, 0.03, 12).rotateZ(PI / 2), 'amber', s * 0.73, 0.02, 0);
+    for (const s of [-1, 1]) k.add(pipe(0.035, [s * 0.4, 0.1, 0.36], [s * 0.48, 0.4, 0.2], [s * 0.34, 0.5, -0.1]), 'steel').add(box(0.21, 0.07, 0.3), 'amber', s * 0.56, 0.24, 0.1, [0, 0, 0], false).add(box(0.03, 0.3, 0.05), 'dark', s * 0.665, -0.2, -0.24, [0, 0, 0], false).add(box(0.03, 0.3, 0.05), 'dark', s * 0.665, -0.2, 0.26, [0, 0, 0], false);
+    k.add(block(1, 0.1, 0.34, 0.06, 0.03), 'slate', 0, -0.42, 0.56);
     for (const x of [-0.3, 0, 0.3]) k.add(tube(0.1, 0.1, 0.24, 10), 'red', x, -0.36, 0.56).add(tube(0, 0.1, 0.14, 10), 'red', x, -0.12, 0.56);
   }),
   flame: () => turret(1, 'fire', 0.56, (k) => {
@@ -216,6 +305,8 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const s of [-1, 1]) k.add(block(0.16, 0.7, 0.6, 0.05, 0.05), 'slate', s * 0.45, -0.42, 0.1).light(box(0.03, 0.08, 0.36), 'teal', s * 0.54, 0.02, 0.1).add(box(0.17, 0.08, 0.3), 'amber', s * 0.45, 0.26, 0.1);
     k.light(barrel(0.1, 0.1, 0.95), 'teal', 0, 0, -0.35);
     for (const z of [-0.36, -0.62, -0.88]) k.add(barrel(0.23, 0.23, 0.12), 'slate', 0, 0, z);
+    vent(k, 0, 0.02, 0.86, 0.4, 0.18);
+    for (const s of [-1, 1]) k.add(pipe(0.03, [s * 0.3, 0.12, -0.2], [s * 0.34, 0.16, -0.5], [s * 0.2, 0.08, -0.86]), 'steel').add(tube(0.09, 0.09, 0.4, 10), 'teal', s * 0.24, -0.24, 0.84).add(tube(0.1, 0.1, 0.05, 10), 'slate', s * 0.24, 0.16, 0.84);
     k.add(barrel(0.17, 0.25, 0.22), 'white', 0, 0, -1.08).light(cyl(0.12, 0.12, 0.01, 14).rotateX(PI / 2), 'teal', 0, 0, -1.305);
   }),
   beacon() {
@@ -248,7 +339,30 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     k.add(pipe(0.055, [-1.03, 1.05, 0.66], [-0.98, 1.2, 0.5], [-0.72, 1.18, 0.4], [-0.55, 0.85, 0.3]), 'steel').add(pipe(0.055, [-1.03, 1.05, 0.12], [-1.05, 1.2, 0], [-1.0, 1.05, -0.3]), 'amber');
     antenna(k, 1.1, 0.85, 0.3, 0.45);
     k.name('sign', block(0.42, 0.08, 0.42, 0.08, 0.02), M.sprocket, 0.75, 0.64, 1.0).name('sign', box(0.36, 0.13, 0.05), M.sprocket, -0.3, 0.83, 1.18);
-    k.add(block(0.2, 0.18, 0.2, 0.03, 0.03), 'amber', 1.22, 0.1, 1.22);
+    crate(k, 1.24, 0.1, 1.24, 0.22);
+    crate(k, 1.24, 0.1, 0.98, 0.17, 'blue', 0.3);
+    // Roof: fans, a grille, hatches, and joints between the panels.
+    fan(k, -0.42, 0.88, 0.32, 0.15);
+    fan(k, -0.42, 0.88, -0.08, 0.15);
+    vent(k, 0.12, 0.88, -0.6, 0.36, 0.3);
+    vent(k, 1.08, 0.88, 0.0, 0.2, 0.3);
+    for (const z of [-0.28, 0.7]) thin(k, 0.36, 0.882, z, 1.6, 0.018);
+    thin(k, -0.16, 0.882, 0.1, 0.018, 1.2);
+    for (const x of [-0.12, 0.28, 0.76, 1.1]) k.add(box(0.03, 0.2, 0.03), 'slate', x, 0.62, 0.985, [0, 0, 0], false);
+    for (const z of [-0.65, -0.35, -0.05, 0.25]) k.add(box(0.03, 0.2, 0.03), 'slate', 1.27, 0.58, z, [0, 0, 0], false);
+    windows(k, 1.24, 0.34, -0.55, 4, 0.16, 0.1, PI / 2);
+    windows(k, 0.3, 0.55, -1.09, 7, 0.2, 0.14, PI);
+    // Silo yard: railing, a loading arm and marked floor.
+    rails(k, -1.3, 0.2, 0.38, 0.95, PI / 2);
+    rails(k, -1.03, 0.2, 0.92, 0.5);
+    k.add(tube(0.1, 0.12, 0.1), 'slate', -1.1, 0.18, 1.14).add(block(0.1, 0.34, 0.1, 0.02, 0.03), 'amber', -1.1, 0.27, 1.14, [0.25, 0, 0]).add(block(0.08, 0.3, 0.08, 0.02, 0.02), 'amber', -1.1, 0.58, 1.22, [1.9, 0, 0]).add(box(0.12, 0.06, 0.06), 'dark', -1.1, 0.46, 1.5 - 0.02);
+    stripes(k, -0.3, 0.1, 1.42, 0.74, 0.07);
+    stripes(k, 1.42, 0.1, 0.62, 0.5, 0.07, PI / 2);
+    lamp(k, -0.86, 1.38);
+    lamp(k, 0.36, 1.38);
+    lamp(k, 1.38, -1.3);
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * PI * 2; k.add(block(0.07, 0.7, 0.07, 0.02, 0.02), 'steel', -0.72 + Math.sin(a) * 0.5, 0.2, -0.72 + Math.cos(a) * 0.5, [0, a, 0], false); }
+    k.add(pipe(0.06, [-0.3, 1.0, -0.8], [-0.05, 1.05, -0.95], [0.15, 0.95, -0.95], [0.36, 0.95, -0.85]), 'steel');
     return k.done();
   },
   pylon() {
@@ -258,6 +372,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
       k.add(box(0.22, 0.09, 0.05), 'amber', 0, 0.2, 0.31).light(box(0.07, 0.46, 0.03), 'cyan', 0, 0.72, 0.14);
       k.add(block(0.1, 0.34, 0.12, 0.02, 0.03), 'slate', 0, 1.1, 0.2, [0.3, 0, 0]);
     });
+    for (const [x, z] of CORNERS) k.add(tube(0.035, 0.045, 0.05, 6), 'steel', x * 0.36, 0.13, z * 0.36, [0, 0, 0], false).add(pipe(0.022, [x * 0.26, 0.3, z * 0.26], [x * 0.22, 0.6, z * 0.22], [x * 0.15, 0.85, z * 0.15]), 'slate', 0, 0, 0, [0, 0, 0], false);
     k.add(block(0.32, 0.85, 0.32, 0.08, 0.04, 0.03), 'white', 0, 0.3).add(block(0.4, 0.12, 0.4, 0.1, 0.03), 'slate', 0, 1.06);
     k.add(new THREE.OctahedronGeometry(0.22).scale(0.85, 1.3, 0.85), 'ice', 0, 1.5).light(hoop(0.2, 0.025), 'cyan', 0, 1.2);
     return k.done();
@@ -272,6 +387,16 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     });
     k.add(tube(0.3, 0.38, 0.22), 'slate', 0, 0.88, 0.2).add(hoop(0.3, 0.035), 'amber', 0, 1.1, 0.2).add(tube(0.25, 0.25, 0.02), 'dark', 0, 1.09, 0.2, [0, 0, 0], false).name('glow', tube(0.24, 0.24, 0.03), M.glow, 0, 1.095, 0.2);
     for (const x of [-0.45, 0.45]) stack(k, x, 0.3, -0.55, 1.35, 0.17);
+    for (const s of [-1, 1]) {
+      for (const z of [-0.2, 0.44]) k.add(block(0.12, 0.62, 0.12, 0.03, 0.05), 'slate', s * 0.71, 0.18, z);
+      k.add(pipe(0.05, [s * 0.45, 0.62, -0.38], [s * 0.45, 0.98, -0.3], [s * 0.36, 1.02, 0], [s * 0.26, 0.98, 0.14]), 'amber');
+      vent(k, s * 0.48, 0.9, 0.42, 0.2, 0.2);
+      k.add(tube(0.03, 0.03, 0.02, 6), 'steel', s * 0.4, 0.9, 0.62, [0, 0, 0], false);
+      lamp(k, s * 0.84, 0.84, 'fire');
+    }
+    k.add(box(0.7, 0.16, 0.16), 'slate', 0, 0.5, -0.62).add(box(0.72, 0.05, 0.17), 'amber', 0, 0.56, -0.62, [0, 0, 0], false);
+    stripes(k, 0, 0.1, 0.92, 0.8, 0.07);
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * PI * 2; k.add(box(0.05, 0.16, 0.05), 'steel', Math.sin(a) * 0.35, 0.97, 0.2 + Math.cos(a) * 0.35, [0, a, 0], false); }
     for (const s of [-1, 1]) k.name('sign', box(0.07, 0.24, 0.6), M.plate, s * 0.7, 0.5, 0.12).light(box(0.04, 0.05, 0.4), 'cyan', s * 0.71, 0.3, 0.12);
     return k.done();
   },
@@ -283,6 +408,14 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const a of [0, 1, 2]) k.add(new THREE.TorusGeometry(0.67, 0.028, 6, 16, PI).scale(1, 0.86, 1), 'white', 0, 0.64, 0, [0, (a * PI) / 3, 0], false);
     k.add(tube(0.18, 0.22, 0.08), 'white', 0, 1.17);
     antenna(k, 0, 1.24, 0, 0.42, 'violet');
+    dish(k, 0.68, 0.7, -0.68, 0.2, 2.4);
+    for (const s of [-1, 1]) {
+      windows(k, s * 0.83, 0.3, 0, 3, 0.2, 0.15, (s * PI) / 2);
+      k.add(tube(0.09, 0.1, 0.3, 10), 'violet', s * 0.42, 0.44, 0.72).add(tube(0.1, 0.1, 0.04, 10), 'slate', s * 0.42, 0.74, 0.72).add(tube(0.105, 0.105, 0.03, 10), 'white', s * 0.42, 0.56, 0.72, [0, 0, 0], false);
+      k.add(pipe(0.03, [s * 0.42, 0.78, 0.72], [s * 0.4, 0.86, 0.62], [s * 0.3, 0.72, 0.56]), 'steel');
+      vent(k, s * 0.36, 0.5, -0.76, 0.24, 0.12);
+    }
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * PI * 2; k.add(box(0.04, 0.12, 0.03), 'steel', Math.sin(a) * 0.79, 0.56, Math.cos(a) * 0.79, [0, a, 0], false); }
     for (const s of [-1, 1]) k.name('sign', box(0.5, 0.2, 0.08), M.blue, 0, 0.28, s * 0.83).add(box(0.6, 0.06, 0.1), 'amber', 0, 0.43, s * 0.82);
     for (const [x, z] of CORNERS) k.add(block(0.3, 0.58, 0.3, 0.08, 0.05), 'slate', x * 0.68, 0.08, z * 0.68).light(box(0.15, 0.03, 0.15), 'violet', x * 0.68, 0.67, z * 0.68);
     return k.done();
@@ -298,6 +431,19 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const x of [0.32, 0.72]) k.add(tube(0.17, 0.17, 0.5), 'amber', x, 0.12, 0.72).add(tube(0.06, 0.17, 0.22), 'orange', x, 0.62, 0.72).add(tube(0.185, 0.185, 0.06), 'slate', x, 0.12, 0.72);
     k.light(box(0.5, 0.05, 0.03), 'cyan', 0.52, 0.66, 0.6).add(box(0.05, 0.16, 0.8), 'glass', 1.15, 0.52, -0.05, [0, 0, 0], false);
     stack(k, 0.85, 0.72, -0.35, 0.9, 0.18);
+    fan(k, 0.42, 0.78, -0.42, 0.14);
+    thin(k, 0.34, 0.782, 0.1, 0.018, 0.9);
+    windows(k, 0, 0.5, -0.695, 9, 0.2, 0.14, PI);
+    windows(k, -1.17, 0.5, -0.05, 4, 0.2, 0.14, -PI / 2);
+    // A press beside the gate, a rack of finished rounds, and crates to carry them.
+    for (const s of [-1, 1]) k.add(box(0.05, 0.62, 0.05), 'slate', 0.03 + s * 0.13, 0.42, 0.7);
+    k.add(block(0.36, 0.12, 0.2, 0.04, 0.03), 'amber', 0.03, 0.68, 0.7).add(tube(0.045, 0.045, 0.28, 8), 'steel', 0.03, 0.42, 0.7).add(block(0.3, 0.12, 0.22, 0.03, 0.02), 'dark', 0.03, 0.12, 0.7);
+    crate(k, 1.2, 0.1, 0.72, 0.24, 'amber', 0.2);
+    crate(k, 1.28, 0.1, 0.44, 0.17, 'red');
+    crate(k, -1.28, 0.1, 0.72, 0.2, 'blue', -0.2);
+    stripes(k, -0.55, 0.1, 0.92, 0.8, 0.07);
+    lamp(k, -1.06, 0.86);
+    k.add(pipe(0.055, [0.85, 0.95, -0.15], [0.98, 1.0, 0], [1.08, 0.9, 0.05], [1.1, 0.7, 0.05]), 'steel');
     k.add(block(0.44, 0.1, 0.34, 0.05, 0.03), 'slate', 0.75, 0.77, 0.2).add(box(0.32, 0.02, 0.05), 'dark', 0.75, 0.875, 0.14, [0, 0, 0], false).add(box(0.32, 0.02, 0.05), 'dark', 0.75, 0.875, 0.25, [0, 0, 0], false);
     return k.done();
   },

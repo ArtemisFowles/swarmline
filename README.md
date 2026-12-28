@@ -63,7 +63,8 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - Smelters turn blue ore into plates or screws, or red ore into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + blue = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both.
 - Special turrets are unlocked by research and need their own supplies: mortar (shells), flamethrower and venom (chemicals), cryo and tesla (coils), laser and marking beacon (power cells).
 - Effects work together. Lightning hits chilled creatures twice as hard, fire blows up poisoned ones, fire and ice cancel each other, poison jumps on when its victim dies, and marked creatures take 50% more damage from everything.
-- The base is modelled in code, in one style: pale panels, slate frames, amber edges, cyan lights and an inked outline. `src/view/kit.ts` has the paints and shapes, `src/view/models.ts` every building, belt piece, item and drone.
+- The base is modelled in code, in one style: pale panels, slate frames, amber edges, cyan lights and an inked outline. `src/view/kit.ts` has the paints and shapes, `src/view/models.ts` every building, belt piece, item and drone. `src/view/land.ts` makes the ground, rocks, minerals and plants from the map's seed.
+- L hides the labels with ammo and stock. Clicking the wave box shrinks it to a timer, and clicking an open menu tab folds it away. The browser remembers all three.
 - Eleven kinds of creatures, brought in one wave at a time. The Swarm screen (N) shows them all, sends a few of any kind on demand, and switches each one in or out of the waves. Numbers are in `ENEMIES` in `src/sim/data.ts`.
 - Selecting a building or belt shows its rates at full speed, including upgrades. The game never balances a factory for the player.
 - Damaged buildings mend by themselves after 10 quiet seconds. Losing the Core ends the game.

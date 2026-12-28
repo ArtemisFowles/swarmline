@@ -33,6 +33,7 @@ const KEYS = {
     ['7, 8, 0', 'Smelter, ammo factory and assembler'],
     ['Z', 'Special turrets you have researched. Press again for the next one'],
     ['X', 'Remove what is selected. With nothing selected, drag over an area to clear it'],
+    ['L', 'Show or hide the labels with ammo and stock. What you select keeps its own'],
     ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
     ['9, T', 'Research lab, and the research screen'],
     ['R, V', 'Auto-load turrets, and automatic repairs, on or off'],
@@ -50,6 +51,8 @@ const KEYS = {
     ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger'],
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
     ['Remove', 'Pick Remove below, then drag over an area'],
+    ['Labels', 'Shows or hides ammo and stock on every building'],
+    ['More room', 'Tap the wave timer to shrink it, and tap an open menu tab to fold it away'],
     ['Place a building', 'Pick it below, tap a spot, then press Place here'],
   ],
 };
@@ -167,6 +170,13 @@ export class Hud {
     if (!d.open) d.showModal();
   }
 
+  /** Choices about how much to show. Kept between visits. */
+  folded = false;
+  shut = false;
+  showLabels = true;
+  /** The speed to go back to after a pause. */
+  resume = 1;
+
   update(w: World, speed: number, time: number) {
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
     for (const r of ['blue', 'red'] as const) {
@@ -186,8 +196,8 @@ export class Hud {
     attr($('mend'), 'aria-pressed', w.autoRepair);
     text('mend-n', w.autoRepair ? 'on' : 'off');
     const ready = BRANCHES.flatMap((b) => b.upgrades).filter((u) => !blocked(w, u)).length;
-    text('tree-n', ready ? `${ready} to choose` : `${w.points} points`);
-    text('idle-n', `${idle} idle`);
+    text('tree-n', innerWidth <= 900 ? (ready ? `${ready}` : '') : ready ? `${ready} to choose` : `${w.points} points`);
+    text('idle-n', innerWidth <= 900 ? (idle ? `${idle}` : '') : `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
     const secs = Math.ceil(core.timer / TICKS_PER_SECOND);
     text('drone-n', core.queue ? (core.timer ? `${secs} s, ${core.queue} queued` : `waiting for ${DRONE.cost} blue`)
@@ -196,13 +206,17 @@ export class Hud {
 
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) b.hidden = !unlocked(w, b.dataset.build as BuildingType);
     for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) attr(t, 'aria-selected', t.dataset.tab === this.tab);
-    for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) g.hidden = g.dataset.group !== this.tab;
+    for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) g.hidden = this.shut || g.dataset.group !== this.tab;
+    $('build').classList.toggle('shut', this.shut);
+    attr($('labels-on'), 'aria-pressed', this.showLabels);
+    text('speed-next', `${this.resume}x`);
+    attr($('speed-next'), 'aria-pressed', speed > 0);
     // Whatever is in hand belongs to a group, so show that one when it is picked up with a key.
     const inHand = this.input.ghost ? `[data-build=${this.input.ghost.type}]` : this.input.tool && this.input.tool !== 'remove' ? `#${this.input.tool}` : '';
     if (inHand !== this.inHand) {
       this.inHand = inHand;
       const group = inHand && document.querySelector<HTMLElement>(inHand)?.closest<HTMLElement>('[data-group]');
-      if (group) this.tab = group.dataset.group!;
+      if (group) { this.tab = group.dataset.group!; if (innerWidth > 620) this.shut = false; }
     }
     text('s-stock', RESOURCES.filter((r) => !BASIC.includes(r)).map((r) => [totalOre(w, r), r] as const).filter(([n]) => n).map(([n, r]) => `${n} ${NOUN[r]}`).join('\n'));
 
@@ -215,9 +229,12 @@ export class Hud {
 
   private wave(w: World) {
     const s = Math.max(0, Math.ceil((w.nextWave - w.tick) / TICKS_PER_SECOND));
-    text('w-next', `Wave ${w.wave + 1} in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+    const small = innerWidth <= 620 || innerHeight <= 500;
+    $('goal').classList.toggle('folded', this.folded);
+    attr($('wave'), 'aria-expanded', !this.folded);
+    text('w-next', `${this.folded ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
     text('w-mix', waveMix(w, w.wave + 1).map((m) => `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}`).join(', '));
-    text('w-now', w.enemies.length ? `${w.enemies.length} attacking` : '');
+    text('w-now', w.enemies.length ? `${w.enemies.length}${this.folded && small ? '' : ' attacking'}` : '');
 
     // Markers at the edge of the screen: where the next wave will come from.
     const points = waveAngles(w, w.wave + 1).map((a) => spawnPoint(w, a));
@@ -227,7 +244,8 @@ export class Hud {
       const e = el as HTMLElement, p = points[i];
       e.hidden = !p || w.lost;
       if (!p) return;
-      const top = $('top').offsetHeight + 40, bottom = innerHeight - $('build').offsetHeight - 56, side = 70;
+      // On a phone, keep clear of the boxes along the top.
+      const top = innerWidth <= 620 ? Math.max($('goal').getBoundingClientRect().bottom, $('side').getBoundingClientRect().bottom) + 36 : $('top').offsetHeight + 40, bottom = innerHeight - $('build').offsetHeight - 56, side = 70;
       const v = this.r.toView(p.x - this.r.target.x, p.y - this.r.target.y);
       // Follow the direction out from the middle of the screen until it meets the edge.
       const cx = innerWidth / 2, cy = (top + bottom) / 2, len = Math.hypot(v.x, v.y) || 1, dx = v.x / len, dy = v.y / len;
@@ -326,6 +344,7 @@ export class Hud {
   private drawLabels(w: World) {
     const seen = new Set<number>();
     for (const l of this.r.labels(w)) {
+      if (!this.showLabels && l.id !== this.input.building) continue;
       seen.add(l.id);
       let e = this.labels.get(l.id);
       if (!e) { e = document.createElement('span'); $('labels').append(e); this.labels.set(l.id, e); }

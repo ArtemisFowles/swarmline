@@ -43,12 +43,19 @@ function handle(events: GameEvent[]) {
   }
 }
 function send(c: Command) { handle(command(world, c)); }
-function setSpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
+function setSpeed(s: number) { if (s) hud.resume = resumeSpeed = s; speed = s; }
 const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) => d.id));
 const pickAll = () => input.select(world.drones.map((d) => d.id));
 
 const toggleAuto = () => send({ type: 'auto-load', on: !world.autoLoad });
 const toggleRepair = () => send({ type: 'auto-repair', on: !world.autoRepair });
+const SHOW_KEY = 'swarmline-show';
+try { Object.assign(hud, JSON.parse(localStorage.getItem(SHOW_KEY) ?? '{}')); } catch { /* storage unavailable */ }
+function keepShown() {
+  const { folded, shut, showLabels } = hud;
+  try { localStorage.setItem(SHOW_KEY, JSON.stringify({ folded, shut, showLabels })); } catch { /* storage unavailable */ }
+}
+const toggleLabels = () => { hud.showLabels = !hud.showLabels; keepShown(); };
 /** The game waits while one of the big screens is open. */
 let before = 1;
 const show = (draw: () => void) => { before = speed; setSpeed(0); draw(); };
@@ -85,6 +92,7 @@ function onKey(k: string) {
   }
   if (k === 't') show(drawTree);
   if (k === 'n') show(drawSwarm);
+  if (k === 'l') toggleLabels();
   if (k === 'v') toggleRepair();
   if (k === 'r') toggleAuto();
   if (k === 'x' || k === 'delete') {
@@ -120,6 +128,10 @@ $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
+$('goal').onclick = () => { hud.folded = !hud.folded; keepShown(); };
+$('labels-on').onclick = toggleLabels;
+// Phones have one speed button. It starts a paused game, and otherwise goes to the next speed.
+$('speed-next').onclick = () => setSpeed(speed ? { 1: 2, 2: 4, 4: 1 }[speed]! : resumeSpeed);
 $('auto').onclick = toggleAuto;
 $('mend').onclick = toggleRepair;
 $('tree-open').onclick = () => show(drawTree);
@@ -147,7 +159,12 @@ $('end-new').onclick = () => { start(createWorld(newSeed())); setSpeed(1); save(
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });
 
-document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => { b.onclick = () => { hud.tab = b.dataset.tab!; }; });
+document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => { b.onclick = () => {
+  // A second tap on the open tab folds it away.
+  hud.shut = !hud.shut && hud.tab === b.dataset.tab;
+  hud.tab = b.dataset.tab!;
+  keepShown();
+}; });
 
 const mini = $<HTMLCanvasElement>('mini');
 const jump = (e: PointerEvent) => {

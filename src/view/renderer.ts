@@ -5,6 +5,7 @@ import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { crags, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf } from './models';
 import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
@@ -136,6 +137,8 @@ export class Renderer {
   private things = new THREE.Group();
   private grid!: THREE.LineSegments;
   private oreMeshes: { mesh: THREE.InstancedMesh; slots: { tile: number; pos: THREE.Vector3; rot: number; size: number }[]; seen: number[]; res: Res }[] = [];
+  private decor: { mesh: THREE.InstancedMesh; slots: { tile: number; at: THREE.Matrix4 }[] }[] = [];
+  private decorKey = '';
   private bugs: Record<EnemyType, THREE.InstancedMesh>;
   /** Dirt pushed up by burrowers, health bars of the bigger creatures, and puddles of goo. */
   private mounds: THREE.InstancedMesh;
@@ -255,7 +258,10 @@ export class Renderer {
   /** Builds everything that only changes with a new map. */
   load(w: World) {
     const clear = (g: THREE.Group) => {
-      g.traverse((o) => { if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose(); });
+      g.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+        if (o instanceof THREE.Mesh && o.material.map) { o.material.map.dispose(); o.material.dispose(); }
+      });
       g.clear();
     };
     clear(this.map);
@@ -281,22 +287,8 @@ export class Renderer {
     sun.shadow.normalBias = 0.05;
     this.map.add(sun, sun.target);
 
-    // Ground: slight per-tile colour variation painted into one texture, with darker soil under ore.
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = n * 8;
-    const g2 = cv.getContext('2d')!;
-    const a = new THREE.Color(C.ground), b = new THREE.Color('#7a4f73'), soil = new THREE.Color('#55405f'), col = new THREE.Color();
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const wave = 0.5 + 0.5 * Math.sin(x * 0.33 + w.seed) * Math.cos(y * 0.27 - w.seed);
-      col.copy(a).lerp(b, wave * 0.8 + rand() * 0.2);
-      if (w.oreMax[y * n + x]) col.lerp(soil, 0.75);
-      g2.fillStyle = `#${col.getHexString()}`;
-      g2.fillRect(x * 8, y * 8, 8, 8);
-      if (rand() < 0.3) { g2.fillStyle = '#ffffff0d'; g2.fillRect(x * 8 + rand() * 6, y * 8 + rand() * 6, 2, 2); }
-    }
-    const tex = new THREE.CanvasTexture(cv);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    // Phones get a smaller picture of the ground, to save memory.
+    const tex = groundTexture(w, matchMedia('(pointer: coarse)').matches ? 2048 : 3072);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(n, n), new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(n / 2, 0, n / 2);
@@ -310,17 +302,37 @@ export class Renderer {
       new THREE.LineBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.16 }));
     this.map.add(this.grid);
 
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
     const rocks = w.rocks.flatMap((r, i) => (r ? [i] : []));
-    const rockMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.6), M.rock, rocks.length);
-    rocks.forEach((i, k) => {
-      const s = 0.8 + rand() * 0.5;
-      m4.compose(new THREE.Vector3((i % n) + 0.5, 0.2, Math.floor(i / n) + 0.5),
-        q.setFromEuler(e.set(rand() * 3, rand() * 3, rand() * 3)), new THREE.Vector3(s, s * (0.8 + rand() * 0.7), s));
-      rockMesh.setMatrixAt(k, m4);
+    crags().forEach((geo, v, all) => {
+      const mine = rocks.filter((i) => (i * 7 + Math.floor(i / n) * 3) % all.length === v);
+      const mesh = new THREE.InstancedMesh(geo, solid, Math.max(1, mine.length));
+      mesh.count = mine.length;
+      mine.forEach((i, k) => {
+        // Rocks deep inside a group are taller, so groups look like small hills.
+        const near = [1, -1, n, -n].filter((d) => w.rocks[i + d]).length, s = 0.92 + rand() * 0.2;
+        mesh.setMatrixAt(k, m4.compose(new THREE.Vector3((i % n) + 0.5, 0, Math.floor(i / n) + 0.5), q.setFromAxisAngle(up, rand() * 6.28), new THREE.Vector3(s, s * (0.75 + near * 0.14 + rand() * 0.25), s)));
+      });
+      mesh.frustumCulled = false;
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.map.add(mesh, inkMany(mesh));
     });
-    rockMesh.castShadow = rockMesh.receiveShadow = true;
-    this.map.add(rockMesh, inkMany(rockMesh));
+
+    // Plants and stones stand on open ground only, and go when something is built on them.
+    this.decorKey = '';
+    this.decor = plants().map((geo) => {
+      const slots: { tile: number; at: THREE.Matrix4 }[] = [];
+      for (let k = 0; k < n * n * 0.026; k++) {
+        const x = rand() * n, y = rand() * n, tile = Math.floor(y) * n + Math.floor(x), s = 0.8 + rand() * 0.7;
+        if (w.rocks[tile] || w.oreMax[tile]) continue;
+        slots.push({ tile, at: new THREE.Matrix4().compose(new THREE.Vector3(x, 0, y), q.setFromAxisAngle(up, rand() * 6.28), new THREE.Vector3(s, s, s)) });
+      }
+      const mesh = new THREE.InstancedMesh(geo, solid, Math.max(1, slots.length));
+      mesh.frustumCulled = false;
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.map.add(mesh);
+      return { mesh, slots };
+    });
 
     // Red crystals are taller and thinner than blue, so shape tells them apart as well as colour.
     this.oreMeshes = (['blue', 'red'] as Res[]).map((res) => {
@@ -331,11 +343,11 @@ export class Renderer {
           const ang = (k / 3) * 6.28 + rand() * 1.5;
           slots.push({
             tile, rot: rand() * 6, size: 0.65 + rand() * 0.5,
-            pos: new THREE.Vector3((tile % n) + 0.5 + Math.cos(ang) * 0.25, 0.12, Math.floor(tile / n) + 0.5 + Math.sin(ang) * 0.25),
+            pos: new THREE.Vector3((tile % n) + 0.5 + Math.cos(ang) * 0.25, 0, Math.floor(tile / n) + 0.5 + Math.sin(ang) * 0.25),
           });
         }
       });
-      const mesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.26), M[res], slots.length);
+      const mesh = new THREE.InstancedMesh(crystals(res), crystalMaterial(res), slots.length);
       mesh.castShadow = true;
       mesh.frustumCulled = false;
       this.map.add(mesh, inkMany(mesh));
@@ -507,6 +519,7 @@ export class Renderer {
     this.now = time;
     this.placeCamera(w.size);
     this.drawOre(w);
+    this.drawDecor(w);
     this.drawBelts(w, alpha, plan, planOk);
     this.drawShields(w, wall);
     this.drawArea(w, area);
@@ -572,7 +585,16 @@ export class Renderer {
   }
 
   private paint(g: THREE.Group, m: THREE.Material) {
-    g.traverse((o) => { if (o instanceof THREE.Mesh) { o.material = m; o.castShadow = o.receiveShadow = false; if (o.name === 'ink') o.visible = false; } });
+    // First only the depth, so that a see-through model shows its outside and not everything inside it.
+    const parts: THREE.Mesh[] = [];
+    g.traverse((o) => { if (o instanceof THREE.Mesh && o.name !== 'ink' && o.name !== 'depth') parts.push(o); });
+    if (!g.getObjectByName('depth')) for (const p of parts) {
+      const d = new THREE.Mesh(p.geometry, M.depth);
+      d.name = 'depth';
+      d.renderOrder = 1;
+      p.add(d);
+    }
+    g.traverse((o) => { if (o instanceof THREE.Mesh && o.name !== 'depth') { if (o.name === 'ink') o.renderOrder = 2; else o.material = m; o.castShadow = o.receiveShadow = false; } });
   }
 
   /** Where an item sits: in from one side to the middle, then out toward the belt's direction. */
@@ -843,9 +865,23 @@ export class Renderer {
     this.tracers.visible = this.shots.length > 0;
   }
 
+  private drawDecor(w: World) {
+    const key = `${w.beltRev}:${w.belts.length}:${w.buildings.map((b) => b.id).join()}`;
+    if (key === this.decorKey) return;
+    this.decorKey = key;
+    const used = new Set(w.belts.map((b) => b.tile));
+    for (const b of w.buildings) for (let x = 0; x < BUILDINGS[b.type].w; x++) for (let y = 0; y < BUILDINGS[b.type].h; y++) used.add((b.y + y) * w.size + b.x + x);
+    for (const { mesh, slots } of this.decor) {
+      let k = 0;
+      for (const s of slots) if (!used.has(s.tile)) mesh.setMatrixAt(k++, s.at);
+      mesh.count = k;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   private drawOre(w: World) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3();
-    for (const { mesh, slots, seen, res } of this.oreMeshes) {
+    for (const { mesh, slots, seen } of this.oreMeshes) {
       let changed = false;
       slots.forEach((o, k) => {
         // Crystals under a belt are flattened, but still there to dig.
@@ -854,8 +890,7 @@ export class Renderer {
         seen[k] = left;
         changed = true;
         const f = left > 0 ? (0.45 + 0.55 * (left / w.oreMax[o.tile])) * o.size : 0;
-        const wide = res === 'red' ? f * 0.7 : f;
-        mesh.setMatrixAt(k, m4.compose(o.pos, q.setFromAxisAngle(up, o.rot), s.set(wide, f * (res === 'red' ? 2.9 : 1.9), wide)));
+        mesh.setMatrixAt(k, m4.compose(o.pos, q.setFromAxisAngle(up, o.rot), s.set(0.35 + f * 0.65, f, 0.35 + f * 0.65).multiplyScalar(f ? 1.05 : 0)));
       });
       if (changed) mesh.instanceMatrix.needsUpdate = true;
     }

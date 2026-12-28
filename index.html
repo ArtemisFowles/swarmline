@@ -24,15 +24,16 @@
     <button data-speed="1">1x</button>
     <button data-speed="2">2x</button>
     <button data-speed="4">4x</button>
+    <button id="speed-next" aria-label="Change speed"></button>
   </div>
 </header>
 
 <div id="marks" aria-hidden="true"></div>
 
 <section id="goal">
-  <div id="wave"><strong id="w-next"></strong><span id="w-now"></span></div>
+  <button id="wave" aria-expanded="true" title="Show or hide the goal"><strong id="w-next"></strong><span id="w-now"></span></button>
   <p id="w-mix"></p>
-  <div><strong id="g-title"></strong><span id="g-count"></span></div>
+  <div id="g-head"><strong id="g-title"></strong><span id="g-count"></span></div>
   <div class="bar"><i id="g-bar"></i></div>
   <p id="g-hint"></p>
 </section>
@@ -72,6 +73,7 @@
       <button id="remove">Remove<kbd>X</kbd></button>
       <button id="tree-open">Research <span id="tree-n"></span><kbd>T</kbd></button>
       <button id="swarm-open">Swarm<kbd>N</kbd></button>
+      <button id="labels-on">Labels<kbd>L</kbd></button>
       <button id="help-open">Controls<kbd>H</kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="drones">
