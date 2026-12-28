@@ -8,7 +8,7 @@ This is an early prototype. It has:
 - **A story in six missions, Bring Them Down**, from first landing to guiding a colony ship down. Each has its own map, special goals and three stars.
 - **Four scored games**: Endless, Ten Waves, Big Order and Weekly Map. Best scores stay on your device.
 - **Three difficulties for the story**: Beginner, Veteran (20% more creatures) and Nightmare (50% more). The last two add ironbacks from mission 4 on, which bullets barely hurt. The numbers are `HARD` in `src/sim/data.ts` and `IRONBACKS` in `src/sim/missions.ts`.
-- **Tower Defense**: three maps with fixed lanes and 30 waves. No drones or mining: buy turrets with credits from kills and place them on high ground. Turrets earn upgrades with kills, creatures have weaknesses, and a shop sells upgrades for all turrets plus one big trade-off after wave 15. The rules are in `src/sim/siege.ts`, the numbers at the end of `src/sim/data.ts`.
+- **Tower Defense**: three maps with fixed lanes and 30 waves. No drones or mining: buy turrets with credits from kills and place them on pads on high ground, one to a pad and at most five together. Turrets earn upgrades with the kills they have a part in, creatures have weaknesses, and a shop sells upgrades for all turrets plus one big trade-off won from the mini boss in wave 15, out of four drawn from ten. The rules are in `src/sim/siege.ts`, the numbers at the end of `src/sim/data.ts`.
 - **Open map**: free play against 10 waves and beyond, choosing which creatures come.
 
 ## Play it

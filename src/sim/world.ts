@@ -120,6 +120,10 @@ export interface Enemy {
   burn?: number;
   poison?: number;
   chill?: number;
+  /** Tower defense: ticks until it can be chilled again. */
+  thaw?: number;
+  /** Tower defense: the turrets that have hurt it. All of them share the kill. */
+  hit?: number[];
   mark?: number;
   /** Tower defense: which lane it is on, how far along, how far off the middle, and its full health. */
   lane?: number;
@@ -157,6 +161,10 @@ export interface SiegeState {
   cash: number; lives: number;
   /** What has been bought in the shop, swarm hearts to spend, and what one was spent on. */
   goods: Record<GoodId, number>; hearts: number; relic?: RelicId;
+  /** The changes a swarm heart can buy in this game, and whether the heart has been handed out. */
+  offer?: RelicId[]; given?: boolean;
+  /** Set once every turret is known to stand on a pad. */
+  pads?: boolean;
   queue: { type: EnemyType; wave: number; lane: number; at: number; side: number }[] }
 
 export interface World {
@@ -192,6 +200,8 @@ export interface World {
   enemies: Enemy[];
   /** Mortar shells in the air, following their target until it dies, and patches of burning ground. */
   shells: { x: number; y: number; to: number; turret: number; left: number }[];
+  /** Tower defense: ground that a mortar shell left quaking. */
+  quakes?: { x: number; y: number; left: number; id: number; perSecond: number }[];
   fires: { x: number; y: number; left: number; by?: { id: number; power: number } }[];
   /** Puddles left by bloaters. */
   goo: { x: number; y: number; left: number }[];

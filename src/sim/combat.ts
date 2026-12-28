@@ -1,8 +1,8 @@
 import { beltAt } from './belts';
-import { FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
+import { QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { missionMix, missionOf } from './missions';
-import { bonus, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
-import { bounty, credit, follow, laneStart, siegeLanes, siegeMix, toGo } from './siege';
+import { chillOf, bonus, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
+import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, toGo } from './siege';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
 import { centre, rng, stamp, type Building, type Enemy, type World } from './world';
@@ -235,6 +235,14 @@ const open = (e: Enemy) => e.hp > 0 && !e.under;
 /** Hurts a creature. Returns how much of the damage was used up. Armour is ignored with `through`. */
 /** Which turret does the harm, and with what. */
 interface Source { id?: number; kind: HarmKind }
+/** How the swarm heart changes what one creature takes. */
+function boon(w: World, e: Enemy): number {
+  const relic = w.siege?.relic;
+  if (relic === 'freeze') return e.chill ? RELIC.brittle : 1;
+  if (relic === 'finish') return e.hp < (e.max ?? e.hp) * RELIC.hurt ? RELIC.finish : RELIC.fresh;
+  if (relic === 'hunter') return BIG.includes(e.type ?? 'crawler') ? RELIC.big : RELIC.small;
+  return 1;
+}
 function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false, by?: Source): number {
   if (by && w.siege?.relic === 'toxic') { by = { id: by.id, kind: 'venom' }; through = true; }
   if (e.hp <= 0 || full <= 0) return 0;
@@ -242,11 +250,12 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
   const damage = Math.max(full * 0.2, full - armour), stopped = full - damage;
   const foe = w.siege && by ? FOES[type] : undefined, suits = !foe ? 1 : foe.weak === by!.kind ? MATCH.weak : foe.resists === by!.kind && !armour ? MATCH.resists : 1;
   const hide = by ? ENEMIES[type].hide : undefined, skin = !hide ? 1 : by!.kind === 'gun' ? hide.bullets : hide.others;
-  const more = skin * (e.mark ? EFFECTS.mark.damage + (e.by?.mark?.power ?? 0) : 1) * suits, dealt = Math.min(e.hp, damage * more);
+  const more = skin * (e.mark ? EFFECTS.mark.damage + (e.by?.mark?.power ?? 0) : 1) * suits * boon(w, e), dealt = Math.min(e.hp, damage * more);
+  if (w.siege && by?.id !== undefined && dealt > 0 && !e.hit?.includes(by.id)) (e.hit ??= []).push(by.id);
   e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
   if (e.hp > 0) return full;
   w.kills++;
-  if (w.siege) { w.siege.cash += bounty(w, type); credit(w, e, by?.id, ev); }
+  if (w.siege) { w.siege.cash += bounty(w, type); credit(w, e, ev); if (type === 'warden') winHeart(w, ev); }
   ev.push({ type: 'killed', id: e.id, enemy: type, x: e.x, y: e.y });
   if (type === 'splitter') {
     for (let k = 0; k < ENEMY.splitsInto; k++) {
@@ -300,6 +309,10 @@ export function stepEffects(w: World, ev: GameEvent[]) {
     const gun = w.siege && w.buildings.find((b) => b.id === s.turret), full = gun ? shotDamage(w, gun) : BUILDINGS.mortar.turret!.damage * bonus(w).damage;
     for (const o of struck) harm(w, o, full, ev, false, { id: s.turret, kind: 'mortar' });
     if (struck[0]) provoke(w, struck[0], s.turret);
+    if (!gun) continue;
+    const near = (w.quakes ??= []).find((q) => Math.hypot(q.x - s.x, q.y - s.y) < QUAKE.reach / 2), quake = { left: secs(QUAKE.seconds), id: gun.id, perSecond: QUAKE.perSecond * ranked(gun, 'power') };
+    if (near) Object.assign(near, quake);
+    else w.quakes.push({ x: s.x, y: s.y, ...quake });
   }
   if (w.shells.length) w.shells = w.shells.filter((s) => s.left > 0);
   for (const f of w.fires) {
@@ -307,6 +320,11 @@ export function stepEffects(w: World, ev: GameEvent[]) {
     for (const e of around(w, f, EFFECTS.flame.groundReach)) ignite(w, e, ev, f.by);
   }
   if (w.fires.length) w.fires = w.fires.filter((f) => f.left > 0);
+  for (const q of w.quakes ?? []) {
+    q.left--;
+    for (const e of around(w, q, QUAKE.reach)) harm(w, e, (q.perSecond * force(w)) / TICKS_PER_SECOND, ev, true, { id: q.id, kind: 'mortar' });
+  }
+  if (w.quakes?.length) w.quakes = w.quakes.filter((q) => q.left > 0);
   for (const g of w.goo) g.left--;
   if (w.goo.length) w.goo = w.goo.filter((g) => g.left > 0);
   const toxic = bonus(w).toxic / TICKS_PER_SECOND;
@@ -315,7 +333,7 @@ export function stepEffects(w: World, ev: GameEvent[]) {
     if (e.under) e.under--;
     if (e.burn) { harm(w, e, EFFECTS.flame.perSecond * toxic * strength(e, 'burn') * force(w), ev, true, { id: e.by?.burn?.id, kind: 'flame' }); e.burn--; }
     if (e.poison) { harm(w, e, EFFECTS.venom.perSecond * toxic * strength(e, 'poison') * force(w), ev, true, { id: e.by?.poison?.id, kind: 'venom' }); e.poison--; }
-    if (e.chill) e.chill--;
+    if (e.chill) { if (!--e.chill && w.siege) e.thaw = secs(COLD.rest); } else if (e.thaw) e.thaw--;
     if (e.mark) e.mark--;
   }
 }
@@ -484,7 +502,7 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   const good = b.good > 0;
   if (good) b.good--;
   b.timer += shotTicks(w, b) / (inGoo(w, b) ? ENEMY.goo.slows : 1) - 1;
-  const more = ranked(b, 'power', t.kind === 'frost' || t.kind === 'beacon' ? RANKS.half : 1) - 1, damage = shotDamage(w, b), by = { id: b.id, kind: t.kind }, mine = { id: b.id, power: more };
+  const more = t.kind === 'frost' ? chillOf(b) : ranked(b, 'power', t.kind === 'beacon' ? RANKS.half : 1) - 1, damage = shotDamage(w, b), by = { id: b.id, kind: t.kind }, mine = { id: b.id, power: more };
   if (t.kind !== 'mortar') provoke(w, target, b.id);
   const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y, enemy: target.id, hp: target.hp, good };
   ev.push(shot);
@@ -526,9 +544,11 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
       break;
     case 'frost':
       for (const e of around(w, c, range)) {
-        blame(w, e, 'chill', mine);
-        e.chill = secs(EFFECTS.chill.seconds);
-        e.burn = 0;
+        if (!w.siege || !(e.chill || e.thaw)) {
+          blame(w, e, 'chill', mine);
+          e.chill = secs(w.siege ? COLD.seconds - (w.siege.relic === 'freeze' ? RELIC.brief : 0) : EFFECTS.chill.seconds);
+          e.burn = 0;
+        }
         harm(w, e, damage, ev, false, by);
       }
       break;

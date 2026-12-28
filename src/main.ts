@@ -79,7 +79,7 @@ function handle(events: GameEvent[]) {
     if (e.type === 'broken') hud.toast(`${BUILDINGS[e.building].name} broke down. Drones have to repair it`);
     if (e.type === 'say') menu.say(e.lines);
     if (e.type === 'ranked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} can be upgraded`);
-    if (e.type === 'heart') hud.toast('You won a swarm heart. Spend it in the shop');
+    if (e.type === 'heart') hud.toast('You got a swarm heart! Press B to spend it in the shop');
     if (e.type === 'leak') { hud.leaked(); if (e.lives) hud.toast('One got through to the Core'); }
     if (e.type === 'won' || e.type === 'lost') {
       menu.ending(world, record(progress, world));
@@ -181,7 +181,7 @@ function start(w: World) {
   setSpeed(1);
   if (w.lost) menu.ending(w, false);
 }
-const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s)
+const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
   : createWorld(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
 function play(s: Slot, w: World) {
   save();
@@ -286,6 +286,7 @@ function frame(now: number) {
   }
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
+  renderer.watched = input.enemy;
   renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area());
   hud.update(world, speed, now / 1000);
   sound.update(speed > 0 && !world.lost && !waits);

@@ -1,5 +1,5 @@
 import { BUILDINGS, SIEGE, TICKS_PER_SECOND, TOWERS, upgradesFor, type BuildingType, type GoodId, type RelicId } from '../src/sim/data';
-import { canBuildTower, canRank, goodPrice, createSiege, groundOf, siegeLanes, siegeMap, type SiegeId } from '../src/sim/siege';
+import { canBuildTower, canRank, goodPrice, createSiege, groundOf, onPad, siegeLanes, siegeMap, type SiegeId } from '../src/sim/siege';
 import { command, step } from '../src/sim/sim';
 import { centre, type World } from '../src/sim/world';
 
@@ -12,8 +12,9 @@ export function spot(w: World, type: BuildingType, near?: BuildingType): { x: nu
   const pts = lanes.map((l) => g.lanes[l].filter((_, i) => i % 8 === 0));
   const held = pts.map((l) => guns.reduce((n, b) => n + b.cost * l.filter((p) => Math.hypot(p.x - b.x, p.y - b.y) <= b.r).length, 0));
   let best: { x: number; y: number } | undefined, most = 0;
-  for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) {
-    if (!g.high[y * w.size + x] || !canBuildTower(w, type, x, y)) continue;
+  for (const p of g.pads) {
+    const { x, y } = onPad(type, p);
+    if (!canBuildTower(w, type, x, y)) continue;
     const c = centre({ type, x, y });
     let score = pts.reduce((n, l, k) => n + l.filter((p) => Math.hypot(p.x - c.x, p.y - c.y) <= range).length / (1 + held[k] / 1500), 0);
     if (near) score *= 1 + w.buildings.filter((b) => b.type === near && Math.hypot(centre(b).x - c.x, centre(b).y - c.y) < 6).length * 0.1;
@@ -24,6 +25,7 @@ export function spot(w: World, type: BuildingType, near?: BuildingType): { x: nu
 
 export function playSiege(id: SiegeId, plan: BuildingType[], { waves = SIEGE.waves, most = 999, sloppy = false, ups = true, relic = undefined as RelicId | undefined, shop = true } = {}) {
   const w = createSiege(id), log: string[] = [];
+  if (relic) w.siege!.offer = [relic];
   let next = 0, seen = 0;
   while (!w.lost && w.cleared < waves && w.tick < 60 * 60 * TICKS_PER_SECOND) {
     if (w.tick % 20 === 0) {
@@ -38,8 +40,7 @@ export function playSiege(id: SiegeId, plan: BuildingType[], { waves = SIEGE.wav
         let at = spot(w, type);
         if (sloppy) {
           // Anywhere on high ground, without thinking.
-          const all: { x: number; y: number }[] = [];
-          for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) if (canBuildTower(w, type, x, y)) all.push({ x, y });
+          const all = groundOf(siegeMap(w)!, w.size).pads.map((p) => onPad(type, p)).filter((p) => canBuildTower(w, type, p.x, p.y));
           at = all[(next * 7919 + 13) % all.length];
         }
         if (at) command(w, { type: 'place', building: type, ...at, drones: [] });

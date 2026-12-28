@@ -217,7 +217,9 @@ export type EnemyType =
   /** Never sent by themselves: what is left of a splitter, and what a brood mother lays. */
   | 'splitling' | 'hatchling'
   /** Only in the harder versions of the story. */
-  | 'ironback';
+  | 'ironback'
+  /** Only in tower defense: the mini boss that carries the swarm heart. */
+  | 'warden';
 
 export interface EnemyDef {
   name: string;
@@ -251,6 +253,7 @@ export const ENEMIES: Record<EnemyType, EnemyDef> = {
   brood: { name: 'Brood mother', text: 'Waits out of reach and lays ten young, then comes in herself.', hp: 200, speed: 1, damage: 8, size: 2, from: 10, worth: 6 },
   splitling: { name: 'Splitling', text: '', hp: 10, speed: 2.8, damage: 2, size: 0.6, worth: 0.3 },
   ironback: { name: 'Ironback', text: 'Bullets bounce off, from turrets and heavy turrets alike. Fire, poison, lightning, shells and lasers all go right through.', hp: 400, speed: 1.5, damage: 12, size: 1.7, worth: 4, hide: { bullets: 0.02, others: 3 } },
+  warden: { name: 'Hive warden', text: 'Carries the swarm heart. Kill it to win the heart.', hp: 700, speed: 1, damage: 20, size: 2.4, worth: 6 },
   hatchling: { name: 'Hatchling', text: '', hp: 12, speed: 2.4, damage: 2, size: 0.6, worth: 0.5 },
 };
 /** The ones that can be sent in waves, in the order they first appear. */
@@ -324,10 +327,10 @@ export const SIEGE = {
 export const TOWERS: Partial<Record<BuildingType, { cost: number; text: string }>> = {
   turret: { cost: 50, text: 'Cheap and quick. Good against ordinary crawlers.' },
   heavy: { cost: 120, text: 'Hits hard from far away. Beetles and brutes shrug off bullets.' },
-  frost: { cost: 90, text: 'Halves the speed of everything around it.' },
+  frost: { cost: 90, text: 'Sends out a pulse that halves the speed of everything around it for a while.' },
   venom: { cost: 90, text: 'Poison ignores armour, and jumps to others when its victim dies.' },
   flame: { cost: 100, text: 'Short reach. Sets the lane on fire. Best right beside a narrow stretch.' },
-  mortar: { cost: 150, text: 'Shells that hurt a whole crowd, best where a lane narrows. Cannot hit anything close.' },
+  mortar: { cost: 150, text: 'Shells that hurt a whole crowd and leave the ground quaking. Best where a lane narrows. Cannot hit anything close.' },
   arc: { cost: 170, text: 'Lightning that jumps along the line. Twice as strong against chilled creatures.' },
   beacon: { cost: 150, text: 'Everything around it takes 50% more damage from all your turrets.' },
   laser: { cost: 320, text: 'Burns through everything in a straight line. Put it where it looks along a lane.' },
@@ -349,15 +352,21 @@ export const FOES: Partial<Record<EnemyType, { weak?: HarmKind; resists?: HarmKi
 };
 export const HARM_NAMES: Record<HarmKind, string> = { gun: 'bullets', mortar: 'shells', flame: 'fire', venom: 'poison', frost: 'cold', arc: 'lightning', laser: 'lasers', beacon: 'marks' };
 
+/** Cryo turrets in tower defense: seconds between pulses, how long each slows, and how long a creature then cannot be slowed again, so that a row of them never stops a lane for good. */
+export const COLD = { every: 6, seconds: 4, rest: 2 };
+
+/** The patch of quaking ground a mortar shell leaves behind in tower defense. It hurts whatever walks over it. */
+export const QUAKE = { seconds: 3, reach: 1.6, perSecond: 4 };
+
 /** Turrets earn a rank with every so many kills, and the player picks what each one improves. */
 export type Upgrade3 = 'power' | 'rate' | 'range';
-/** Each rank takes far more kills than the last, and gives more. Range, cold and marks gain half as much, because they are worth more. */
-export const RANKS = { kills: [10, 40, 100, 250], gain: [0.1, 0.2, 0.3, 0.4], half: 0.5 };
+/** Each rank takes far more kills than the last, and gives more. Range and marks gain half as much, because they are worth more. Cold only gains a little speed taken away, or a lane would stand still. */
+export const RANKS = { kills: [50, 200, 500, 1000], gain: [0.1, 0.2, 0.3, 0.4], half: 0.5, cold: [0.02, 0.03, 0.04, 0.05] };
 /** What can be improved at a turret's next rank, counted from 0. A cryo turret or a beacon gains nothing from working faster. */
 export const upgradesFor = (type: BuildingType, rank = 0): { id: Upgrade3; text: string }[] => {
   const kind = BUILDINGS[type].turret!.kind, full = Math.round((RANKS.gain[rank] ?? 0) * 100), half = Math.round(full * RANKS.half);
   return [
-    { id: 'power' as const, text: kind === 'frost' ? `Slowing +${half}%` : kind === 'beacon' ? `Mark +${half}%` : `Damage +${full}%` },
+    { id: 'power' as const, text: kind === 'frost' ? `Slowing +${Math.round((RANKS.cold[rank] ?? 0) * 100)}%` : kind === 'beacon' ? `Mark +${half}%` : `Damage +${full}%` },
     ...(kind === 'frost' || kind === 'beacon' ? [] : [{ id: 'rate' as const, text: `Fire rate +${full}%` }]),
     { id: 'range' as const, text: `Range +${half}%` },
   ];
@@ -373,14 +382,28 @@ export const GOODS: Record<GoodId, { name: string; text: string; cost: number }>
 };
 export const SHOP = { most: 5, step: 0.1, dearer: 1.5 };
 /** The one big choice, paid for with the swarm heart. Each gives a lot and takes something away. */
-export type RelicId = 'longshot' | 'overdrive' | 'siege' | 'toxic';
-export const RELICS: Record<RelicId, { name: string; gain: string; loss: string }> = {
-  longshot: { name: 'Far sight', gain: 'All turrets reach twice as far', loss: 'They do half the damage' },
-  overdrive: { name: 'Overdrive', gain: 'All turrets fire twice as fast', loss: 'They reach a third less far' },
-  siege: { name: 'Heavy charges', gain: 'Whatever is left of each shot hits three times as hard', loss: 'Every shot first loses 6 damage. Ruins fast little guns, makes big ones monstrous' },
-  toxic: { name: 'Toxic payload', gain: 'All damage becomes poison: it ignores armour and tears up beetles and brood mothers', loss: 'Bloaters shrug it off, and no other weakness counts any more' },
+export type RelicId = 'longshot' | 'overdrive' | 'siege' | 'toxic' | 'bonds' | 'freeze' | 'finish' | 'stand' | 'hunter' | 'march';
+/** What each does, in the numbers the texts below give. */
+export const RELIC = {
+  far: 2, weak: 0.75, fast: 1.75, near: 0.85, less: 3, times: 2.2, toxic: 1.25, pay: 1.6, dear: 1.5, brittle: 1.6, brief: 1,
+  hurt: 0.4, finish: 2, fresh: 0.9, perLife: 0.06, lives: 5, big: 1.6, small: 0.85, march: 0.75, tough: 1.05,
 };
-export const RELIC = { far: 2, weak: 0.5, fast: 2, near: 0.67, less: 6, times: 3 };
+/** How many of them a game offers. */
+export const OFFER = 4;
+export const RELICS: Record<RelicId, { name: string; gain: string; loss: string }> = {
+  longshot: { name: 'Far sight', gain: 'All turrets reach twice as far', loss: 'They do 25% less damage' },
+  overdrive: { name: 'Overdrive', gain: 'All turrets fire 75% faster', loss: 'They reach 15% less far' },
+  siege: { name: 'Heavy charges', gain: 'What is left of each shot does 2.2 times the damage', loss: 'Every shot first loses 3 damage. Bad for fast little guns, great for big ones' },
+  toxic: { name: 'Toxic payload', gain: 'All damage becomes poison: 25% stronger, and it ignores armour', loss: 'Bloaters shrug it off, and no weakness but poison counts' },
+  bonds: { name: 'War bonds', gain: 'Kills pay 60% more', loss: 'Upgrades in the shop cost half as much again' },
+  freeze: { name: 'Brittle ice', gain: 'Slowed creatures take 60% more damage', loss: 'Cryo turrets slow for 1 second less' },
+  finish: { name: 'No survivors', gain: 'Creatures below 40% health take double damage', loss: 'Healthier ones take 10% less' },
+  stand: { name: 'Last stand', gain: 'All damage rises 6% for every life you have lost', loss: 'You lose 5 lives now' },
+  hunter: { name: 'Big game', gain: 'Brutes, beetles, bloaters and brood mothers take 60% more damage', loss: 'Everything smaller takes 15% less' },
+  march: { name: 'Heavy air', gain: 'All creatures walk 25% slower', loss: 'New ones have 5% more health' },
+};
+/** What Big game counts as big. */
+export const BIG: EnemyType[] = ['brute', 'beetle', 'bloater', 'brood'];
 
 // ---- Difficulty of the story ----
 

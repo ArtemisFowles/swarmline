@@ -1,4 +1,4 @@
-import { RANKS, RELIC, SHOP, TOWERS, type Upgrade3, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
+import { COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, TOWERS, type Upgrade3, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
@@ -122,9 +122,9 @@ export function blocked(w: World, u: Upgrade): 'done' | 'tier' | 'earlier' | 'po
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
 export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / bonus(w).craft));
 /** Not always whole: turrets carry the rest over to the next shot. */
-export const shotTicks = (w: World, b: Building) => TICKS_PER_SECOND / (BUILDINGS[b.type].turret!.shotsPerSecond * bonus(w).rate * ranked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
+export const shotTicks = (w: World, b: { type: BuildingType; ups?: Upgrade3[] }) => TICKS_PER_SECOND / ((w.siege && b.type === 'frost' ? 1 / COLD.every : BUILDINGS[b.type].turret!.shotsPerSecond) * bonus(w).rate * ranked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
 /** Tower defense: how much stronger or weaker the shop makes all damage. */
-export const force = (w: World) => (w.siege ? (1 + SHOP.step * w.siege.goods.damage) * (w.siege.relic === 'longshot' ? RELIC.weak : 1) : 1);
+export const force = (w: World) => (w.siege ? (1 + SHOP.step * w.siege.goods.damage) * (({ longshot: RELIC.weak, toxic: RELIC.toxic, stand: 1 + RELIC.perLife * (SIEGE.lives - w.siege.lives) } as Partial<Record<RelicId, number>>)[w.siege.relic!] ?? 1) : 1);
 /** The damage of one shot. */
 export function shotDamage(w: World, b: { type: BuildingType; ups?: Upgrade3[] }): number {
   const full = BUILDINGS[b.type].turret!.damage * bonus(w).damage * ranked(b, 'power') * force(w);
@@ -132,6 +132,8 @@ export function shotDamage(w: World, b: { type: BuildingType; ups?: Upgrade3[] }
 }
 /** How often an improvement was picked for a turret. */
 export const ranked = (b: { ups?: Upgrade3[] }, what: Upgrade3, share = 1) => (b.ups ?? []).reduce((n, u, k) => (u === what ? n * (1 + RANKS.gain[k] * share) : n), 1);
+/** The share of its speed that a cryo turret takes from a creature in tower defense. */
+export const chillOf = (b: { ups?: Upgrade3[] }) => 1 - EFFECTS.chill.pace + (b.ups ?? []).reduce((n, u, k) => n + (u === 'power' ? RANKS.cold[k] : 0), 0);
 export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * bonus(w).shots);
 export const reach = (w: World, b: { type: BuildingType; ups?: Upgrade3[] }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * ranked(b, 'range', RANKS.half)
   * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);

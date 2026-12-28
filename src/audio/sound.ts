@@ -30,7 +30,7 @@ const LOOPS: SoundName[] = ['droneLoop', 'smeltLoop', 'pressLoop', 'labLoop', 'd
 
 /** How much each call matters, the seconds before it is repeated, and what plays instead when it cannot be spoken. */
 const CALL: Record<Call, [matters: number, rest: number, instead?: SoundName]> = {
-  core: [5, 15], warn: [4, 4, 'warn'], broken: [4, 5], turretLost: [3, 10], attack: [3, 25], lost: [2, 10], empty: [2, 25], cleared: [2, 4, 'goal'],
+  core: [5, 15], warn: [4, 4, 'warn'], broken: [4, 5], turretLost: [3, 10], attack: [3, 25], lost: [2, 10], empty: [2, 25],
   belt: [1, 20], drone: [1, 3, 'drone'], upgrade: [1, 1, 'goal'], limit: [1, 8], ore: [0, 25],
 };
 
@@ -172,9 +172,8 @@ export class Sound {
   }
 
   /** Forgets the old world, so that loading another one makes no noise. */
-  private cleared = 0;
   private studied = 0;
-  reset() { this.stopCall(); this.next = undefined; this.said.clear(); this.cleared = this.world().cleared; this.studied = this.world().research.length; this.health.clear(); this.warned = this.world().wave + (this.world().nextWave - this.world().tick < 200 ? 1 : 0); }
+  reset() { this.stopCall(); this.next = undefined; this.said.clear(); this.studied = this.world().research.length; this.health.clear(); this.warned = this.world().wave + (this.world().nextWave - this.world().tick < 200 ? 1 : 0); }
 
   /** Once per picture. `running`: whether time is passing in the game. */
   update(running: boolean) {
@@ -188,8 +187,6 @@ export class Sound {
         this.health.set(b.id, b.hp);
       }
       if (w.nextWave - w.tick < 200 && this.warned <= w.wave && !w.lost) { this.warned = w.wave + 1; this.call('warn'); }
-      if (w.cleared > this.cleared && w.finishedTick === null) this.call('cleared');
-      this.cleared = w.cleared;
       if (w.enemies.length && w.buildings.some((b) => BUILDINGS[b.type].turret && b.done && !b.ammo && w.enemies.some((e) => Math.hypot(e.x - b.x, e.y - b.y) < 12))) this.call('empty');
     }
     // Upgrades are bought on a screen that stops the game, so they are called out once it is closed.

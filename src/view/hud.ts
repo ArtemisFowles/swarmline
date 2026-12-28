@@ -2,8 +2,8 @@ import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, upgradesFor, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
-import { canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
+import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre } from '../sim/sim';
@@ -21,21 +21,19 @@ const STATUS: Record<DroneStatus, string> = {
   ferrying: 'ferrying', supplying: 'bringing supplies', 'standing-by': 'standing by, nothing needed', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore', repairing: 'repairing', hauling: 'carrying',
 };
 
-/** Which creatures a turret is good and bad against in tower defense. */
-const suits = (type: BuildingType) => {
-  const kind = BUILDINGS[type].turret!.kind, list = (k: 'weak' | 'resists') => ENEMY_TYPES.filter((t) => FOES[t]?.[k] === kind).map((t) => `${ENEMIES[t].name.toLowerCase()}s`).join(' and '), good = list('weak'), bad = list('resists');
-  return [good && `Strong against ${good}.`, bad && `Weak against ${bad}.`].filter(Boolean).join(' ');
-};
 /** A wave in words. In tower defense, with what each creature fears. */
 const inWords = (w: World, wave: number) => waveMix(w, wave).map((m) => {
   const foe = w.siege && FOES[m.type];
-  return `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}${foe && foe.weak ? `: weak to ${HARM_NAMES[foe.weak]}${foe.resists ? `, ${m.count === 1 ? 'resists' : 'resist'} ${HARM_NAMES[foe.resists]}` : ''}` : ''}`;
+  const health = w.siege ? ` (${Math.round(ENEMIES[m.type].hp * SIEGE.tough(wave, siegeMap(w)!.growth))} health)` : '';
+  if (m.type === 'warden') return `1 hive warden${health}: kill it for the swarm heart`;
+  return `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}${health}${foe && foe.weak ? `: weak to ${HARM_NAMES[foe.weak]}${foe.resists ? `, ${m.count === 1 ? 'resists' : 'resist'} ${HARM_NAMES[foe.resists]}` : ''}` : ''}`;
 }).join(w.siege ? '\n' : ', ');
 
 const KEYS = {
   siege: [
-    ['1 to 9', 'Pick a turret, then click on high ground to place it. Hold Shift to place several'],
-    ['Click a turret', 'See its reach and kills, pick an upgrade once it has earned one, or sell it'],
+    ['1 to 9', 'Pick a turret, then click a pad on high ground to place it. Hold Shift to place several'],
+    ['Click a creature', 'See its health, what it is weak to and what it resists'],
+    ['Click a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it'],
     ['Middle-click a turret', 'Build another one like it'],
     ['Delete', 'Sell the selected turret'],
     ['X', 'Sell tool: click a turret, or drag over several'],
@@ -48,8 +46,9 @@ const KEYS = {
     ['Esc', 'Cancel'],
   ],
   siegeTouch: [
-    ['Place a turret', 'Pick it below, tap high ground, then press Place here'],
-    ['Tap a turret', 'See its reach and kills, pick an upgrade once it has earned one, or sell it'],
+    ['Place a turret', 'Pick it below, tap a pad on high ground, then press Place here'],
+    ['Tap a creature', 'See its health, what it is weak to and what it resists'],
+    ['Tap a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it'],
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
   ],
@@ -216,6 +215,32 @@ export class Hud {
     if (!dialog.open) dialog.showModal();
   }
 
+  /** The figures of the turret that is selected or in hand, and what each upgrade on offer would make of them. */
+  private facts(w: World, b: { type: BuildingType; ups?: Upgrade3[] } | undefined, ups: Upgrade3[]) {
+    const box = $('facts'), foe = b ? undefined : w.enemies.find((e) => e.id === this.input.enemy), on = !!foe || (!!w.siege && !!b && !!TOWERS[b.type]);
+    document.body.classList.toggle('told', on);
+    if (box.hidden === on) box.hidden = !on;
+    if (!on) { this.factKey = ''; return; }
+    const now = foe ? foeFacts(w, foe) : factsOf(w, b!), then = foe ? [] : ups.map((u) => factsOf(w, { type: b!.type, ups: [...(b!.ups ?? []), u] }));
+    // The total changes with more than one of the choices, so it only shows what it is now.
+    const rows = now.map((f, k) => [f.name, f.value, f.name === 'Total' ? '' : then.map((t) => t[k].value).find((v) => v !== f.value) ?? '']);
+    const name = foe ? ENEMIES[foe.type ?? 'crawler'].name : BUILDINGS[b!.type].name, key = JSON.stringify([name, rows]);
+    if (key !== this.factKey) {
+      this.factKey = key;
+      text('f-name', name);
+      $('f-list').replaceChildren(...rows.flatMap(([name, value, next]) => {
+        const dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = name;
+        dd.textContent = value;
+        if (next) { const i = document.createElement('i'); i.textContent = `Upgrade: ${next}`; dd.append(i); }
+        return [dt, dd];
+      }));
+    }
+    const top = `${Math.round($('goal').getBoundingClientRect().bottom + 8)}px`;
+    if (box.style.top !== top) box.style.top = top;
+  }
+  private factKey = '';
+
   /** Draws the shop of tower defense. The game runs on behind it, so buttons are changed in place: a new one would lose a click under way. */
   shop(w: World, buy: (g: GoodId) => void, take: (r: RelicId) => void) {
     const s = w.siege!, card = (id: string, name: string, lines: [string, string][], foot: string, off: boolean, go: () => void) => {
@@ -245,10 +270,12 @@ export class Hud {
       const have = s.goods[g], cost = goodPrice(w, g), full = have >= SHOP.most;
       return card(`good-${g}`, GOODS[g].name, [['', GOODS[g].text]], full ? `Bought ${have} of ${SHOP.most}` : `${cost} credits${cost > s.cash ? `, ${Math.ceil(cost - s.cash)} short` : ''}. Bought ${have} of ${SHOP.most}`, full || cost > s.cash, () => buy(g));
     }));
-    text('relic-title', s.relic ? 'Bought with the swarm heart' : 'Swarm heart: pick one');
-    text('relic-text', s.relic ? '' : s.hearts ? 'You have one swarm heart, and there will not be another. Choose what suits your turrets. This cannot be undone.' : `Beat wave ${SIEGE.heartAfter} to win a swarm heart. It buys one of these, and only one.`);
-    fill('relics', (Object.keys(RELICS) as RelicId[]).filter((r) => !s.relic || s.relic === r).map((r) =>
-      card(`relic-${r}`, RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : 'One swarm heart', !!s.relic || !s.hearts, () => take(r))));
+    text('shop-heart', s.relic ? 'Swarm heart used' : s.hearts ? '1 swarm heart' : 'No swarm heart yet');
+    $('shop-heart').classList.toggle('has', s.hearts > 0);
+    text('relic-title', s.relic ? 'Bought with your swarm heart' : s.hearts ? 'You have a swarm heart: pick one' : 'You don’t have a swarm heart yet');
+    text('relic-text', s.relic ? '' : s.hearts ? 'It buys one of these, and there will not be another. This cannot be undone.' : w.wave < SIEGE.heartAfter ? `Kill the hive warden that comes with wave ${SIEGE.heartAfter} to win one. It buys one of these four, which differ from game to game.` : 'Kill the hive warden to win it. If it gets through, it comes back with the next wave.');
+    fill('relics', offered(w).filter((r) => !s.relic || s.relic === r).map((r) =>
+      card(`relic-${r}`, RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : s.hearts ? 'Take this one' : 'Costs one swarm heart', !!s.relic || !s.hearts, () => take(r))));
     const d = $<HTMLDialogElement>('shop');
     if (!d.open) d.showModal();
   }
@@ -444,6 +471,7 @@ export class Hud {
     text('demolish', w.siege && b && TOWERS[b.type] ? `Sell for ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
     for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}`, u.text); }
+    this.facts(w, ghost ?? (tool ? undefined : b), ups.map((u) => u.id));
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
       const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
@@ -465,11 +493,11 @@ export class Hud {
     } else if (ghost && w.siege) {
       const t = TOWERS[ghost.type]!, short = Math.ceil(t.cost - w.siege.cash);
       text('p-title', BUILDINGS[ghost.type].name);
-      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? `${t.text} ${suits(ghost.type)}` : 'Turrets stand on high ground, the raised areas beside the lanes.');
+      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? t.text : 'Turrets stand on the round pads on high ground. Each pad holds one.');
     } else if (b && w.siege && TOWERS[b.type]) {
       const next = nextRank(b), n = b.kills ?? 0, rank = b.ups?.length ?? 0;
       text('p-title', `${BUILDINGS[b.type].name}${rank ? ` ${'★'.repeat(rank)}` : ''}`);
-      text('p-text', `${n} ${n === 1 ? 'kill' : 'kills'}${BUILDINGS[b.type].turret!.kind === 'frost' || BUILDINGS[b.type].turret!.kind === 'beacon' ? ' helped' : ''}. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${suits(b.type)}` : `Fully upgraded. ${suits(b.type)}`}`);
+      text('p-text', `${n} ${n === 1 ? 'kill' : 'kills'}, assists included. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${TOWERS[b.type]!.text}` : `Fully upgraded. ${TOWERS[b.type]!.text}`}`);
     } else if (b && w.siege) {
       text('p-title', BUILDINGS[b.type].name);
       text('p-text', TOWERS[b.type]?.text ?? `Keep them away from it. ${w.siege.lives} lives left.`);

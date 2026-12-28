@@ -177,3 +177,10 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #m-hard{align-items:center;gap:8px 14px!important;margin-bottom:12px}#m-hard p,#brief-goals .hards+p{margin:0;font-size:15px}#brief-goals .hards{justify-self:start}#brief-goals h2:not(:first-child){margin-top:8px}
 #shop-lives{color:var(--red);font-size:19px}#shop::backdrop{background:#1a0d1f66}
 #shop header *{white-space:nowrap}@media(max-width:560px){#shop header{gap:10px}#shop h1{font-size:24px}#shop-cash,#shop-lives{font-size:15px}#shop-close{padding:6px 10px}}
+/* The figures of a turret, under the wave box. */
+#facts{position:fixed;left:12px;width:270px;padding:10px 14px 12px;background:var(--panel);border-radius:8px;pointer-events:none}#facts[hidden]{display:none}
+#f-name{font-size:17px}#f-list{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px;margin:6px 0 0;font-size:15px;line-height:1.25}#f-list dt{color:var(--soft)}#f-list dd{margin:0}#f-list i{display:block;font-style:normal;color:var(--hot)}
+.told #g-hint{display:none}
+@media(max-width:820px){#facts{left:8px;width:min(240px,calc(100vw - 128px));padding:6px 10px 8px}#f-list{font-size:13px;gap:1px 8px}#f-name{font-size:15px}.told #goal>:not(#wave){display:none}}
+#shop-heart{padding:3px 10px;border-radius:6px;background:var(--raised);font-size:15px}#shop-heart.has{background:var(--hot);color:#2a1730}@media(max-width:560px){#shop header{flex-wrap:wrap}#shop-heart{order:1}}
+#facts{z-index:3}

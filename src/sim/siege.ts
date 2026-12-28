@@ -1,6 +1,6 @@
 import { makeEnemy, stepEffects, stepTurret } from './combat';
-import { GOODS, SHOP, BUILDINGS, ENEMIES, ENEMY, EFFECTS, RANKS, SIEGE, TICKS_PER_SECOND, TOWERS, upgradesFor, type BuildingType, type EnemyType, type GoodId } from './data';
-import { maxShots } from './research';
+import { HARM_NAMES, QUAKE, TOWER_TYPES, OFFER, RELIC, RELICS, type RelicId, COLD, FOES, MATCH, type Upgrade3, GOODS, SHOP, BUILDINGS, ENEMIES, ENEMY, EFFECTS, RANKS, SIEGE, TICKS_PER_SECOND, TOWERS, upgradesFor, type BuildingType, type EnemyType, type GoodId } from './data';
+import { chillOf, force, maxShots, ranked, reach, shotDamage, shotTicks } from './research';
 import type { Command, GameEvent } from './sim';
 import { bareWorld, blob, centre, makeBuilding, rng, type Building, type Enemy, type ModeId, type World } from './world';
 
@@ -74,7 +74,7 @@ export function squeeze(m: SiegeMap, x: number, y: number): number {
   return k;
 }
 const STEP = 0.25;
-interface Ground { lanes: Point[][]; high: Uint8Array }
+interface Ground { lanes: Point[][]; high: Uint8Array; pads: Point[] }
 const grounds = new Map<string, Ground>();
 
 /** A lane as closely spaced points, with its corners rounded. */
@@ -100,6 +100,22 @@ function path(corners: [number, number][]): Point[] {
   return out;
 }
 
+/** How wide a pad is, in tiles. Each holds one turret, whatever its size. */
+export const PAD = 3;
+/** The middles of the pads on one block: one in each corner, and a fifth between them if it fits. */
+function padsOn([x0, y0, w, h]: [number, number, number, number], high: (x: number, y: number) => boolean): Point[] {
+  // The part of the block that is left after making way for the lanes.
+  const share = (n: number, at: (k: number) => boolean) => Array.from({ length: n }, (_, k) => at(k)).filter(Boolean).length / n;
+  const rows = Array.from({ length: h }, (_, k) => y0 + k).filter((y) => share(w, (k) => high(x0 + k, y)) >= 0.6);
+  const cols = Array.from({ length: w }, (_, k) => x0 + k).filter((x) => share(h, (k) => high(x, y0 + k)) >= 0.6);
+  if (!rows.length || !cols.length) return [];
+  const ends = (a: number, z: number) => { const gap = Math.min(0.5, (z - a) / 2 - PAD), half = PAD / 2; return gap < 0 ? [(a + z) / 2] : [a + half + gap, z - half - gap]; };
+  const xs = ends(cols[0], cols[cols.length - 1] + 1), ys = ends(rows[0], rows[rows.length - 1] + 1), out = ys.flatMap((y) => xs.map((x) => ({ x, y })));
+  const mid = { x: (xs[0] + xs[xs.length - 1]) / 2, y: (ys[0] + ys[ys.length - 1]) / 2 };
+  if (out.length > 1 && out.every((p) => Math.max(Math.abs(p.x - mid.x), Math.abs(p.y - mid.y)) >= PAD)) out.push(mid);
+  return out.filter((p) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dy]) => high(Math.floor(p.x + dx * 1.2), Math.floor(p.y + dy * 1.2))));
+}
+
 export function groundOf(m: SiegeMap, size: number): Ground {
   const known = grounds.get(m.id);
   if (known) return known;
@@ -110,7 +126,7 @@ export function groundOf(m: SiegeMap, size: number): Ground {
     if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1 || Math.hypot(x + 0.5 - m.core.x, y + 0.5 - m.core.y) < 4) continue;
     if (lanes.every((l) => l.every((p) => Math.hypot(p.x - x - 0.5, p.y - y - 0.5) >= LANE.apart))) high[y * size + x] = 1;
   }
-  const g = { lanes, high };
+  const g = { lanes, high, pads: m.high.flatMap((b) => padsOn(b, (x, y) => !!high[y * size + x])).filter((p, k, all) => all.slice(0, k).every((o) => Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y)) >= PAD)) };
   grounds.set(m.id, g);
   return g;
 }
@@ -130,7 +146,7 @@ function stand(w: World, e: Enemy) {
 export const toGo = (w: World, e: Enemy) => laneLength(w, e.lane ?? 0) - (e.gone ?? 0);
 
 function join(w: World, e: Enemy, lane: number, gone: number, side: number, tough: number) {
-  e.max = e.hp = Math.round(ENEMIES[e.type ?? 'crawler'].hp * tough);
+  e.max = e.hp = Math.round(ENEMIES[e.type ?? 'crawler'].hp * tough * (w.siege!.relic === 'march' ? RELIC.tough : 1));
   e.lane = lane;
   e.gone = Math.max(0, gone);
   e.side = Math.max(-LANE.spread, Math.min(LANE.spread, side));
@@ -142,10 +158,19 @@ export function follow(w: World, young: Enemy, parent: Enemy, k: number) {
   young.wave = parent.wave;
 }
 
-export function createSiege(id: SiegeId): World {
+/** The first four, for games from before there were more to draw from. */
+const FIRST: RelicId[] = ['longshot', 'overdrive', 'siege', 'toxic'];
+export const offered = (w: World): RelicId[] => w.siege!.offer ?? FIRST;
+function offerOf(luck: number): RelicId[] {
+  if (!luck) return FIRST;
+  const pool = Object.keys(RELICS) as RelicId[], rand = rng(luck);
+  return Array.from({ length: OFFER }, () => pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+}
+/** `luck`: which of the big changes this game offers. */
+export function createSiege(id: SiegeId, luck = 0): World {
   const m = byId.get(id)!, seed = 4100 + SIEGE_MAPS.indexOf(m) * 37, w = bareWorld(seed, Math.round(m.core.x - 1.5), Math.round(m.core.y - 1.5)), n = w.size;
   w.mode = id;
-  w.siege = { cash: SIEGE.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [] };
+  w.siege = { cash: SIEGE.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: true, offer: offerOf(luck) };
   w.nextWave = SIEGE.firstSeconds * TICKS_PER_SECOND;
   w.buildings[0].ore.blue = 0;
   // Loose rocks lie about wherever there is neither a lane nor high ground.
@@ -179,6 +204,9 @@ export function siegeMix(w: World, wave: number): { type: EnemyType; count: numb
     left -= count * ENEMIES[type].worth;
     return { type, count };
   });
+  // The warden brings the heart. If it gets through, it comes again with the next wave until it is killed.
+  const s = w.siege!, about = w.enemies.some((e) => e.type === 'warden') || s.queue.some((q) => q.type === 'warden');
+  if (wave >= SIEGE.heartAfter && !s.given && !about) mix.push({ type: 'warden', count: 1 });
   return [{ type: 'crawler', count: Math.max(3, Math.round(left)) }, ...mix];
 }
 /** The lanes a wave comes down. They take turns until all are in use. */
@@ -196,18 +224,38 @@ function launch(w: World, ev: GameEvent[]) {
   const apart = Math.max(3, Math.min(18, (15 * TICKS_PER_SECOND) / all.length));
   all.forEach(({ type }, k) => w.siege!.queue.push({ type, wave, lane: lanes[k % lanes.length], at: w.tick + Math.round(k * apart), side: (rand() * 2 - 1) * LANE.spread }));
   ev.push({ type: 'wave', wave });
+  if (all.some((a) => a.type === 'warden')) ev.push({ type: 'notice', text: 'The hive warden is coming. Kill it to win the swarm heart' });
 }
 
 // ---- Rules ----
 
+const pads = (w: World) => groundOf(siegeMap(w)!, w.size).pads;
+const same = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) < 0.1;
+/** Where a turret goes to stand in the middle of a pad. */
+export const onPad = (type: BuildingType, p: Point): Point => ({ x: p.x - BUILDINGS[type].w / 2, y: p.y - BUILDINGS[type].h / 2 });
+/** The pad closest to a point, if one is near. */
+export function padNear(w: World, x: number, y: number, within = PAD): Point | undefined {
+  const far = (p: Point) => Math.hypot(p.x - x, p.y - y);
+  return pads(w).filter((p) => far(p) <= within).sort((a, b) => far(a) - far(b))[0];
+}
+/** Whether a turret, together with its pad, covers a point. */
+export const covers = (b: Building, x: number, y: number) => { const c = centre(b); return Math.abs(c.x - x) <= PAD / 2 && Math.abs(c.y - y) <= PAD / 2; };
 export const canBuildTower = (w: World, type: BuildingType, x: number, y: number) => {
-  const d = BUILDINGS[type];
-  if (!TOWERS[type] || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
-  for (let ty = y; ty < y + d.h; ty++) for (let tx = x; tx < x + d.w; tx++) if (!isHigh(w, ty * w.size + tx)) return false;
-  return !w.buildings.some((b) => { const o = BUILDINGS[b.type]; return x < b.x + o.w && b.x < x + d.w && y < b.y + o.h && b.y < y + d.h; });
+  if (!TOWERS[type]) return false;
+  const c = centre({ type, x, y });
+  return pads(w).some((p) => same(p, c)) && !w.buildings.some((b) => same(centre(b), c));
 };
+/** Games saved before there were pads: turrets that stand anywhere else are bought back at their full price. */
+function clearPads(w: World, ev: GameEvent[]) {
+  const s = w.siege!, stray = w.buildings.filter((b) => TOWERS[b.type] && !pads(w).some((p) => same(p, centre(b))));
+  s.pads = true;
+  if (!stray.length) return;
+  for (const b of stray) s.cash += TOWERS[b.type]!.cost;
+  w.buildings = w.buildings.filter((b) => !stray.includes(b));
+  ev.push({ type: 'notice', text: 'Turrets now stand on pads. Yours were bought back at full price' });
+}
 export const sellPrice = (type: BuildingType) => Math.floor((TOWERS[type]?.cost ?? 0) * SIEGE.refund);
-export const goodPrice = (w: World, g: GoodId) => Math.round((GOODS[g].cost * SHOP.dearer ** w.siege!.goods[g]) / 10) * 10;
+export const goodPrice = (w: World, g: GoodId) => Math.round((GOODS[g].cost * SHOP.dearer ** w.siege!.goods[g] * (w.siege!.relic === 'bonds' ? RELIC.dear : 1)) / 10) * 10;
 /** What calling the next wave now would pay. */
 export const earlyPay = (w: World) => Math.floor(Math.max(0, w.nextWave - w.tick) / TICKS_PER_SECOND) * SIEGE.early;
 
@@ -224,7 +272,7 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
   if (w.lost) return ev;
   if (c.type === 'place') {
     const cost = TOWERS[c.building]?.cost ?? Infinity;
-    if (!canBuildTower(w, c.building, c.x, c.y)) notice('Turrets need free high ground');
+    if (!canBuildTower(w, c.building, c.x, c.y)) notice('Turrets need a free pad');
     else if (cost > s.cash) notice(`You need ${Math.ceil(cost - s.cash)} more credits`);
     else {
       const b = makeBuilding(w.nextId++, c.building, c.x, c.y);
@@ -244,9 +292,14 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
     if (cost > s.cash) notice(`You need ${Math.ceil(cost - s.cash)} more credits`);
     else { s.cash -= cost; s.goods[c.good]++; }
   }
-  if (c.type === 'relic' && s.hearts > 0 && !s.relic) { s.hearts--; s.relic = c.relic; }
+  if (c.type === 'relic' && s.hearts > 0 && !s.relic && offered(w).includes(c.relic)) {
+    s.hearts--;
+    s.relic = c.relic;
+    if (c.relic === 'stand') s.lives = Math.max(1, s.lives - RELIC.lives);
+    ev.push({ type: 'notice', text: `${RELICS[c.relic].name} is now in use` });
+  }
   if (c.type === 'demolish') sell([c.id]);
-  if (c.type === 'remove-area') sell(w.buildings.filter((b) => { const d = BUILDINGS[b.type]; return b.x <= c.x1 && b.x + d.w > c.x0 && b.y <= c.y1 && b.y + d.h > c.y0; }).map((b) => b.id));
+  if (c.type === 'remove-area') sell(w.buildings.filter((b) => { const m = centre(b), r = PAD / 2; return m.x - r < c.x1 + 1 && m.x + r > c.x0 && m.y - r < c.y1 + 1 && m.y + r > c.y0; }).map((b) => b.id));
   if (c.type === 'call-wave') { s.cash += earlyPay(w); w.nextWave = w.tick; }
   return ev;
 }
@@ -254,9 +307,17 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
 /** The kills a turret needs for its next rank, or undefined at the top. */
 export const nextRank = (b: Building): number | undefined => RANKS.kills[b.ups?.length ?? 0];
 export const canRank = (b: Building) => !!TOWERS[b.type] && (b.kills ?? 0) >= (nextRank(b) ?? Infinity);
-/** Counts a kill for the turret that made it, and for those that had chilled or marked the creature. */
-export function credit(w: World, e: Enemy, id: number | undefined, ev: GameEvent[]) {
-  const ids = new Set([id, e.chill ? e.by?.chill?.id : undefined, e.mark ? e.by?.mark?.id : undefined]);
+/** The swarm heart, taken from the warden. */
+export function winHeart(w: World, ev: GameEvent[]) {
+  const s = w.siege!;
+  if (s.given) return;
+  s.given = true;
+  s.hearts = 1;
+  ev.push({ type: 'heart' });
+}
+/** Counts a kill for every turret that had a part in it, so that one strong turret does not keep all the others from ranking up. */
+export function credit(w: World, e: Enemy, ev: GameEvent[]) {
+  const ids = new Set([...(e.hit ?? []), e.chill ? e.by?.chill?.id : undefined, e.mark ? e.by?.mark?.id : undefined]);
   for (const b of w.buildings) {
     if (!ids.has(b.id)) continue;
     b.kills = (b.kills ?? 0) + 1;
@@ -265,10 +326,13 @@ export function credit(w: World, e: Enemy, id: number | undefined, ev: GameEvent
 }
 
 /** What a kill pays. Young ones pay little, so that broods and splitters are no gold mine. */
-export const bounty = (w: World, type: EnemyType) => Math.max(1, ENEMIES[type].worth * SIEGE.kill * (1 + SHOP.step * w.siege!.goods.bounty));
+export const bounty = (w: World, type: EnemyType) => Math.max(1, ENEMIES[type].worth * SIEGE.kill * (1 + SHOP.step * w.siege!.goods.bounty) * (w.siege!.relic === 'bonds' ? RELIC.pay : 1));
 
 export function stepSiege(w: World, ev: GameEvent[]) {
   const s = w.siege!;
+  if (!s.pads) clearPads(w, ev);
+  // Games from before the warden may have had their heart already.
+  if (s.hearts || s.relic) s.given = true;
   if (w.tick >= w.nextWave) launch(w, ev);
   if (s.queue.length) {
     for (const q of s.queue) if (q.at <= w.tick) {
@@ -278,13 +342,17 @@ export function stepSiege(w: World, ev: GameEvent[]) {
     }
     s.queue = s.queue.filter((q) => q.at > w.tick);
   }
-  for (const b of w.buildings) if (BUILDINGS[b.type].turret) { b.ammo = maxShots(w, b); stepTurret(w, b, ev); }
+  for (const b of w.buildings) if (BUILDINGS[b.type].turret) { b.ammo = maxShots(w, b);
+    stepTurret(w, b, ev);
+    // With enough upgrades a turret is owed more than one shot in a tick.
+    for (let was = 0; b.timer < 0 && b.timer !== was;) { was = b.timer; stepTurret(w, b, ev); if (b.timer !== was) b.timer++; }
+  }
   stepEffects(w, ev);
   w.enemies = w.enemies.filter((e) => e.hp > 0);
   for (const e of [...w.enemies]) {
-    const def = ENEMIES[e.type ?? 'crawler'], pace = e.chill ? EFFECTS.chill.pace / (1 + (e.by?.chill?.power ?? 0)) : 1;
+    const def = ENEMIES[e.type ?? 'crawler'], pace = e.chill ? 1 - (e.by?.chill?.power || 1 - EFFECTS.chill.pace) : 1;
     const tight = squeeze(siegeMap(w)!, e.x, e.y) < 0.99 ? CHOKE.pace : 1;
-    e.gone! += (def.speed * pace * tight) / TICKS_PER_SECOND;
+    e.gone! += (def.speed * pace * tight * (w.siege!.relic === 'march' ? RELIC.march : 1)) / TICKS_PER_SECOND;
     if (e.type === 'brood' && (e.count ?? 0) < ENEMY.brood.young && (e.timer += pace) >= ENEMY.brood.everySeconds * TICKS_PER_SECOND) {
       e.timer = 0;
       e.count = (e.count ?? 0) + 1;
@@ -301,8 +369,63 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   w.enemies = w.enemies.filter((e) => e.hp > 0);
   // A wave is beaten once none of it is left, on the lane or still to come.
   const oldest = Math.min(w.wave + 1, ...w.enemies.map((e) => e.wave ?? Infinity), ...s.queue.map((q) => q.wave));
-  while (w.cleared < oldest - 1) {
-    s.cash += SIEGE.beaten(++w.cleared);
-    if (w.cleared === SIEGE.heartAfter) { s.hearts++; ev.push({ type: 'heart' }); }
+  while (w.cleared < oldest - 1) s.cash += SIEGE.beaten(++w.cleared);
+}
+
+// ---- What a turret does, in numbers ----
+
+export interface Fact { name: string; value: string }
+const short = (n: number) => String(n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+const plural = (n: number, what: string) => `${short(n)} ${what}${short(n) === '1' ? '' : 's'}`;
+/** Everything worth knowing about a turret as it is now, with its ranks and whatever the shop added. */
+export function factsOf(w: World, b: { type: BuildingType; ups?: Upgrade3[] }): Fact[] {
+  const kind = BUILDINGS[b.type].turret!.kind, damage = shotDamage(w, b), rate = TICKS_PER_SECOND / shotTicks(w, b), more = ranked(b, 'power') * force(w), E = EFFECTS;
+  const facts: Fact[] = [], add = (name: string, value: string) => { facts.push({ name, value }); };
+  const burn = E.flame.perSecond * more, poison = E.venom.perSecond * more;
+  if (kind === 'frost') {
+    add('Slows by', `${Math.round(chillOf(b) * 100)}% for ${plural(COLD.seconds - (w.siege?.relic === 'freeze' ? RELIC.brief : 0), 'second')}`);
+    add('Pulses', `every ${plural(1 / rate, 'second')}`);
+    add('Then', `${plural(COLD.rest, 'second')} before it can be slowed again`);
+  } else if (kind === 'beacon') {
+    add('Marked take', `${Math.round((E.mark.damage + ranked(b, 'power', RANKS.half) - 2) * 100)}% more damage`);
+    add('Mark lasts', plural(E.mark.seconds, 'second'));
+  } else {
+    add('Damage', `${short(damage)} a ${kind === 'mortar' ? 'shell' : kind === 'arc' ? 'bolt' : 'hit'}`);
+    add('Fire rate', `${short(rate)} a second`);
+    if (kind === 'flame') add('Burning', `${short(burn)} a second for ${plural(E.flame.seconds, 'second')}`);
+    if (kind === 'venom') add('Poison', `${short(poison)} a second for ${plural(E.venom.seconds, 'second')}`);
+    add('Total', `${short(damage * rate + (kind === 'flame' ? burn : kind === 'venom' ? poison : 0))} a second${kind === 'gun' ? '' : ' to each'}`);
+    if (kind === 'mortar') add('Earthquake', `${short(QUAKE.perSecond * more)} a second for ${plural(QUAKE.seconds, 'second')}`);
+    if (kind === 'mortar') add('Hits', `all within ${plural(E.mortar.blast, 'tile')}`);
+    if (kind === 'venom') add('Hits', `all within ${plural(E.venom.splash, 'tile')}`);
+    if (kind === 'flame') add('Hits', 'all in front of it');
+    if (kind === 'laser') add('Hits', 'all in a line');
+    if (kind === 'arc') { add('Hits', `${E.arc.jumps + 1} in a row, ${Math.round((1 - E.arc.keeps) * 100)}% less each`); add('If slowed', `${E.arc.chilled} times the damage`); }
   }
+  add('Range', plural(reach(w, b), 'tile'));
+  // With this heart everything counts as poison.
+  const counts = w.siege?.relic === 'toxic' && kind !== 'frost' && kind !== 'beacon' ? 'venom' : kind, foes = (k: 'weak' | 'resists') => (Object.keys(FOES) as EnemyType[]).filter((t) => FOES[t]![k] === counts).map((t) => `${ENEMIES[t].name.toLowerCase()}s`).join(', ');
+  if (foes('weak')) add('Strong', `${foes('weak')}: ${MATCH.weak} times`);
+  if (foes('resists')) add('Weak', `${foes('resists')}: only ${Math.round(MATCH.resists * 100)}%`);
+  return facts;
+}
+
+/** The turrets that do each kind of harm. */
+const makers = (kind: string) => TOWER_TYPES.filter((t) => BUILDINGS[t].turret!.kind === kind).map((t) => BUILDINGS[t].name.toLowerCase()).join(' and ');
+/** What there is to know about a creature: what hurts it, what does not, and how it is doing. */
+export function foeFacts(w: World, e: Enemy): Fact[] {
+  const type = e.type ?? 'crawler', d = ENEMIES[type], foe = w.siege && FOES[type], facts: Fact[] = [], add = (name: string, value: string) => { facts.push({ name, value }); };
+  add('Health', `${Math.ceil(e.hp)} of ${Math.max(e.max ?? d.hp, Math.ceil(e.hp))}`);
+  if (foe?.weak) add('Weak to', `${HARM_NAMES[foe.weak]}, ${MATCH.weak} times the damage (${makers(foe.weak)})`);
+  if (d.hide) add('Weak to', `everything but bullets, ${d.hide.others} times the damage`);
+  if (foe?.resists) add('Resists', `${HARM_NAMES[foe.resists]}, only ${Math.round(MATCH.resists * 100)}% gets through (${makers(foe.resists)})`);
+  if (d.hide) add('Resists', `bullets, only ${Math.round(d.hide.bullets * 100)}% gets through`);
+  if (d.armour) add('Armour', `takes ${d.armour} off every hit. Fire and poison ignore it`);
+  if (type === 'warden') add('Carries', 'the swarm heart');
+  if (w.siege && !foe && !d.hide) add('Weak to', 'nothing special');
+  add('Speed', `${plural(d.speed, 'tile')} a second`);
+  const has = [e.chill && 'slowed', e.burn && 'burning', e.poison && 'poisoned', e.mark && 'marked'].filter(Boolean).join(', ');
+  if (has) add('Now', has);
+  if (w.siege) { add('Costs you', plural(Math.max(1, Math.round(d.worth)), 'life').replace('lifes', 'lives')); add('Pays', plural(Math.round(bounty(w, type)), 'credit')); }
+  return facts;
 }

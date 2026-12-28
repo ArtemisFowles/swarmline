@@ -1,3 +1,4 @@
+import { onPad, padNear } from '../sim/siege';
 import { options, recipeOf, unlocked } from '../sim/research';
 import { beltAt } from '../sim/belts';
 import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
@@ -11,6 +12,8 @@ import { Trace } from './trace';
 export class Input {
   selected = new Set<number>();
   building: number | null = null;
+  /** The creature that was clicked. */
+  enemy: number | null = null;
   ghost: Ghost | null = null;
   /** The drawing tool in hand, the tile under the pointer, and the belt path being drawn. */
   tool: 'belt' | 'shield' | 'remove' | null = null;
@@ -71,9 +74,9 @@ export class Input {
     return had;
   }
 
-  reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = null; }
+  reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = this.enemy = null; }
 
-  select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = null; }
+  select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = this.enemy = null; }
 
   /** Picks up a drawing tool, or puts it away if it is already in hand. */
   use(tool: 'belt' | 'shield' | 'remove') {
@@ -130,7 +133,7 @@ export class Input {
     }
     if (!b || !BUILDINGS[b.type].buildable || !unlocked(w, b.type)) return;
     if (this.ghost?.type !== b.type) this.startPlacing(b.type);
-    this.building = this.belt = null;
+    this.building = this.belt = this.enemy = null;
     this.depotFor = options(w, b.type).length ? recipeOf(b)?.to ?? b.holds : null;
     this.moveGhost(sx, sy);
   }
@@ -165,6 +168,9 @@ export class Input {
     const p = this.r.spotAt(sx, sy, true), d = BUILDINGS[g.type], n = this.world().size;
     g.x = Math.max(0, Math.min(n - d.w, Math.round(p.x - d.w / 2)));
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
+    // In tower defense turrets jump to the nearest pad.
+    const pad = this.world().siege && padNear(this.world(), p.x, p.y);
+    if (pad) Object.assign(g, onPad(g.type, pad));
     g.ok = canPlace(this.world(), g.type, g.x, g.y);
     const c = centre(g);
     g.holds = this.depotFor ?? (g.type === 'depot' ? nearestPatch(this.world(), c.x, c.y) : 'blue');
@@ -317,6 +323,10 @@ export class Input {
       return;
     }
     this.selected.clear();
+    // Creatures are small and on the move, so close is good enough.
+    const foe = w.enemies.map((e) => { const s = this.r.toScreen(e.x, e.y, 0.3); return { e, far: Math.hypot(s.x - x, s.y - y) }; }).filter((o) => !o.e.under && o.far < (this.touch ? 34 : 24)).sort((m, n) => m.far - n.far)[0]?.e;
+    this.enemy = foe?.id ?? null;
+    if (foe) { this.building = this.belt = null; return; }
     this.building = b?.id ?? null;
     const t = this.tileAt(x, y);
     this.belt = !b && t >= 0 && beltAt(w, t) ? t : null;

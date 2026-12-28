@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FOES, GOODS, MATCH, RANKS, SIEGE, TOWERS, TOWER_TYPES, upgradesFor, type BuildingType } from '../src/sim/data';
+import { COLD, RELICS, type RelicId, FOES, GOODS, MATCH, RANKS, SIEGE, TOWERS, TOWER_TYPES, upgradesFor, type BuildingType } from '../src/sim/data';
 import { makeEnemy, waveMix } from '../src/sim/combat';
-import { reach, shotDamage, shotTicks } from '../src/sim/research';
-import { CHOKE, SIEGE_MAPS, canRank, createSiege, goodPrice, groundOf, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
-import { canPlace, command, step } from '../src/sim/sim';
-import { migrate, type World } from '../src/sim/world';
+import { chillOf, reach, shotDamage, shotTicks } from '../src/sim/research';
+import { CHOKE, PAD, SIEGE_MAPS, factsOf, foeFacts, offered, onPad, canRank, createSiege, goodPrice, groundOf, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
+import { buildingAt, canPlace, command, step } from '../src/sim/sim';
+import { centre, makeBuilding, migrate, type World } from '../src/sim/world';
 import { playSiege, spot } from './siegeRobot';
 
 const MIX: BuildingType[] = ['turret', 'turret', 'turret', 'heavy', 'frost', 'heavy', 'venom', 'arc', 'mortar', 'heavy', 'beacon', 'arc', 'laser', 'heavy', 'flame', 'arc', 'laser', 'venom'];
@@ -75,11 +75,11 @@ describe('tower defense', () => {
     expect(shotTicks(w, b)).toBeCloseTo(before[1] / 1.3);
     expect(reach(w, b)).toBeCloseTo(before[2] * 1.1);
     // Ranks take ever more kills and give ever more. What each one gave stays with it.
-    expect(RANKS.kills).toEqual([10, 40, 100, 250]);
+    expect(RANKS.kills).toEqual([50, 200, 500, 1000]);
     expect(RANKS.kills.map((_, k) => upgradesFor('heavy', k).map((u) => u.text).join())).toEqual([10, 20, 30, 40].map((n) => `Damage +${n}%,Fire rate +${n}%,Range +${n / 2}%`));
-    b.kills = 249;
+    b.kills = 999;
     expect(canRank(b)).toBe(false);
-    b.kills = 250;
+    b.kills = 1000;
     command(w, { type: 'upgrade', id: b.id, pick: 'power' });
     expect(shotDamage(w, b)).toBeCloseTo(before[0] * 1.1 * 1.4);
     b.kills = 9999;
@@ -93,8 +93,10 @@ describe('tower defense', () => {
 
   it('counts kills for the turret that made them, and for the ones that helped', () => {
     const w = rich();
-    const cold = buy(w, 'frost'), at = Array.from({ length: 49 }, (_, i) => ({ x: cold.x - 3 + (i % 7), y: cold.y - 3 + Math.floor(i / 7) })).find((o) => canPlace(w, 'turret', o.x, o.y))!;
-    command(w, { type: 'place', building: 'turret', ...at, drones: [] });
+    const cold = buy(w, 'frost'), c = centre(cold);
+    // The pad next door.
+    const pad = groundOf(SIEGE_MAPS[0], w.size).pads.map((p) => onPad('turret', p)).filter((p) => canPlace(w, 'turret', p.x, p.y)).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y))[0];
+    command(w, { type: 'place', building: 'turret', ...pad, drones: [] });
     const gun = w.buildings[2];
     // Tough enough to walk past both.
     w.wave = w.cleared = 9;
@@ -104,6 +106,125 @@ describe('tower defense', () => {
     expect(gun.kills ?? 0).toBeGreaterThan(0);
     expect((gun.kills ?? 0)).toBeLessThanOrEqual(w.kills);
     expect(cold.kills ?? 0).toBeGreaterThan(0);
+  });
+
+  it('has at most five pads to a block, each for one turret of any size', () => {
+    for (const m of SIEGE_MAPS) {
+      const w = createSiege(m.id), { pads, high } = groundOf(m, w.size);
+      expect(pads.length).toBeGreaterThan(35);
+      for (const [x, y, bw, bh] of m.high) expect(pads.filter((p) => p.x > x && p.x < x + bw && p.y > y && p.y < y + bh).length).toBeLessThanOrEqual(5);
+      pads.forEach((p, k) => {
+        expect(high[Math.floor(p.y) * w.size + Math.floor(p.x)]).toBe(1);
+        for (const o of pads.slice(k + 1)) expect(Math.max(Math.abs(o.x - p.x), Math.abs(o.y - p.y))).toBeGreaterThanOrEqual(PAD);
+        for (const type of ['turret', 'laser'] as const) { const at = onPad(type, p); expect(canPlace(w, type, at.x, at.y)).toBe(true); }
+      });
+    }
+    const w = rich(), b = buy(w, 'turret'), at = onPad('mortar', centre(b));
+    expect([canPlace(w, 'mortar', at.x, at.y), canPlace(w, 'turret', b.x + 1, b.y)]).toEqual([false, false]);
+    // Clicking anywhere on the pad finds it, and removing an area takes it.
+    expect(buildingAt(w, Math.floor(b.x) - 1, Math.floor(b.y) + 1)).toBe(b);
+  });
+
+  it('buys back turrets from games saved before there were pads', () => {
+    const w = rich(), kept = buy(w, 'turret'), old = makeBuilding(w.nextId++, 'heavy', kept.x + 1, kept.y), cash = w.siege!.cash;
+    old.done = true;
+    w.buildings.push(old);
+    delete w.siege!.pads;
+    step(w);
+    expect(w.buildings.map((b) => b.type)).toEqual(['core', 'turret']);
+    expect(w.siege!.cash).toBe(cash + TOWERS.heavy!.cost);
+  });
+
+  it('slows for four seconds of every six, however many cryo turrets there are', () => {
+    const w = rich(), pads = groundOf(SIEGE_MAPS[0], w.size).pads.slice(0, 5), l = groundOf(SIEGE_MAPS[0], w.size).lanes[0];
+    for (const p of pads) command(w, { type: 'place', building: 'frost', ...onPad('frost', p), drones: [] });
+    expect(shotTicks(w, w.buildings[1])).toBeCloseTo(COLD.every * 20);
+    w.nextWave = 1e9;
+    const e = makeEnemy(w, 'crawler', 0, 0), c = centre(w.buildings[1]), near = l.reduce((m, p, i) => (Math.hypot(p.x - c.x, p.y - c.y) < Math.hypot(l[m].x - c.x, l[m].y - c.y) ? i : m), 0);
+    let cold = 0;
+    Object.assign(e, { lane: 0, side: 0, wave: 1, hp: 1e6, max: 1e6 });
+    for (let k = 0; k < 1200; k++) { e.gone = near * 0.25; step(w); if (e.chill) cold++; }
+    expect(cold / 1200).toBeGreaterThan(0.4);
+    expect(cold / 1200).toBeLessThan(0.7);
+  });
+
+  it('puts what a turret does in numbers', () => {
+    const w = rich(), of = (type: BuildingType, ups?: ('power' | 'rate' | 'range')[]) => Object.fromEntries(factsOf(w, { type, ups }).map((f) => [f.name, f.value]));
+    expect(of('heavy')).toMatchObject({ Damage: '10 a hit', 'Fire rate': '6 a second', Total: '60 a second', Range: '11 tiles' });
+    expect(of('heavy', ['power']).Damage).toBe('11 a hit');
+    expect(of('frost')).toMatchObject({ 'Slows by': '50% for 4 seconds', Pulses: 'every 6 seconds' });
+    expect(of('flame')).toMatchObject({ Strong: 'bloaters: 1.7 times', Total: '16 a second to each' });
+    expect(of('beacon')['Marked take']).toBe('50% more damage');
+    w.siege!.goods.damage = 1;
+    expect(of('heavy').Total).toBe('66 a second');
+    for (const type of TOWER_TYPES) for (const u of upgradesFor(type)) expect(of(type, [u.id])).not.toEqual(of(type));
+  });
+
+  it('sends a warden with wave 15, again and again until it is killed for the swarm heart', () => {
+    const w = rich(), run = (n: number) => { const ev = []; for (let k = 0; k < n; k++) ev.push(...step(w)); return ev.filter((e) => e.type === 'heart').length; };
+    const wardens = (n: number) => waveMix(w, n).filter((m) => m.type === 'warden').length;
+    expect([wardens(14), wardens(15)]).toEqual([0, 1]);
+    w.wave = w.cleared = 14; w.nextWave = 0;
+    step(w);
+    w.nextWave = 1e9;
+    run(400);
+    const boss = w.enemies.find((e) => e.type === 'warden')!;
+    // While it is about there is no second one. After it gets through there is.
+    expect(wardens(16)).toBe(0);
+    w.enemies = [boss]; w.siege!.queue = [];
+    boss.gone = 1e6;
+    step(w);
+    expect([w.siege!.lives, w.siege!.hearts, wardens(16)]).toEqual([SIEGE.lives - 6, 0, 1]);
+    const again = makeEnemy(w, 'warden', 0, 0), gun = buy(w, 'heavy'), at = centre(gun);
+    Object.assign(again, { lane: 0, side: 0, wave: 16, hp: 1, gone: groundOf(SIEGE_MAPS[0], w.size).lanes[0].reduce((m, p, i, l) => (Math.hypot(p.x - at.x, p.y - at.y) < Math.hypot(l[m].x - at.x, l[m].y - at.y) ? i : m), 0) * 0.25 });
+    expect([run(100), w.siege!.hearts, wardens(17)]).toEqual([1, 1, 0]);
+    const pick = offered(w)[0];
+    command(w, { type: 'relic', relic: pick });
+    expect([run(20), w.siege!.hearts, w.siege!.relic]).toEqual([0, 0, pick]);
+  });
+
+  it('shares a kill among all who hurt the creature, down to the quake a mortar left', () => {
+    const w = rich(), one = buy(w, 'heavy'), two = buy(w, 'mortar'), l = groundOf(SIEGE_MAPS[0], w.size).lanes[0], e = makeEnemy(w, 'crawler', 0, 0);
+    w.nextWave = 1e9;
+    const at = l.reduce((m, p, i) => (Math.hypot(p.x - one.x, p.y - one.y) < Math.hypot(l[m].x - one.x, l[m].y - one.y) ? i : m), 0);
+    Object.assign(e, { lane: 0, side: 0, wave: 1, hp: 500, max: 500, gone: at * 0.25 });
+    w.quakes = [{ x: l[at].x, y: l[at].y, left: 60, id: two.id, perSecond: 4 }];
+    e.chill = 40;
+    step(w);
+    step(w);
+    // Quaking ground gets along with ice, and is no fire.
+    expect([!!e.burn, !!e.chill]).toEqual([false, true]);
+    for (let k = 0; k < 400 && w.enemies.length; k++) step(w);
+    expect([w.kills, one.kills, two.kills]).toEqual([1, 1, 1]);
+  });
+
+  it('offers four different big changes out of ten, drawn anew for each game', () => {
+    const all = new Set<RelicId>(), sets = new Set<string>();
+    for (let luck = 1; luck < 60; luck++) {
+      const four = offered(createSiege('fork', luck * 7919));
+      expect(new Set(four).size).toBe(4);
+      four.forEach((r) => all.add(r));
+      sets.add([...four].sort().join());
+    }
+    expect([all.size, Object.keys(RELICS).length]).toEqual([10, 10]);
+    expect(sets.size).toBeGreaterThan(30);
+    // One that is not on offer cannot be had.
+    const w = rich();
+    w.siege!.hearts = 1;
+    command(w, { type: 'relic', relic: 'march' });
+    expect([w.siege!.relic, w.siege!.hearts]).toEqual([undefined, 1]);
+  });
+
+  it('tells what a creature is weak to', () => {
+    const w = rich(), of = (type: 'beetle' | 'crawler') => Object.fromEntries(foeFacts(w, makeEnemy(w, type, 0, 0)).map((f) => [f.name, f.value]));
+    expect(of('beetle')['Weak to']).toContain('venom turret');
+    expect(of('beetle').Resists).toContain('heavy turret');
+    expect(of('crawler')['Weak to']).toBe('nothing special');
+  });
+
+  it('never lets cryo upgrades bring a lane to a stop', () => {
+    expect(chillOf({})).toBe(0.5);
+    expect(chillOf({ ups: ['power', 'power', 'power', 'power'] })).toBeCloseTo(0.64);
   });
 
   it('makes each creature weak to something', () => {
@@ -140,14 +261,14 @@ describe('tower defense', () => {
     expect(w.siege!.relic).toBeUndefined();
     w.siege!.hearts = 1;
     command(w, { type: 'relic', relic: 'siege' });
-    expect([shotDamage(w, light), shotDamage(w, big)]).toEqual([0, 42]);
+    expect([shotDamage(w, light), shotDamage(w, big)]).toEqual([0, 17 * 2.2]);
     command(w, { type: 'relic', relic: 'longshot' });
     expect(w.siege!.relic).toBe('siege');
     const v = rich();
     v.siege!.hearts = 1;
     command(v, { type: 'relic', relic: 'longshot' });
     expect(reach(v, light)).toBe(far * 2);
-    expect(shotDamage(v, light)).toBe(1.5);
+    expect(shotDamage(v, light)).toBe(2.25);
   });
 
   it('shows the same wave in advance as the one that comes', () => {

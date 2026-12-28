@@ -7,7 +7,7 @@ import { sendGroup, stepCombat } from './combat';
 import { LAB, TIERS, UPGRADES, allowed, blocked, bonus, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
-import { canBuildTower, siegeCommand, stepSiege } from './siege';
+import { PAD, canBuildTower, covers, siegeCommand, stepSiege } from './siege';
 import { missionOf, reserved, type Line } from './missions';
 import { landed, partDone, stepMission } from './story';
 import { centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Item, type World } from './world';
@@ -150,6 +150,7 @@ export const crewOf = (w: World, site: number) =>
 export function buildingAt(w: World, tx: number, ty: number): Building | undefined {
   return w.buildings.find((b) => {
     const d = BUILDINGS[b.type];
+    if (w.siege && d.turret) return covers(b, tx + 0.5, ty + 0.5);
     return tx >= b.x && ty >= b.y && tx < b.x + d.w && ty < b.y + d.h;
   });
 }
@@ -157,6 +158,7 @@ export function buildingAt(w: World, tx: number, ty: number): Building | undefin
 /** Everything removable that touches an area. */
 export const inArea = (w: World, x0: number, y0: number, x1: number, y1: number) => w.buildings.filter((b) => {
   const d = BUILDINGS[b.type];
+  if (w.siege) { const c = centre(b), r = PAD / 2; return !!d.turret && c.x - r < x1 + 1 && c.x + r > x0 && c.y - r < y1 + 1 && c.y + r > y0; }
   return d.buildable && b.x <= x1 && b.y <= y1 && b.x + d.w > x0 && b.y + d.h > y0;
 });
 

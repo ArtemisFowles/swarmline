@@ -3,9 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
-import { LANE, canRank, groundOf, siegeMap } from '../sim/siege';
+import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
 import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
@@ -42,6 +42,7 @@ const SKIN: Record<EnemyType, [string, string, string]> = {
   breaker: ['#f0607a', '#ffd0d8', '#4a1020'], raider: ['#5cb8ff', '#d0ecff', '#16304a'], bloater: ['#d9c86a', '#f5edb0', '#4a4010'],
   burrower: ['#b57a4a', '#e8b888', '#3a2010'], brood: ['#d8b0ee', '#f5e4ff', '#4a2a5a'], splitling: ['#35c9a8', '#a8f5e0', '#143a38'], hatchling: ['#d8b0ee', '#f5e4ff', '#4a2a5a'],
   ironback: ['#8d97a8', '#e8743c', '#2b2f3a'],
+  warden: ['#6a2f8a', '#ffc93c', '#241030'],
 };
 const LEGLESS: EnemyType[] = ['bloater'];
 
@@ -84,6 +85,15 @@ function bugGeometry(type: EnemyType) {
       for (const [z, wide, high] of [[-0.2, 0.62, 0.5], [0.06, 0.74, 0.58], [0.32, 0.66, 0.5], [0.54, 0.44, 0.38]]) for (const s of [-1, 1]) parts.push(tint(box(wide * 0.56, 0.08, 0.3).rotateX(-0.22), s < 0 ? body : '#a3adbd', s * wide * 0.23, high, z, 0, s * -0.5));
       for (const z of [-0.18, 0.08, 0.34]) parts.push(tint(spike(0.055, 0.2, 0.35), dark, 0, 0.7 - Math.abs(z - 0.08) * 0.3, z));
       break;
+    case 'warden':
+      // A crowned hulk with the swarm heart glowing in its back.
+      parts.push(tint(ball(0.36, 1.05, 0.8, 1.3, 1), body, 0, 0.36, 0.1), tint(ball(0.21, 1.1, 0.9, 1), body, 0, 0.36, -0.42), tint(ball(0.17, 1, 1, 1, 1), '#ff4d7a', 0, 0.68, 0.14));
+      for (const s of [-1, 1]) {
+        parts.push(tint(spike(0.07, 0.42, -1.7), head, s * 0.16, 0.32, -0.66));
+        for (const z of [-0.12, 0.14, 0.4]) parts.push(tint(spike(0.07, 0.34, 0.25), head, s * 0.24, 0.68, z, 0, s * -0.12));
+      }
+      for (const [x, h] of [[-0.12, 0.2], [0, 0.28], [0.12, 0.2]]) parts.push(tint(spike(0.05, h, -0.2), head, x, 0.62, -0.42));
+      break;
     case 'spitter':
       parts.push(tint(ball(0.28, 1, 0.9, 1.1), body, 0, 0.32, 0.2), tint(cyl(0.08, 0.13, 0.5, 6).rotateX(-0.7), body, 0, 0.5, -0.12), tint(ball(0.14), head, 0, 0.7, -0.3),
         tint(cyl(0.05, 0.08, 0.16, 6).rotateX(-1.4), dark, 0, 0.72, -0.44), tint(ball(0.16, 1, 1, 1), '#e4ff5a', 0, 0.5, 0.36));
@@ -121,6 +131,22 @@ function bugGeometry(type: EnemyType) {
   return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
 }
 
+const HUE_DUST = new THREE.Color('#e0b48c');
+/** Broken ground, one tile in radius: jagged cracks running out from the middle, joined by a few pieces of a ring. */
+function cracks(): THREE.BufferGeometry {
+  const p: number[] = [], strip = (pts: [number, number][], wide: number, tip: number) => pts.slice(1).forEach(([x1, z1], k) => {
+    const [x0, z0] = pts[k], len = Math.hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / len, nz = (x1 - x0) / len, at = (i: number) => wide + ((tip - wide) * i) / (pts.length - 1), a = at(k), b = at(k + 1);
+    p.push(x0 - nx * a, 0, z0 - nz * a, x0 + nx * a, 0, z0 + nz * a, x1 + nx * b, 0, z1 + nz * b, x0 - nx * a, 0, z0 - nz * a, x1 + nx * b, 0, z1 + nz * b, x1 - nx * b, 0, z1 - nz * b);
+  });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2, way = (r: number, off: number): [number, number] => [Math.cos(a + off) * r, Math.sin(a + off) * r];
+    strip([way(0.04, 0), way(0.32, 0.22), way(0.55, -0.1), way(0.78, 0.12), way(1, i % 2 ? 0.02 : 0.2)], 0.06, 0.01);
+    if (i % 2) strip([way(0.55, -0.1), way(0.62, 0.35), way(0.52, 0.75)], 0.03, 0.01);
+  }
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.computeVertexNormals();
+  return g;
+}
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; px: number; py: number; x: number; y: number; h: number }
@@ -164,6 +190,7 @@ export class Renderer {
   private mounds: THREE.InstancedMesh;
   private bars: THREE.InstancedMesh;
   private gooMesh: THREE.InstancedMesh;
+  private quakeMesh: THREE.InstancedMesh;
   private bugViews = new Map<number, BugView>();
   private sparks: Spark[] = [];
   private sparkMesh: THREE.InstancedMesh;
@@ -271,6 +298,7 @@ export class Renderer {
     this.puffMesh = many(new THREE.IcosahedronGeometry(0.2, 1), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#8a88a0', transparent: true, opacity: 0.55, depthWrite: false }), 300);
     this.mounds = many(new THREE.DodecahedronGeometry(0.36).scale(1, 0.55, 1), mat('#6b4a50', { roughness: 1 }), 200, true);
     this.bars = many(box(1, 0.03, 0.12), new THREE.MeshBasicMaterial(), 3000);
+    this.quakeMesh = many(cracks(), new THREE.MeshBasicMaterial({ color: '#4a2030', side: THREE.DoubleSide }), 60);
     this.gooMesh = many(new THREE.CircleGeometry(1, 22).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#8fbf2c', roughness: 0.15, transparent: true, opacity: 0.6, depthWrite: false }), 60);
     this.pips = many(new THREE.OctahedronGeometry(0.14), new THREE.MeshBasicMaterial(), 2400);
     for (const m of [this.beamMesh, this.ringMesh, this.fireMesh, this.shellMesh, this.pips, this.bars]) m.receiveShadow = false;
@@ -339,12 +367,19 @@ export class Renderer {
       }
     }
 
+    if (site) {
+      const at = groundOf(site, n).pads, disc = new THREE.InstancedMesh(new THREE.CircleGeometry(PAD * 0.46, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.3, depthWrite: false }), at.length);
+      at.forEach((p, k) => disc.setMatrixAt(k, new THREE.Matrix4().makeTranslation(p.x, RISE + 0.025, p.y)));
+      disc.frustumCulled = false;
+      this.map.add(disc);
+    }
     const lines: number[] = [];
-    if (high) high.forEach((h, i) => { if (h) { const x = i % n, y = Math.floor(i / n), t = RISE + 0.02; lines.push(x, t, y, x + 1, t, y, x, t, y, x, t, y + 1); } });
+    // High ground shows its pads instead of a grid.
+    if (site) for (const p of groundOf(site, n).pads) for (let k = 0; k < 32; k++) for (const a of [k, k + 1]) lines.push(p.x + Math.cos((a / 32) * Math.PI * 2) * PAD * 0.46, RISE + 0.04, p.y + Math.sin((a / 32) * Math.PI * 2) * PAD * 0.46);
     else for (let i = 0; i <= n; i++) lines.push(i, 0.02, 0, i, 0.02, n, 0, 0.02, i, n, 0.02, i);
     this.grid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)),
-      new THREE.LineBasicMaterial({ color: '#2a1730', transparent: true, opacity: 0.16 }));
+      new THREE.LineBasicMaterial({ color: site ? '#ffe3b0' : '#2a1730', transparent: true, opacity: 0.16 }));
     this.map.add(this.grid);
 
     this.map.add(this.rocks);
@@ -569,11 +604,11 @@ export class Renderer {
         if (!v) continue;
         const p = v.g.position;
         v.aim = Math.atan2(p.x - e.x, p.z - e.y);
-        const kind = BUILDINGS[v.type].turret!.kind, raise = Math.max(0, v.lift) + p.y;
-        const muzzle = (out: number) => new THREE.Vector3(p.x - Math.sin(v.aim) * out, (v.head?.position.y ?? 0.5) + raise, p.z - Math.cos(v.aim) * out);
+        const kind = BUILDINGS[v.type].turret!.kind, raise = Math.max(0, v.lift) + p.y, big = v.g.scale.x;
+        const muzzle = (out: number) => new THREE.Vector3(p.x - Math.sin(v.aim) * out * big, (v.head?.position.y ?? 0.5) * big + raise, p.z - Math.cos(v.aim) * out * big);
         const hit = new THREE.Vector3(e.x, 0.3, e.y);
         if (kind === 'gun' || kind === 'venom') {
-          const heavy = v.type === 'heavy', from = muzzle(heavy ? 1.4 : 0.8), side = (this.barrel = -this.barrel) * 0.25;
+          const heavy = v.type === 'heavy', from = muzzle(heavy ? 1.4 : 0.8), side = (this.barrel = -this.barrel) * 0.25 * big;
           // The two barrels of a heavy turret take turns.
           if (heavy) { from.x += Math.cos(v.aim) * side; from.z -= Math.sin(v.aim) * side; }
           const look = kind === 'venom' ? 'venom' : heavy ? 'heavy' : 'light';
@@ -597,7 +632,7 @@ export class Renderer {
         if (kind === 'frost' || kind === 'beacon') this.rings.push({ x: p.x, y: p.z, reach: v.reach, color: kind === 'frost' ? HUE.ice : HUE.mark, born: this.now });
         if (kind === 'laser') this.beams.push({ from: muzzle(1), to: new THREE.Vector3(e.x, 0.35, e.y), width: 0.16, color: HUE.laser, born: this.now, life: 0.14 });
         if (kind === 'arc') {
-          let from = new THREE.Vector3(p.x, 1.25 + raise, p.z);
+          let from = new THREE.Vector3(p.x, 1.25 * big + raise, p.z);
           for (const h of e.hits ?? []) {
             const to = new THREE.Vector3(h.x, 0.35, h.y);
             // Each jump is drawn as a few crooked pieces.
@@ -688,6 +723,10 @@ export class Renderer {
 
   /** High ground of a tower defense map, one entry per tile. */
   private high: Uint8Array | null = null;
+  /** Turrets are drawn larger in tower defense, to fill their pad. */
+  private grown(b: { type: BuildingType }) { return this.high && b.type !== 'core' ? (BUILDINGS[b.type].w > 1 ? 1.45 : 2.2) : 1; }
+  /** The creature whose figures are on show. */
+  watched: number | null = null;
   private rise(b: { type: BuildingType }) { return this.high && b.type !== 'core' ? RISE : 0; }
   private up = new THREE.Plane(new THREE.Vector3(0, 1, 0), -RISE);
   /** The place under a screen position, on top of high ground where there is some. `top`: as if it were high everywhere. */
@@ -749,7 +788,7 @@ export class Renderer {
     this.routes.geometry.dispose();
     this.routes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 
-    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost || plan || wall || area ? 0.5 : 0.16;
+    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost || plan || wall || area ? (w.siege ? 1 : 0.5) : w.siege ? 0.35 : 0.16;
     for (const g of this.ghosts.values()) g.visible = false;
     if (ghost) {
       let g = this.ghosts.get(ghost.type);
@@ -759,6 +798,7 @@ export class Renderer {
       const { w: gw, h: gh } = BUILDINGS[ghost.type];
       const over = w.belts.some((t) => { const x = (t.tile % w.size) - ghost.x, y = Math.floor(t.tile / w.size) - ghost.y; return x >= 0 && y >= 0 && x < gw && y < gh; });
       g.position.set(c.x, over && passesUnder(ghost.type) ? LIFT : 0.03 + this.rise(ghost), c.y);
+      g.scale.setScalar(this.grown(ghost));
       this.paint(g, ghost.ok ? M.ghostOk : M.ghostBad);
       // A depot shows its ore colour in solid, so blue and red cannot be confused.
       if (ghost.ok && ghost.type === 'depot') {
@@ -772,6 +812,13 @@ export class Renderer {
       this.outline.position.set((selectedBelt % w.size) + 0.5, 0.25, Math.floor(selectedBelt / w.size) + 0.5);
       this.outline.scale.set(1.05, 1, 1.05);
     }
+    const foe = ghost || sel || this.watched === null ? undefined : w.enemies.find((e) => e.id === this.watched), seen = foe && this.bugViews.get(foe.id);
+    if (foe) {
+      const s = ENEMIES[foe.type ?? 'crawler'].size + 0.5;
+      this.outline.visible = true;
+      this.outline.position.set(seen ? seen.px + (seen.x - seen.px) * alpha : foe.x, 0.12, seen ? seen.py + (seen.y - seen.py) * alpha : foe.y);
+      this.outline.scale.set(s, 1, s);
+    }
     const o = ghost ?? sel;
     this.range.visible = !!o && !!BUILDINGS[o.type].turret;
     if (o) {
@@ -781,7 +828,8 @@ export class Renderer {
         this.range.scale.setScalar(reach(w, o));
       }
       this.outline.position.set(c.x, 0.05 + this.rise(o), c.y);
-      this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
+      if (w.siege && def.turret) this.outline.scale.set(PAD, 1, PAD);
+      else this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
     }
     this.gl.render(this.scene, this.camera);
   }
@@ -1023,6 +1071,18 @@ export class Renderer {
     });
     done(this.fireMesh, Math.min(w.fires.length, EFFECTS.flame.groundMost));
 
+    const quakes = (w.quakes ?? []).slice(0, 60);
+    quakes.forEach((o, k) => {
+      const calm = this.still.matches, shake = calm ? 0 : Math.sin(this.now * 47 + k) * 0.05, fade = Math.min(1, o.left / 12);
+      this.quakeMesh.setMatrixAt(k, m4.compose(at.set(o.x + shake, 0.06, o.y - shake), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), o.x * 7 + o.y), size.set(QUAKE.reach * fade, 1, QUAKE.reach * fade)));
+      if (!calm && Math.random() < this.frame * 16) {
+        const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * QUAKE.reach;
+        this.spark({ x: o.x + Math.cos(a) * r, y: 0.1, z: o.y + Math.sin(a) * r }, 0, 1.4 + Math.random(), 0, HUE_DUST, 0.4, 4);
+      }
+    });
+    q.identity();
+    done(this.quakeMesh, quakes.length);
+
     w.goo.slice(0, 60).forEach((g, k) => {
       const age = ENEMY.goo.seconds * TICKS_PER_SECOND - g.left;
       this.gooMesh.setMatrixAt(k, m4.compose(at.set(g.x, 0.07 + k * 0.001, g.y), q.identity(), size.setScalar(ENEMY.goo.reach * Math.min(1, 0.3 + age / 8, g.left / 20))));
@@ -1166,6 +1226,7 @@ export class Renderer {
       const g = new THREE.Group(), model = modelOf(b.type), ghost = modelOf(b.type), c = centre(b);
       this.paint(ghost, M.site);
       g.position.set(c.x, this.rise(b), c.y);
+      g.scale.setScalar(this.grown(b));
       g.add(model, ghost);
       this.things.add(g);
       const signs: THREE.Mesh[] = [], glow: THREE.Object3D[] = [];
@@ -1258,7 +1319,7 @@ export class Renderer {
   labels(w: World): Label[] {
     // Turrets never run dry here, so all they show is their rank.
     if (w.siege) { const c = centre(w.buildings[0]); return [...w.buildings.flatMap((b) => {
-      const up = canRank(b), ranks = b.ups?.length ?? 0, m = centre(b), down = this.toGround(0, BUILDINGS[b.type].h * 0.5 + 0.3);
+      const up = canRank(b), ranks = b.ups?.length ?? 0, m = centre(b), down = this.toGround(0, PAD * 0.5 + 0.1);
       return up || ranks ? [{ id: b.id, text: up ? 'Upgrade' : '★'.repeat(ranks), warn: up, health: 1, ...this.toScreen(m.x + down.x, m.y + down.y, RISE) }] : [];
     }), { id: w.buildings[0].id, text: `${w.siege.lives} ${w.siege.lives === 1 ? 'life' : 'lives'} left`, warn: w.siege.lives <= 5, health: 1, ...this.toScreen(c.x, c.y + 2.2) }]; }
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
