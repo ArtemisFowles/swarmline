@@ -14,7 +14,7 @@ const calm = (w: World) => { w.nextWave = 1e9; return w; };
 
 describe('story missions', () => {
   // Minutes the robot may take. A person reading along will need a little longer.
-  const span = { touchdown: [6, 12], seam: [9, 15], fire: [9, 18], trail: [11, 20], quiet: [12, 24], landing: [18, 30] };
+  const span = { touchdown: [6, 12], seam: [9, 15], fire: [9, 18], trail: [11, 20], quiet: [12, 24], landing: [18, 33] };
   for (const m of MISSIONS) {
     it(`${m.name}: can be won, in about the planned time`, () => {
       const { w, log, minutes } = playMission(m.id);
@@ -84,9 +84,9 @@ describe('story missions', () => {
     run(w, 10);
     expect(w.mission!.ran).toBeGreaterThan(195);
   });
-  it('all start with no upgrades and only the first tier of research open', () => {
+  it('all start with no upgrades or points, and only the first tier of research open', () => {
     for (const w of [...MISSIONS.map((m) => startMission(m.id)), createWorld(1), createWorld(1, 'weekly')]) {
-      expect([w.research, tierOpen(w, 1), tierOpen(w, 2), tierOpen(w, 3)]).toEqual([[], true, false, false]);
+      expect([w.points, w.research, tierOpen(w, 1), tierOpen(w, 2), tierOpen(w, 3)]).toEqual([0, [], true, false, false]);
     }
   });
   it('open up buildings step by step', () => {

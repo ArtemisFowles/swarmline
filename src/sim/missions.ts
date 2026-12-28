@@ -416,10 +416,7 @@ export const MISSIONS: Mission[] = [
       blue: [[25, 50, 22, 60], [9, 35, 18, 60], [31, 38, 12, 40], [50, 22, 20, 90]], red: [[24, 38, 16, 50], [12, 56, 10, 50], [37, 10, 12, 70]], loose: 30,
       ridges: [{ through: [[28, 12], [22, 24]], thick: 4 }, { through: [[50, 34], [60, 40]], thick: 4 }],
       clear: [[CRYSTAL.x + 1.5, CRYSTAL.y + 1.5, 7], [HUM.x + 1, HUM.y + 1, 7], [32, 30, 5], [18, 38, 4]],
-      also: (w) => {
-        place(w, 'crystal', CRYSTAL.x, CRYSTAL.y);
-        w.points = 160;
-      },
+      also: (w) => { place(w, 'crystal', CRYSTAL.x, CRYSTAL.y); },
     }),
   },
   {
@@ -475,9 +472,6 @@ export const MISSIONS: Mission[] = [
       blue: [[21, 26, 22, 70], [41, 33, 22, 70], [30, 42, 18, 60], [38, 12, 10, 40], [12, 50, 10, 40], [55, 50, 10, 40]], red: [[39, 23, 16, 60], [22, 37, 16, 60], [50, 26, 12, 60]], loose: 30,
       ridges: [{ through: [[14, 14], [22, 10]], thick: 4 }, { through: [[46, 8], [54, 14]], thick: 4 }, { through: [[28, 56], [38, 58]], thick: 4 }],
       clear: [...Object.values(BEACON).map((s): [number, number, number] => [s.x + 1, s.y + 1, 7]), [31, 20, 4], [20, 40, 4], [42, 40, 4]],
-      also: (w) => {
-        w.points = 400;
-      },
     }),
   },
 ];

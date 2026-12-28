@@ -63,7 +63,7 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
     for (const b of all('smelter', 'factory', 'assembler', 'lab', 'workshop')) {
       if (!b.done || (b.type === 'workshop' && !b.part)) continue;
       // Ammo only from plates to spare, and only as much as is useful.
-      const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && (b.holds === 'plate' ? w.studied.plate >= 20 || totalOre(w, 'plate') < 8 : totalOre(w, 'blue') < 60));
+      const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && (b.holds === 'plate' ? w.studied.plate >= 90 || totalOre(w, 'plate') < 8 : totalOre(w, 'blue') < 60));
       if (idle) { for (const d of w.drones) if (d.job?.kind === 'feed' && d.job.machine === b.id) d.job = null; continue; }
       const on = w.drones.filter((d) => (d.job?.kind === 'feed' && d.job.machine === b.id) || (d.prev?.kind === 'feed' && d.prev.machine === b.id)).length;
       if (on >= (b.type === 'workshop' ? 2 : 1)) continue;
