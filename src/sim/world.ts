@@ -1,4 +1,4 @@
-import { BUILDINGS, DRONE, MAP_SIZE, START_ORE, type BuildingType } from './data';
+import { BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, type Amounts, type BuildingType, type Res } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -6,16 +6,18 @@ export type Job =
   | { kind: 'mine'; tile: number }
   | { kind: 'build'; site: number }
   | { kind: 'ferry'; from: number }
+  | { kind: 'supply'; turret: number }
   | { kind: 'move'; x: number; y: number };
 
 export type DroneStatus =
-  | 'idle' | 'moving' | 'mining' | 'delivering' | 'building' | 'ferrying' | 'storage-full' | 'no-ore';
+  | 'idle' | 'moving' | 'mining' | 'delivering' | 'building' | 'ferrying' | 'supplying' | 'standing-by' | 'storage-full' | 'no-ore';
 
 export interface Drone {
   id: number;
   x: number;
   y: number;
   cargo: number;
+  cargoType: Res;
   job: Job | null;
   /** The job to go back to once construction is finished. */
   prev: Job | null;
@@ -32,11 +34,27 @@ export interface Building {
   /** Top-left tile. */
   x: number;
   y: number;
-  delivered: number;
+  delivered: Amounts;
   done: boolean;
-  ore: number;
-  /** Drones waiting to be built (Core only), and ticks left on the current one. */
+  ore: Amounts;
+  /** Depot only: the one ore it accepts. */
+  holds: Res;
+  /** Drones waiting to be built (Core only). */
   queue: number;
+  /** Core: ticks left on the current drone. Turret: ticks until it can fire again. */
+  timer: number;
+  hp: number;
+  /** Tick of the last hit taken. */
+  hurt: number;
+  /** Turret only: shots loaded. */
+  ammo: number;
+}
+
+export interface Enemy {
+  id: number;
+  x: number;
+  y: number;
+  hp: number;
   timer: number;
 }
 
@@ -48,15 +66,24 @@ export interface World {
   nextId: number;
   rocks: number[];
   ore: number[];
+  /** 1 where the ore on a tile is red. */
+  red: number[];
   oreMax: number[];
   buildings: Building[];
   drones: Drone[];
-  mined: number;
+  enemies: Enemy[];
+  /** Waves launched so far, waves fully beaten, and the tick when the next one arrives. */
+  wave: number;
+  cleared: number;
+  nextWave: number;
+  kills: number;
+  lost: boolean;
+  mined: Amounts;
   objective: number;
   finishedTick: number | null;
 }
 
-export const WORLD_VERSION = 1;
+export const WORLD_VERSION = 2;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -70,12 +97,91 @@ export function rng(seed: number): () => number {
 }
 
 export function makeDrone(id: number, x: number, y: number): Drone {
-  return { id, x, y, cargo: 0, job: null, prev: null, unloading: false, gathering: false, timer: 0, status: 'idle' };
+  return { id, x, y, cargo: 0, cargoType: 'blue', job: null, prev: null, unloading: false, gathering: false, timer: 0, status: 'idle' };
+}
+
+export function makeBuilding(id: number, type: BuildingType, x: number, y: number): Building {
+  return { id, type, x, y, delivered: { blue: 0, red: 0 }, done: false, ore: { blue: 0, red: 0 }, holds: 'blue', queue: 0, timer: 0, hp: BUILDINGS[type].hp, hurt: -1e9, ammo: 0 };
+}
+
+const freshThreat = (tick: number) => ({
+  enemies: [] as Enemy[], wave: 0, cleared: 0, nextWave: tick + WAVES.firstSeconds * TICKS_PER_SECOND, kills: 0, lost: false,
+});
+
+/** Brings a saved game up to date, or returns null if it cannot be used. */
+export function migrate(saved: any): World | null {
+  if (saved?.version === 1) {
+    // Version 1 had no enemies and only blue ore. Keep the base, add red patches,
+    // and give the full grace period from now.
+    const amounts = (n: number): Amounts => ({ blue: n, red: 0 });
+    const w: World = {
+      ...saved, ...freshThreat(saved.tick), version: 2, objective: 0, finishedTick: null,
+      buildings: saved.buildings.map((b: Building) => ({
+        ...makeBuilding(b.id, b.type, b.x, b.y), ...b,
+        ore: amounts(b.ore as unknown as number), delivered: amounts(b.delivered as unknown as number),
+      })),
+      drones: saved.drones.map((d: Drone) => ({ ...makeDrone(d.id, d.x, d.y), ...d })),
+      mined: amounts(saved.mined), red: new Array(saved.size * saved.size).fill(0),
+    };
+    addRedPatches(w);
+    return w;
+  }
+  return saved?.version === WORLD_VERSION ? saved : null;
 }
 
 export function centre(b: { type: BuildingType; x: number; y: number }): { x: number; y: number } {
   const d = BUILDINGS[b.type];
   return { x: b.x + d.w / 2, y: b.y + d.h / 2 };
+}
+
+type Rand = () => number;
+
+/** Grows a random patch of tiles outward from a point. */
+function blob(size: number, rand: Rand, cx: number, cy: number, count: number, ok: (i: number) => boolean, put: (i: number) => void): number {
+  const frontier = [[Math.round(cx), Math.round(cy)]];
+  const seen = new Set<number>();
+  let placed = 0;
+  while (placed < count && frontier.length) {
+    const [x, y] = frontier.splice(Math.floor(rand() * Math.min(frontier.length, 5)), 1)[0];
+    const i = y * size + x;
+    if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1 || seen.has(i)) continue;
+    seen.add(i);
+    if (!ok(i)) continue;
+    put(i);
+    placed++;
+    frontier.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  return placed;
+}
+
+/** Red is rare: a few small patches, none right beside the Core, kept clear of blue ore. */
+function addRedPatches(w: World) {
+  const n = w.size, rand = rng(w.seed * 53 + 7), mid = n / 2;
+  const built = new Set<number>();
+  for (const b of w.buildings) {
+    const d = BUILDINGS[b.type];
+    for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) built.add(y * n + x);
+  }
+  const clear = (i: number) => {
+    if (w.oreMax[i] && !w.red[i]) return false;
+    return !w.oreMax[i] && !w.rocks[i] && !built.has(i) && ![1, -1, n, -n].some((o) => w.oreMax[i + o] && !w.red[i + o]);
+  };
+  for (const [count, dist, tiles, richness] of [[2, 14, 7, 10], [3, 24, 12, 16]]) {
+    const base = rand() * Math.PI * 2;
+    for (let k = 0; k < count; k++) {
+      // Try spots around the ring until one has room.
+      for (let tries = 0; tries < 60; tries++) {
+        const a = base + (k / count) * Math.PI * 2 + (rand() - 0.5) * (0.4 + tries * 0.1), r = dist + (rand() - 0.5) * 4;
+        const spots: number[] = [];
+        if (blob(n, rand, mid + Math.cos(a) * r, mid + Math.sin(a) * r, tiles, clear, (i) => spots.push(i)) < tiles) continue;
+        for (const i of spots) {
+          w.red[i] = 1;
+          w.ore[i] = w.oreMax[i] = Math.round(richness * (0.8 + rand() * 0.4));
+        }
+        break;
+      }
+    }
+  }
 }
 
 export function createWorld(seed: number): World {
@@ -84,32 +190,16 @@ export function createWorld(seed: number): World {
   const n = size * size;
   const w: World = {
     version: WORLD_VERSION, seed, tick: 0, size, nextId: 1,
-    rocks: new Array(n).fill(0), ore: new Array(n).fill(0), oreMax: new Array(n).fill(0),
-    buildings: [], drones: [], mined: 0, objective: 0, finishedTick: null,
+    rocks: new Array(n).fill(0), ore: new Array(n).fill(0), red: new Array(n).fill(0), oreMax: new Array(n).fill(0),
+    buildings: [], drones: [], ...freshThreat(0), mined: { blue: 0, red: 0 }, objective: 0, finishedTick: null,
   };
   const mid = size / 2;
-  const core: Building = {
-    id: w.nextId++, type: 'core', x: Math.floor(mid) - 1, y: Math.floor(mid) - 1,
-    delivered: 0, done: true, ore: START_ORE, queue: 0, timer: 0,
-  };
+  const core = makeBuilding(w.nextId++, 'core', Math.floor(mid) - 1, Math.floor(mid) - 1);
+  core.done = true;
+  core.ore.blue = START_ORE;
   w.buildings.push(core);
   const c = centre(core);
 
-  const blob = (cx: number, cy: number, count: number, ok: (i: number) => boolean, put: (i: number) => void) => {
-    const frontier = [[Math.round(cx), Math.round(cy)]];
-    const seen = new Set<number>();
-    let placed = 0;
-    while (placed < count && frontier.length) {
-      const [x, y] = frontier.splice(Math.floor(rand() * Math.min(frontier.length, 5)), 1)[0];
-      const i = y * size + x;
-      if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1 || seen.has(i)) continue;
-      seen.add(i);
-      if (!ok(i)) continue;
-      put(i);
-      placed++;
-      frontier.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
-    }
-  };
   const distToCore = (i: number) => Math.hypot((i % size) + 0.5 - c.x, Math.floor(i / size) + 0.5 - c.y);
 
   // A small patch near the Core, then rings of bigger and richer ones farther out.
@@ -118,7 +208,7 @@ export function createWorld(seed: number): World {
     for (let k = 0; k < count; k++) {
       const a = base + offset + (k / count) * Math.PI * 2 + (rand() - 0.5) * 0.4;
       const r = dist + (rand() - 0.5) * 3;
-      blob(c.x + Math.cos(a) * r, c.y + Math.sin(a) * r, tiles,
+      blob(size, rand, c.x + Math.cos(a) * r, c.y + Math.sin(a) * r, tiles,
         (i) => distToCore(i) > 4 && !w.ore[i],
         (i) => { w.ore[i] = w.oreMax[i] = Math.round(richness * (0.8 + rand() * 0.4)); });
     }
@@ -128,9 +218,11 @@ export function createWorld(seed: number): World {
   ring(6, 26, 26, 40, 0.3);
 
   for (let k = 0; k < 44; k++) {
-    blob(rand() * size, rand() * size, 2 + Math.floor(rand() * 6),
+    blob(size, rand, rand() * size, rand() * size, 2 + Math.floor(rand() * 6),
       (i) => distToCore(i) > 6 && !w.ore[i], (i) => { w.rocks[i] = 1; });
   }
+
+  addRedPatches(w);
 
   for (let k = 0; k < DRONE.startCount; k++) {
     w.drones.push(makeDrone(w.nextId++, c.x - 1 + k * 2, c.y + 2.4));

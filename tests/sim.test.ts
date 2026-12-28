@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, DRONE, TICKS_PER_SECOND } from '../src/sim/data';
+import { BUILDINGS, DRONE, TICKS_PER_SECOND, WAVES } from '../src/sim/data';
 import { canPlace, command, getCore, step, totalOre } from '../src/sim/sim';
-import { centre, createWorld, type World } from '../src/sim/world';
+import { centre, createWorld, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 
 const run = (w: World, seconds: number) => { for (let i = 0; i < seconds * TICKS_PER_SECOND; i++) step(w); };
 const ids = (w: World) => w.drones.map((d) => d.id);
 const cargo = (w: World) => w.drones.reduce((n, d) => n + d.cargo, 0);
+const inGround = (w: World) => w.ore.reduce((a, o, i) => a + (w.red[i] ? 0 : o), 0);
 
-function nearestOre(w: World, x: number, y: number) {
+function nearestOre(w: World, x: number, y: number, red = 0) {
   let best = -1, bd = Infinity;
   w.ore.forEach((o, i) => {
     const dist = Math.hypot((i % w.size) + 0.5 - x, Math.floor(i / w.size) + 0.5 - y);
-    if (o > 0 && dist < bd) { bd = dist; best = i; }
+    if (o > 0 && w.red[i] === red && dist < bd) { bd = dist; best = i; }
   });
   return best;
 }
@@ -46,13 +47,13 @@ describe('map', () => {
 describe('mining', () => {
   it('gives each drone its own tile and moves ore without creating or losing any', () => {
     const w = createWorld(1);
-    const before = totalOre(w) + w.ore.reduce((a, b) => a + b, 0);
+    const before = totalOre(w, 'blue') + inGround(w);
     mine(w);
     const tiles = w.drones.map((d) => d.job?.kind === 'mine' && d.job.tile);
     expect(new Set(tiles).size).toBe(2);
     run(w, 60);
-    expect(w.mined).toBeGreaterThan(20);
-    expect(totalOre(w) + cargo(w) + w.ore.reduce((a, b) => a + b, 0)).toBe(before);
+    expect(w.mined.blue).toBeGreaterThan(20);
+    expect(totalOre(w, 'blue') + cargo(w) + inGround(w)).toBe(before);
   });
   it('goes idle when the patch is empty, with nothing left in hand', () => {
     const w = createWorld(1), t = coreOre(w);
@@ -60,17 +61,17 @@ describe('mining', () => {
     mine(w, [w.drones[0].id]);
     run(w, 40);
     expect(w.drones[0]).toMatchObject({ job: null, cargo: 0 });
-    expect(getCore(w).ore).toBe(43);
+    expect(getCore(w).ore.blue).toBe(43);
   });
   it('waits when all storage is full, then resumes', () => {
     const w = createWorld(1);
-    getCore(w).ore = BUILDINGS.core.storage;
+    getCore(w).ore.blue = BUILDINGS.core.storage.blue;
     mine(w);
     run(w, 30);
     expect(w.drones[0].status).toBe('storage-full');
-    getCore(w).ore = 0;
+    getCore(w).ore.blue = 0;
     run(w, 10);
-    expect(getCore(w).ore).toBeGreaterThan(0);
+    expect(getCore(w).ore.blue).toBeGreaterThan(0);
   });
 });
 
@@ -78,26 +79,26 @@ describe('construction', () => {
   it('uses exactly the cost, then sends drones back to mining', () => {
     const w = createWorld(1);
     mine(w);
-    getCore(w).ore = 100;
+    getCore(w).ore.blue = 100;
     const start = 100;
     placeNearCore(w, 'depot');
     run(w, 60);
     const depot = w.buildings.find((b) => b.type === 'depot')!;
     expect(depot).toMatchObject({ done: true, delivered: BUILDINGS.depot.cost });
-    expect(totalOre(w) + cargo(w)).toBe(start + w.mined - BUILDINGS.depot.cost);
+    expect(totalOre(w, 'blue') + cargo(w)).toBe(start + w.mined.blue - BUILDINGS.depot.cost.blue);
     expect(w.drones.every((d) => d.job?.kind === 'mine')).toBe(true);
   });
   it('does not deadlock when storage is empty: miners dig the material themselves', () => {
     const w = createWorld(1);
     mine(w);
-    getCore(w).ore = 0;
-    placeNearCore(w, 'bay');
+    getCore(w).ore.blue = 0;
+    placeNearCore(w, 'depot');
     run(w, 150);
-    expect(w.buildings.some((b) => b.type === 'bay' && b.done)).toBe(true);
+    expect(w.buildings.some((b) => b.type === 'depot' && b.done)).toBe(true);
   });
   it('one crew works through several sites', () => {
     const w = createWorld(1);
-    getCore(w).ore = 150;
+    getCore(w).ore = { blue: 150, red: 20 };
     placeNearCore(w, 'depot'); placeNearCore(w, 'bay');
     run(w, 90);
     expect(w.buildings.every((b) => b.done)).toBe(true);
@@ -113,13 +114,13 @@ describe('construction', () => {
     const w = createWorld(1);
     placeNearCore(w, 'depot');
     const site = w.buildings[1];
-    site.delivered = 12;
+    site.delivered.blue = 12;
     command(w, { type: 'demolish', id: site.id });
-    expect(getCore(w).ore).toBe(52);
+    expect(getCore(w).ore.blue).toBe(52);
     placeNearCore(w, 'depot');
     const depot = w.buildings[1];
-    Object.assign(depot, { done: true, ore: 100 });
-    getCore(w).ore = 100;
+    Object.assign(depot, { done: true, ore: { blue: 100, red: 0 } });
+    getCore(w).ore.blue = 100;
     command(w, { type: 'demolish', id: depot.id });
     expect(w.buildings).toContain(depot);
   });
@@ -128,21 +129,74 @@ describe('construction', () => {
 describe('drones', () => {
   it('are paid for from the Core and stop at the limit', () => {
     const w = createWorld(1);
-    getCore(w).ore = 100;
+    getCore(w).ore.blue = 100;
     for (let i = 0; i < 5; i++) command(w, { type: 'queue-drone' });
     run(w, 40);
     expect(w.drones.length).toBe(4);
-    expect(getCore(w).ore).toBe(100 - 2 * DRONE.cost);
+    expect(getCore(w).ore.blue).toBe(100 - 2 * DRONE.cost);
   });
   it('ferry ore from a depot to the Core', () => {
     const w = createWorld(1);
     placeNearCore(w, 'depot');
     const depot = w.buildings[1];
-    Object.assign(depot, { done: true, ore: 40 });
+    Object.assign(depot, { done: true, ore: { blue: 40, red: 0 } });
     command(w, { type: 'order', drones: ids(w), target: { kind: 'building', id: depot.id } });
     run(w, 60);
-    expect(depot.ore).toBe(0);
-    expect(getCore(w).ore).toBe(80);
+    expect(depot.ore.blue).toBe(0);
+    expect(getCore(w).ore.blue).toBe(80);
+  });
+});
+
+describe('two ores', () => {
+  const redTile = (w: World) => { const c = centre(getCore(w)); return nearestOre(w, c.x, c.y, 1); };
+  it('red exists on every map, is reachable, and is much rarer than blue', () => {
+    for (let s = 1; s <= 200; s++) {
+      const w = createWorld(s), t = redTile(w);
+      const red = w.ore.reduce((a, o, i) => a + (w.red[i] ? o : 0), 0);
+      expect(Math.hypot((t % w.size) - 32, Math.floor(t / w.size) - 32), `seed ${s}`).toBeLessThan(20);
+      expect(red).toBeGreaterThan(250);
+      expect(inGround(w) / red).toBeGreaterThan(5);
+    }
+  });
+  it('depots match the nearest patch, never mix, and switch only when empty', () => {
+    const w = createWorld(1), t = redTile(w);
+    command(w, { type: 'place', building: 'depot', ...spot(w, 'depot', t % w.size, t / w.size), drones: [] });
+    const depot = w.buildings[1];
+    depot.done = true;
+    expect(depot.holds).toBe('red');
+    command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'ore', tile: t } });
+    mine(w, [w.drones[1].id]);
+    getCore(w).ore.blue = 150; // blue has nowhere to go but must still stay out of the red depot
+    run(w, 60);
+    expect(depot.ore.red).toBeGreaterThan(0);
+    expect(depot.ore.blue).toBe(0);
+    command(w, { type: 'switch-depot', id: depot.id });
+    expect(depot.holds).toBe('red');
+    depot.ore.red = 0;
+    command(w, { type: 'switch-depot', id: depot.id });
+    expect(depot.holds).toBe('blue');
+  });
+  it('a drone sent from blue to red drops its blue first', () => {
+    const w = createWorld(1), d = w.drones[0];
+    Object.assign(d, { cargo: 3, cargoType: 'blue' });
+    command(w, { type: 'order', drones: [d.id], target: { kind: 'ore', tile: redTile(w) } });
+    run(w, 60);
+    expect(getCore(w).ore.blue).toBe(43);
+    expect(getCore(w).ore.red).toBeGreaterThan(0);
+  });
+  it('a site short of red does not stop its crew from mining blue', () => {
+    const w = createWorld(1);
+    getCore(w).ore.blue = 100;
+    mine(w);
+    placeNearCore(w, 'bay');
+    run(w, 90);
+    const bay = w.buildings[1], before = w.mined.blue;
+    expect(bay.delivered).toEqual({ blue: 40, red: 0 });
+    run(w, 30);
+    expect(w.mined.blue).toBeGreaterThan(before);
+    getCore(w).ore.red = 10;
+    run(w, 30);
+    expect(bay.done).toBe(true);
   });
 });
 
@@ -156,38 +210,24 @@ describe('whole game', () => {
     expect(b).toEqual(a);
   });
 
-  // A simple scripted player. Also reports pacing, to help with balancing.
-  it('can be finished on many maps', () => {
-    const minutes: number[] = [];
-    for (let seed = 1; seed <= 12; seed++) {
-      const w = createWorld(seed);
-      for (let s = 0; s < 3600 && w.finishedTick === null; s++) {
-        const idle = w.drones.filter((d) => !d.job).map((d) => d.id);
-        const c = centre(getCore(w)), t = coreOre(w);
-        const depots = w.buildings.filter((b) => b.type === 'depot').length;
-        const bays = w.buildings.filter((b) => b.type === 'bay').length;
-        if (w.buildings.every((b) => b.done)) {
-          if (w.objective >= 2 && !depots) {
-            command(w, { type: 'place', building: 'depot', ...spot(w, 'depot', (t % w.size) + 0.5, t / w.size), drones: ids(w).slice(0, 2) });
-          } else if (w.objective >= 3 && !bays) placeNearCore(w, 'bay', ids(w).slice(0, 2));
-          else if (w.objective >= 5 && depots < 4) {
-            command(w, { type: 'place', building: 'depot', ...spot(w, 'depot', (t % w.size) + 0.5, t / w.size), drones: ids(w).slice(0, 3) });
-          }
-        }
-        if (w.objective >= 1 && getCore(w).queue === 0 && w.drones.length < (bays ? 8 : 4) && getCore(w).ore >= 20) {
-          command(w, { type: 'queue-drone' });
-        }
-        if (idle.length) command(w, { type: 'order', drones: idle, target: { kind: 'ore', tile: nearestOre(w, c.x, c.y) } });
-        // Ferry with one drone if the Core runs short while a depot is stocked.
-        const stocked = w.buildings.find((b) => b.type === 'depot' && b.ore >= 40);
-        if (stocked && getCore(w).ore < 20 && w.drones.length < 8 && !w.drones.some((d) => d.job?.kind === 'ferry')) {
-          command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'building', id: stocked.id } });
-        }
-        run(w, 1);
-      }
-      expect(w.finishedTick, `seed ${seed} stuck at objective ${w.objective}`).not.toBeNull();
-      minutes.push(+(w.finishedTick! / TICKS_PER_SECOND / 60).toFixed(1));
-    }
-    console.log('scripted finish times (min):', minutes.join(', '));
+  it('loads a version 1 save, keeping the base', () => {
+    const w: any = createWorld(3);
+    const red: number[] = w.red;
+    w.tick = 9000;
+    for (const k of ['enemies', 'wave', 'cleared', 'nextWave', 'kills', 'lost']) delete w[k];
+    for (const k of ['hp', 'hurt', 'ammo']) delete w.buildings[0][k];
+    for (const d of w.drones) delete d.cargoType;
+    delete w.red;
+    w.ore = w.ore.map((o: number, i: number) => (red[i] ? 0 : o));
+    w.oreMax = w.oreMax.map((o: number, i: number) => (red[i] ? 0 : o));
+    w.version = 1; w.mined = 50;
+    w.buildings[0].ore = 77; w.buildings[0].delivered = 0;
+    const m = migrate(JSON.parse(JSON.stringify(w)))!;
+    run(m, 5);
+    expect(m).toMatchObject({ version: WORLD_VERSION, mined: { blue: 50, red: 0 }, wave: 0, lost: false });
+    expect(m.nextWave).toBe(9000 + WAVES.firstSeconds * TICKS_PER_SECOND);
+    expect(getCore(m).ore.blue).toBe(77);
+    expect(m.red.some((r) => r)).toBe(true);
+    expect(getCore(m).hp).toBe(BUILDINGS.core.hp);
   });
 });

@@ -1,6 +1,7 @@
-import { BUILDINGS, DRONE, TICKS_PER_SECOND, type BuildingType } from '../sim/data';
+import { spawnPoint, waveAngles } from '../sim/combat';
+import { BUILDINGS, DRONE, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, storageCap, totalOre } from '../sim/sim';
+import { crewOf, droneCap, getBuilding, getCore, totalOre } from '../sim/sim';
 import { centre, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
@@ -12,16 +13,17 @@ const attr = (e: Element, k: string, v: boolean) => { if (e.getAttribute(k) !== 
 
 const STATUS: Record<DroneStatus, string> = {
   idle: 'idle', moving: 'moving', mining: 'mining', delivering: 'delivering', building: 'building',
-  ferrying: 'ferrying', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore',
+  ferrying: 'ferrying', supplying: 'loading turrets', 'standing-by': 'standing by, turrets full', 'storage-full': 'waiting, storage full', 'no-ore': 'waiting for ore',
 };
 
 const KEYS = {
   mouse: [
     ['Click or drag a box', 'Select drones. Hold Shift to add more'],
-    ['Right-click', 'Send drones to ore, a site, a depot or open ground'],
+    ['Right-click', 'Send drones to ore, a site, a depot, a turret or open ground'],
     ['W A S D or arrows', 'Move the camera. Dragging with the middle button also works'],
     ['Scroll', 'Zoom'],
-    ['1, 2', 'Place a building. Hold Shift to place several'],
+    ['Q, E', 'Turn the view'],
+    ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['F, G', 'Select idle drones, or all drones'],
     ['B', 'Build a drone'],
     ['Space', 'Pause. You can still give orders'],
@@ -30,7 +32,7 @@ const KEYS = {
   ],
   touch: [
     ['Tap', 'Select a drone or building'],
-    ['Tap with drones selected', 'Send them to ore, a site or a depot'],
+    ['Tap with drones selected', 'Send them to ore, a site, a depot or a turret'],
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
     ['Place a building', 'Pick it below, tap a spot, then press Place here'],
@@ -44,7 +46,7 @@ export class Hud {
   constructor(private r: Renderer, private input: Input) {
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) {
       const d = BUILDINGS[b.dataset.build as BuildingType];
-      b.querySelector('span')!.textContent = `${d.cost} ore`;
+      b.querySelector('span')!.textContent = RESOURCES.filter((r) => d.cost[r]).map((r) => `${d.cost[r]} ${r}`).join(', ');
       b.title = d.blurb;
     }
   }
@@ -78,8 +80,10 @@ export class Hud {
 
   update(w: World, speed: number, time: number) {
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
-    text('s-core', `${core.ore}/${BUILDINGS.core.storage}`);
-    text('s-total', `${totalOre(w)}/${storageCap(w)}`);
+    for (const r of RESOURCES) {
+      text(`s-${r}`, `${core.ore[r]}/${BUILDINGS.core.storage[r]}`);
+      text(`s-${r}-all`, innerWidth <= 620 ? r : `${r} in Core, ${totalOre(w, r)} in all`);
+    }
     text('s-drones', `${w.drones.length}/${cap}`);
     for (const b of document.querySelectorAll<HTMLElement>('[data-speed]')) attr(b, 'aria-pressed', +b.dataset.speed! === speed);
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) attr(b, 'aria-pressed', this.input.ghost?.type === b.dataset.build);
@@ -87,14 +91,52 @@ export class Hud {
     text('idle-n', `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
     const secs = Math.ceil(core.timer / TICKS_PER_SECOND);
-    text('drone-n', core.queue ? (core.timer ? `${secs} s, ${core.queue} queued` : `waiting for ${DRONE.cost} ore`)
-      : w.drones.length >= cap ? 'limit reached' : `${DRONE.cost} ore`);
+    text('drone-n', core.queue ? (core.timer ? `${secs} s, ${core.queue} queued` : `waiting for ${DRONE.cost} blue`)
+      : w.drones.length >= cap ? 'limit reached' : `${DRONE.cost} blue`);
     attr($('drone'), 'aria-disabled', w.drones.length + core.queue >= cap);
 
+    this.wave(w);
     this.goal(w);
     this.panel(w);
     this.drawLabels(w);
     if (time - this.miniAt > 0.15) { this.miniAt = time; this.minimap(w); }
+  }
+
+  private wave(w: World) {
+    const s = Math.max(0, Math.ceil((w.nextWave - w.tick) / TICKS_PER_SECOND));
+    text('w-next', `Wave ${w.wave + 1} in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+    text('w-now', w.enemies.length ? `${w.enemies.length} attacking` : '');
+
+    // Markers at the edge of the screen: where the next wave will come from.
+    const points = waveAngles(w, w.wave + 1).map((a) => spawnPoint(w, a));
+    const marks = $('marks');
+    while (marks.children.length < points.length) marks.append(document.createElement('span'));
+    [...marks.children].forEach((el, i) => {
+      const e = el as HTMLElement, p = points[i];
+      e.hidden = !p || w.lost;
+      if (!p) return;
+      const top = $('top').offsetHeight + 40, bottom = innerHeight - $('build').offsetHeight - 56, side = 70;
+      const v = this.r.toView(p.x - this.r.target.x, p.y - this.r.target.y);
+      // Follow the direction out from the middle of the screen until it meets the edge.
+      const cx = innerWidth / 2, cy = (top + bottom) / 2, len = Math.hypot(v.x, v.y) || 1, dx = v.x / len, dy = v.y / len;
+      const reach = Math.min((cx - side) / Math.max(1e-3, Math.abs(dx)), (bottom - top) / 2 / Math.max(1e-3, Math.abs(dy)));
+      const label = `Wave ${w.wave + 1}`;
+      if (e.textContent !== label) e.textContent = label;
+      e.style.transform = `translate(${(cx + dx * reach).toFixed(1)}px,${(cy + dy * reach).toFixed(1)}px) translate(-50%,-50%)`;
+      e.style.setProperty('--turn', `${Math.atan2(dy, dx)}rad`);
+    });
+  }
+
+  /** Shown when the game is won or lost. */
+  ending(w: World) {
+    const s = Math.floor(w.tick / TICKS_PER_SECOND);
+    text('end-title', w.lost ? 'The Core is lost' : 'You held the line');
+    text('end-text', w.lost
+      ? `You beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'} and killed ${w.kills} in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}. Survive ${WAVES.goal} waves to win.`
+      : `All ${WAVES.goal} waves beaten, with ${w.kills} kills. The swarm keeps growing if you want to see how far you get.`);
+    $('end-go').hidden = w.lost;
+    const d = $<HTMLDialogElement>('end');
+    if (!d.open) d.showModal();
   }
 
   private goal(w: World) {
@@ -103,7 +145,7 @@ export class Hud {
       const s = Math.floor((w.finishedTick ?? 0) / TICKS_PER_SECOND);
       text('g-title', 'All goals complete');
       text('g-count', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-      text('g-hint', 'That is the end of this version. Keep building, or start a new map from Controls.');
+      text('g-hint', 'The waves keep coming and growing. Start a new map from Controls when you like.');
       $('g-bar').style.width = '100%';
       return;
     }
@@ -120,6 +162,8 @@ export class Hud {
     $('panel').hidden = !ghost && !selected.size && !b;
     $('place-ok').hidden = !ghost || !this.input.touch;
     $('place-no').hidden = !ghost;
+    $('switch').hidden = !!ghost || b?.type !== 'depot' || b.ore[b.holds] > 0;
+    if (b) text('switch', `Store ${b.holds === 'blue' ? 'red' : 'blue'} instead`);
     $('demolish').hidden = !!ghost || !b || b.type === 'core';
     $('cancel-drone').hidden = !!ghost || b?.type !== 'core' || !b.queue;
     if (ghost) {
@@ -127,8 +171,10 @@ export class Hud {
       text('p-text', ghost.ok ? BUILDINGS[ghost.type].blurb : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
-      text('p-title', b.done ? d.name : `${d.name} site`);
-      text('p-text', b.done ? d.blurb : `${b.delivered} of ${d.cost} ore delivered. Drones on it: ${crewOf(w, b.id)}`);
+      text('p-title', b.type === 'depot' ? `${b.holds === 'blue' ? 'Blue' : 'Red'} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
+      text('p-text', b.done
+        ? (d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded. ` : '') + d.blurb
+        : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${r}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (selected.size) {
       const n = new Map<string, number>();
       for (const d of w.drones) if (selected.has(d.id)) n.set(STATUS[d.status], (n.get(STATUS[d.status]) ?? 0) + 1);
@@ -144,34 +190,60 @@ export class Hud {
       let e = this.labels.get(l.id);
       if (!e) { e = document.createElement('span'); $('labels').append(e); this.labels.set(l.id, e); }
       if (e.textContent !== l.text) e.textContent = l.text;
-      e.className = l.warn ? 'warn' : '';
+      e.className = `${l.warn ? 'warn' : ''}${l.health < 1 ? ' hurt' : ''}`;
+      e.style.setProperty('--hp', `${l.health * 100}%`);
       e.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) translate(-50%,0)`;
     }
     for (const [id, e] of this.labels) if (!seen.has(id)) { e.remove(); this.labels.delete(id); }
   }
 
+  /** Minimap scale. The map is turned to match the main view, and shrunk so its corners still fit. */
+  private miniScale(w: World, px: number) {
+    return px / (w.size * (Math.abs(Math.cos(this.r.yaw)) + Math.abs(Math.sin(this.r.yaw))));
+  }
+
+  /** Map position under a point on the minimap, given as 0 to 1 across and down. */
+  miniToMap(w: World, u: number, v: number) {
+    const k = this.miniScale(w, 1), p = this.r.toGround((u - 0.5) / k, (v - 0.5) / k);
+    return { x: p.x + w.size / 2, y: p.y + w.size / 2 };
+  }
+
   private minimap(w: World) {
-    const cv = $<HTMLCanvasElement>('mini'), g = cv.getContext('2d')!, k = cv.width / w.size;
+    const cv = $<HTMLCanvasElement>('mini'), g = cv.getContext('2d')!, k = this.miniScale(w, cv.width), n = w.size;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.translate(cv.width / 2, cv.height / 2);
+    g.rotate(this.r.yaw);
+    g.scale(k, k);
+    g.translate(-n / 2, -n / 2);
     g.fillStyle = '#7a4f73';
-    g.fillRect(0, 0, cv.width, cv.height);
+    g.fillRect(0, 0, n, n);
     for (let i = 0; i < w.ore.length; i++) {
       if (!w.rocks[i] && w.ore[i] <= 0) continue;
-      g.fillStyle = w.rocks[i] ? '#523558' : '#3fe6cf';
-      g.fillRect((i % w.size) * k, Math.floor(i / w.size) * k, k, k);
+      g.fillStyle = w.rocks[i] ? '#523558' : w.red[i] ? '#ff5468' : '#5cb8ff';
+      g.fillRect(i % n, Math.floor(i / n), 1.05, 1.05);
     }
+    const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
     for (const b of w.buildings) {
       const d = BUILDINGS[b.type];
       g.fillStyle = b.done ? '#ffffff' : '#ffffff88';
-      g.fillRect(b.x * k, b.y * k, d.w * k, d.h * k);
+      g.fillRect(b.x, b.y, d.w, d.h);
     }
-    g.fillStyle = '#ff6f5c';
-    for (const d of w.drones) g.fillRect(d.x * k - 2, d.y * k - 2, 4, 4);
+    for (const d of w.drones) dot(d.x, d.y, 0.6, '#ffc93c');
+    for (const e of w.enemies) dot(e.x, e.y, 0.7, '#c2f04a');
+    for (const a of waveAngles(w, w.wave + 1)) {
+      const p = spawnPoint(w, a);
+      g.fillStyle = '#ffc93c';
+      g.beginPath();
+      g.arc(p.x, p.y, 2.4, 0, 7);
+      g.fill();
+    }
     g.strokeStyle = '#ffffff';
-    g.lineWidth = 2;
+    g.lineWidth = 0.7;
     g.beginPath();
     for (const [x, y] of [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]]) {
       const p = this.r.groundAt(x, y);
-      g.lineTo(p.x * k, p.y * k);
+      g.lineTo(p.x, p.y);
     }
     g.closePath();
     g.stroke();

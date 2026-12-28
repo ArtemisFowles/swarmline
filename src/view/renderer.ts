@@ -1,23 +1,29 @@
 import * as THREE from 'three';
-import { BUILDINGS, type BuildingType } from '../sim/data';
-import { crewOf, getBuilding, isStore } from '../sim/sim';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BUILDINGS, RESOURCES, type BuildingType, type Res } from '../sim/data';
+import { crewOf, getBuilding, isStore, type GameEvent } from '../sim/sim';
 import { centre, rng, type Building, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
 // Sim (x, y) is ground (x, z) here; one tile is one unit.
 
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
+/** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
+export const DEFAULT_YAW = 25;
 const HOVER = 1.7;
-const C = { ground: '#8a5d80', dark: '#5d3c5c', ore: '#2fdcc6', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', hot: '#ff6f5c' };
+const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', white: '#f4eef2', grey: '#a99aad', deep: '#3a2442', trim: '#ffc93c', bug: '#c2f04a', bad: '#ff3f55' };
 
 const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
 const M = {
-  white: mat(C.white), grey: mat(C.grey), deep: mat(C.deep), hot: mat(C.hot),
-  ore: mat(C.ore, { roughness: 0.3, emissive: '#0d6f68', emissiveIntensity: 0.7 }),
+  white: mat(C.white), grey: mat(C.grey), deep: mat(C.deep), trim: mat(C.trim),
+  blue: mat(C.blue, { roughness: 0.3, emissive: '#0a4f9e', emissiveIntensity: 0.6 }),
+  red: mat(C.red, { roughness: 0.3, emissive: '#8a0d22', emissiveIntensity: 0.6 }),
+  bug: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, flatShading: true }),
+  spark: new THREE.MeshBasicMaterial({ color: C.bug }),
   rock: mat(C.rock, { roughness: 1 }),
-  ghostOk: new THREE.MeshBasicMaterial({ color: C.ore, transparent: true, opacity: 0.45, depthWrite: false }),
-  ghostBad: new THREE.MeshBasicMaterial({ color: C.hot, transparent: true, opacity: 0.5, depthWrite: false }),
+  ghostOk: new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.45, depthWrite: false }),
+  ghostBad: new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.5, depthWrite: false }),
   site: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false }),
 };
 
@@ -37,9 +43,9 @@ const MODELS: Record<BuildingType, () => THREE.Group> = {
     const g = new THREE.Group();
     part(g, cyl(1.45, 1.5, 0.35), M.deep, 0, 0.17).rotation.y = Math.PI / 8;
     part(g, cyl(1.15, 1.4, 0.7), M.white, 0, 0.7).rotation.y = Math.PI / 8;
-    part(g, cyl(0.8, 0.8, 0.12), M.hot, 0, 1.1).rotation.y = Math.PI / 8;
+    part(g, cyl(0.8, 0.8, 0.12), M.trim, 0, 1.1).rotation.y = Math.PI / 8;
     part(g, cyl(0.62, 0.62, 0.16), M.deep, 0, 1.14).rotation.y = Math.PI / 8;
-    part(g, new THREE.OctahedronGeometry(0.3), M.ore, 0, 1.4);
+    part(g, new THREE.OctahedronGeometry(0.3), M.blue, 0, 1.4);
     for (let i = 0; i < 4; i++) {
       const a = Math.PI / 4 + (i * Math.PI) / 2;
       part(g, box(0.45, 0.9, 0.45), M.grey, Math.cos(a) * 1.5, 0.45, Math.sin(a) * 1.5).rotation.y = -a;
@@ -52,9 +58,9 @@ const MODELS: Record<BuildingType, () => THREE.Group> = {
     for (const s of [-1, 1]) {
       part(g, box(1.8, 0.75, 0.16), M.white, 0, 0.5, s * 0.82);
       part(g, box(0.16, 0.75, 1.8), M.white, s * 0.82, 0.5, 0);
-      part(g, box(0.5, 0.2, 0.2), M.hot, 0, 0.92, s * 0.82);
+      part(g, box(0.9, 0.2, 0.24), M.blue, 0, 0.92, s * 0.82).name = 'sign';
     }
-    const heap = part(g, box(1.45, 0.6, 1.45), M.ore, 0, 0.2, 0);
+    const heap = part(g, box(1.45, 0.6, 1.45), M.blue, 0, 0.2, 0);
     heap.name = 'fill';
     return g;
   },
@@ -63,24 +69,71 @@ const MODELS: Record<BuildingType, () => THREE.Group> = {
     part(g, box(1.85, 0.3, 1.85), M.deep, 0, 0.15);
     for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       part(g, cyl(0.38, 0.42, 0.2, 12), M.white, x * 0.45, 0.4, z * 0.45);
-      part(g, cyl(0.2, 0.2, 0.06, 12), M.hot, x * 0.45, 0.52, z * 0.45);
+      part(g, cyl(0.2, 0.2, 0.06, 12), M.trim, x * 0.45, 0.52, z * 0.45);
     }
     part(g, box(0.16, 1, 0.16), M.grey, 0, 0.6, 0);
     part(g, box(0.34, 0.12, 0.34), M.white, 0, 1.12, 0);
     return g;
   },
+  turret() {
+    const g = new THREE.Group(), head = new THREE.Group();
+    part(g, cyl(0.42, 0.48, 0.3), M.deep, 0, 0.15);
+    head.name = 'head';
+    head.position.y = 0.52;
+    part(head, box(0.5, 0.36, 0.5), M.white);
+    part(head, box(0.3, 0.1, 0.3), M.trim, 0, 0.22, 0);
+    part(head, box(0.14, 0.14, 0.6), M.deep, 0, 0.02, -0.5);
+    g.add(head);
+    return g;
+  },
+  heavy() {
+    const g = new THREE.Group(), head = new THREE.Group();
+    part(g, cyl(0.9, 0.98, 0.35), M.deep, 0, 0.17);
+    part(g, cyl(0.68, 0.76, 0.3), M.grey, 0, 0.48);
+    head.name = 'head';
+    head.position.y = 0.95;
+    part(head, box(0.95, 0.6, 1.05), M.white);
+    part(head, box(0.5, 0.14, 0.5), M.red, 0, 0.36, 0.1);
+    for (const s of [-1, 1]) {
+      part(head, box(0.2, 0.2, 1), M.deep, s * 0.25, 0, -0.95);
+      part(head, box(0.26, 0.26, 0.16), M.trim, s * 0.25, 0, -1.4);
+    }
+    g.add(head);
+    return g;
+  },
 };
+
+/** One merged mesh per creature, drawn many times, so big swarms stay cheap. Faces -z. */
+function bugGeometry() {
+  const tint = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number, ry = 0, rz = 0) => {
+    const o = (g.index ? g.toNonIndexed() : g).rotateZ(rz).rotateY(ry).translate(x, y, z), c = new THREE.Color(color);
+    const n = o.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    o.deleteAttribute('uv');
+    return o.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  };
+  const parts = [
+    tint(new THREE.IcosahedronGeometry(0.3).scale(1, 0.75, 1.25), C.bug, 0, 0.32, 0.12),
+    tint(new THREE.IcosahedronGeometry(0.18), '#e9ffa0', 0, 0.3, -0.3),
+    tint(box(0.06, 0.06, 0.22), '#2b1d33', -0.1, 0.24, -0.5, 0.35),
+    tint(box(0.06, 0.06, 0.22), '#2b1d33', 0.1, 0.24, -0.5, -0.35),
+  ];
+  for (const s of [-1, 1]) for (const z of [-0.2, 0.05, 0.3]) {
+    parts.push(tint(box(0.42, 0.06, 0.07), '#2b1d33', s * 0.38, 0.2, z * 1.2, s * z * -1.4, s * -0.55));
+  }
+  return mergeGeometries(parts)!;
+}
 
 function droneModel() {
   const g = new THREE.Group();
   part(g, box(0.36, 0.2, 0.5), M.white);
-  part(g, box(0.2, 0.1, 0.12), M.hot, 0, 0.06, -0.26);
+  part(g, box(0.2, 0.1, 0.12), M.trim, 0, 0.06, -0.26);
   for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
     part(g, box(0.12, 0.07, 0.12), M.grey, x * 0.25, 0.04, z * 0.25);
     const r = part(g, cyl(0.21, 0.21, 0.03, 10), M.deep, x * 0.34, 0.11, z * 0.34);
     r.castShadow = false;
   }
-  part(g, new THREE.OctahedronGeometry(0.2), M.ore, 0, -0.22, 0).name = 'cargo';
+  part(g, new THREE.OctahedronGeometry(0.2), M.blue, 0, -0.22, 0).name = 'cargo';
   const ring = part(g, new THREE.RingGeometry(0.56, 0.68, 24), new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true }), 0, -0.1, 0);
   ring.rotation.x = -Math.PI / 2;
   ring.castShadow = ring.receiveShadow = false;
@@ -89,8 +142,10 @@ function droneModel() {
   return g;
 }
 
-interface DroneView { g: THREE.Group; cargo: THREE.Object3D; ring: THREE.Object3D; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group; fill?: THREE.Object3D }
+interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; px: number; py: number; x: number; y: number; h: number }
+interface BuildingView { g: THREE.Group; model: THREE.Group; ghost: THREE.Group; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; holds?: Res }
+interface BugView { x: number; y: number; px: number; py: number; turn: number }
+interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: number; born: number }
 
 export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean }
 
@@ -98,14 +153,21 @@ export class Renderer {
   readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 250);
   target = new THREE.Vector2();
   distance = 30;
+  yaw = THREE.MathUtils.degToRad(DEFAULT_YAW);
   private gl: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private map = new THREE.Group();
   private things = new THREE.Group();
   private grid!: THREE.LineSegments;
-  private oreMesh!: THREE.InstancedMesh;
-  private oreSlots: { tile: number; pos: THREE.Vector3; rot: number; size: number }[] = [];
-  private oreSeen: number[] = [];
+  private oreMeshes: { mesh: THREE.InstancedMesh; slots: { tile: number; pos: THREE.Vector3; rot: number; size: number }[]; seen: number[]; res: Res }[] = [];
+  private bugs: THREE.InstancedMesh;
+  private bugViews = new Map<number, BugView>();
+  private sparks: Spark[] = [];
+  private sparkMesh: THREE.InstancedMesh;
+  private shots: { from: THREE.Vector3; to: THREE.Vector3; born: number }[] = [];
+  private tracers: THREE.LineSegments;
+  private range: THREE.LineLoop;
+  private now = 0;
   private drones = new Map<number, DroneView>();
   private buildings = new Map<number, BuildingView>();
   private ghosts = new Map<BuildingType, THREE.Group>();
@@ -127,7 +189,15 @@ export class Renderer {
     this.outline = new THREE.LineSegments(new THREE.EdgesGeometry(box(1, 0.02, 1)),
       new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false }));
     this.outline.renderOrder = 5;
-    this.scene.add(this.routes, this.outline);
+    this.bugs = new THREE.InstancedMesh(bugGeometry(), M.bug, 600);
+    this.sparkMesh = new THREE.InstancedMesh(box(0.13, 0.13, 0.13), M.spark, 240);
+    this.bugs.castShadow = true;
+    this.tracers = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#fff3c4' }));
+    for (const m of [this.bugs, this.sparkMesh, this.tracers]) m.frustumCulled = false;
+    this.range = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+      Array.from({ length: 72 }, (_, i) => new THREE.Vector3(Math.cos((i / 72) * 6.2832), 0, Math.sin((i / 72) * 6.2832)))),
+      new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.8 }));
+    this.scene.add(this.routes, this.outline, this.bugs, this.sparkMesh, this.tracers, this.range);
   }
 
   /** Builds everything that only changes with a new map. */
@@ -141,6 +211,9 @@ export class Renderer {
     this.drones.clear();
     this.buildings.clear();
     this.ghosts.clear();
+    this.bugViews.clear();
+    this.sparks = [];
+    this.shots = [];
     const n = w.size, rand = rng(w.seed + 99);
 
     const sun = new THREE.DirectionalLight('#fff0dc', 2.6);
@@ -193,22 +266,25 @@ export class Renderer {
     rockMesh.castShadow = rockMesh.receiveShadow = true;
     this.map.add(rockMesh);
 
-    this.oreSlots = [];
-    w.oreMax.forEach((max, tile) => {
-      if (!max) return;
-      for (let k = 0; k < 3; k++) {
-        const ang = (k / 3) * 6.28 + rand() * 1.5;
-        this.oreSlots.push({
-          tile, rot: rand() * 6, size: 0.65 + rand() * 0.5,
-          pos: new THREE.Vector3((tile % n) + 0.5 + Math.cos(ang) * 0.25, 0.12, Math.floor(tile / n) + 0.5 + Math.sin(ang) * 0.25),
-        });
-      }
+    // Red crystals are taller and thinner than blue, so shape tells them apart as well as colour.
+    this.oreMeshes = RESOURCES.map((res) => {
+      const slots: (typeof this.oreMeshes)[number]['slots'] = [];
+      w.oreMax.forEach((max, tile) => {
+        if (!max || !!w.red[tile] !== (res === 'red')) return;
+        for (let k = 0; k < 3; k++) {
+          const ang = (k / 3) * 6.28 + rand() * 1.5;
+          slots.push({
+            tile, rot: rand() * 6, size: 0.65 + rand() * 0.5,
+            pos: new THREE.Vector3((tile % n) + 0.5 + Math.cos(ang) * 0.25, 0.12, Math.floor(tile / n) + 0.5 + Math.sin(ang) * 0.25),
+          });
+        }
+      });
+      const mesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.26), M[res], slots.length);
+      mesh.castShadow = true;
+      mesh.frustumCulled = false;
+      this.map.add(mesh);
+      return { mesh, slots, seen: [], res };
     });
-    this.oreMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.26), M.ore, this.oreSlots.length);
-    this.oreMesh.castShadow = true;
-    this.oreMesh.frustumCulled = false;
-    this.oreSeen = [];
-    this.map.add(this.oreMesh);
   }
 
   resize() {
@@ -225,15 +301,53 @@ export class Renderer {
       const v = this.drones.get(d.id);
       if (v) { v.px = d.x; v.py = d.y; }
     }
+    for (const e of w.enemies) {
+      const v = this.bugViews.get(e.id);
+      if (v) { v.px = e.x; v.py = e.y; }
+    }
   }
 
   placeCamera(size: number) {
     this.distance = Math.min(75, Math.max(12, this.distance));
     this.target.x = Math.min(size, Math.max(0, this.target.x));
     this.target.y = Math.min(size, Math.max(0, this.target.y));
-    this.camera.position.set(this.target.x, Math.cos(TILT) * this.distance, this.target.y + Math.sin(TILT) * this.distance);
+    const back = Math.sin(TILT) * this.distance;
+    this.camera.position.set(this.target.x + Math.sin(this.yaw) * back, Math.cos(TILT) * this.distance, this.target.y + Math.cos(this.yaw) * back);
     this.camera.lookAt(this.target.x, 0, this.target.y);
     this.camera.updateMatrixWorld();
+  }
+
+  /** Turns a screen direction (right, down) into a ground direction. */
+  toGround(right: number, down: number) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    return { x: right * c + down * s, y: down * c - right * s };
+  }
+
+  /** Turns a ground direction into a screen direction (right, down). */
+  toView(x: number, y: number) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+    return { x: x * c - y * s, y: x * s + y * c };
+  }
+
+  /** Shows the shots and deaths a tick produced. */
+  effects(events: GameEvent[]) {
+    for (const e of events) {
+      if (e.type === 'shot') {
+        const v = this.buildings.get(e.turret);
+        if (!v) continue;
+        const p = v.g.position;
+        v.aim = Math.atan2(p.x - e.x, p.z - e.y);
+        const from = new THREE.Vector3(p.x - Math.sin(v.aim) * 0.7, v.head?.position.y ?? 0.5, p.z - Math.cos(v.aim) * 0.7);
+        this.shots.push({ from, to: new THREE.Vector3(e.x, 0.3, e.y), born: this.now });
+      }
+      if (e.type === 'killed' || e.type === 'destroyed') {
+        const n = e.type === 'killed' ? 7 : 24;
+        for (let i = 0; i < n && this.sparks.length < 240; i++) {
+          const a = Math.random() * 6.28, s = 1 + Math.random() * 2.5;
+          this.sparks.push({ x: e.x, y: 0.4, z: e.y, vx: Math.cos(a) * s, vy: 2 + Math.random() * 3, vz: Math.sin(a) * s, born: this.now });
+        }
+      }
+    }
   }
 
   /** Point on the ground under a screen position. */
@@ -254,8 +368,11 @@ export class Renderer {
   }
 
   draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null) {
+    this.now = time;
     this.placeCamera(w.size);
     this.drawOre(w);
+    this.drawBugs(w, alpha);
+    this.drawEffects();
     for (const b of w.buildings) this.drawBuilding(b);
     for (const [id, v] of this.buildings) {
       if (!getBuilding(w, id)) { this.things.remove(v.g); this.buildings.delete(id); }
@@ -278,8 +395,13 @@ export class Renderer {
     const sel = selectedBuilding === null ? undefined : getBuilding(w, selectedBuilding);
     this.outline.visible = !!(ghost || sel);
     const o = ghost ?? sel;
+    this.range.visible = !!o && !!BUILDINGS[o.type].turret;
     if (o) {
       const c = centre(o), def = BUILDINGS[o.type];
+      if (def.turret) {
+        this.range.position.set(c.x, 0.06, c.y);
+        this.range.scale.setScalar(def.turret.range);
+      }
       this.outline.position.set(c.x, 0.05, c.y);
       this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
     }
@@ -290,18 +412,61 @@ export class Renderer {
     g.traverse((o) => { if (o instanceof THREE.Mesh) { o.material = m; o.castShadow = o.receiveShadow = false; } });
   }
 
+  private drawBugs(w: World, alpha: number) {
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    const alive = new Set<number>();
+    let k = 0;
+    for (const e of w.enemies) {
+      if (k >= 600) break;
+      alive.add(e.id);
+      let v = this.bugViews.get(e.id);
+      if (!v) this.bugViews.set(e.id, v = { x: e.x, y: e.y, px: e.x, py: e.y, turn: 0 });
+      const dx = e.x - v.px, dy = e.y - v.py;
+      if (Math.abs(dx) + Math.abs(dy) > 0.005) {
+        const t = Math.atan2(-dx, -dy) - v.turn;
+        v.turn += Math.atan2(Math.sin(t), Math.cos(t)) * 0.2;
+      }
+      v.x = v.px + dx * alpha;
+      v.y = v.py + dy * alpha;
+      const hop = this.still.matches ? 0 : Math.abs(Math.sin(this.now * 9 + e.id)) * 0.06;
+      this.bugs.setMatrixAt(k++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), one));
+    }
+    this.bugs.count = k;
+    this.bugs.instanceMatrix.needsUpdate = true;
+    for (const id of this.bugViews.keys()) if (!alive.has(id)) this.bugViews.delete(id);
+  }
+
+  private drawEffects() {
+    const m4 = new THREE.Matrix4();
+    this.sparks = this.sparks.filter((s) => this.now - s.born < 0.6);
+    this.sparks.forEach((s, k) => {
+      const t = this.now - s.born, size = 1 - t / 0.6;
+      m4.makeScale(size, size, size).setPosition(s.x + s.vx * t, Math.max(0.05, s.y + s.vy * t - 7 * t * t), s.z + s.vz * t);
+      this.sparkMesh.setMatrixAt(k, m4);
+    });
+    this.sparkMesh.count = this.sparks.length;
+    this.sparkMesh.instanceMatrix.needsUpdate = true;
+    this.shots = this.shots.filter((s) => this.now - s.born < 0.09);
+    this.tracers.geometry.dispose();
+    this.tracers.geometry = new THREE.BufferGeometry().setFromPoints(this.shots.flatMap((s) => [s.from, s.to]));
+    this.tracers.visible = this.shots.length > 0;
+  }
+
   private drawOre(w: World) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3();
-    let changed = false;
-    this.oreSlots.forEach((o, k) => {
-      const left = w.ore[o.tile];
-      if (this.oreSeen[k] === left) return;
-      this.oreSeen[k] = left;
-      changed = true;
-      const f = left > 0 ? (0.45 + 0.55 * (left / w.oreMax[o.tile])) * o.size : 0;
-      this.oreMesh.setMatrixAt(k, m4.compose(o.pos, q.setFromAxisAngle(up, o.rot), s.set(f, f * 1.9, f)));
-    });
-    if (changed) this.oreMesh.instanceMatrix.needsUpdate = true;
+    for (const { mesh, slots, seen, res } of this.oreMeshes) {
+      let changed = false;
+      slots.forEach((o, k) => {
+        const left = w.ore[o.tile];
+        if (seen[k] === left) return;
+        seen[k] = left;
+        changed = true;
+        const f = left > 0 ? (0.45 + 0.55 * (left / w.oreMax[o.tile])) * o.size : 0;
+        const wide = res === 'red' ? f * 0.7 : f;
+        mesh.setMatrixAt(k, m4.compose(o.pos, q.setFromAxisAngle(up, o.rot), s.set(wide, f * (res === 'red' ? 2.9 : 1.9), wide)));
+      });
+      if (changed) mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private drawBuilding(b: Building) {
@@ -312,15 +477,25 @@ export class Renderer {
       g.position.set(c.x, 0, c.y);
       g.add(model, ghost);
       this.things.add(g);
-      v = { g, model, ghost, fill: model.getObjectByName('fill') };
+      const signs: THREE.Mesh[] = [];
+      model.traverse((o) => { if (o.name === 'sign') signs.push(o as THREE.Mesh); });
+      v = { g, model, ghost, signs, aim: 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
       this.buildings.set(b.id, v);
     }
     const def = BUILDINGS[b.type];
     v.ghost.visible = !b.done;
-    v.model.visible = b.done || b.delivered > 0;
-    v.model.scale.y = b.done ? 1 : Math.max(0.05, b.delivered / def.cost);
+    v.model.visible = b.done || b.delivered.blue + b.delivered.red > 0;
+    v.model.scale.y = b.done ? 1 : Math.max(0.05, (b.delivered.blue + b.delivered.red) / (def.cost.blue + def.cost.red));
+    if (v.head) {
+      const t = v.aim - v.head.rotation.y;
+      v.head.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * 0.35;
+    }
+    if (v.fill && v.holds !== b.holds) {
+      v.holds = b.holds;
+      for (const m of [v.fill, ...v.signs]) m.material = M[b.holds];
+    }
     if (v.fill) {
-      const f = isStore(b) ? b.ore / def.storage : 0;
+      const f = isStore(b) ? b.ore[b.holds] / def.storage[b.holds] : 0;
       v.fill.visible = f > 0;
       v.fill.scale.y = Math.max(0.02, f);
       v.fill.position.y = 0.2 + 0.3 * f;
@@ -332,7 +507,7 @@ export class Renderer {
     if (!v) {
       const g = droneModel();
       this.things.add(g);
-      v = { g, cargo: g.getObjectByName('cargo')!, ring: g.getObjectByName('ring')!, px: d.x, py: d.y, x: d.x, y: d.y, h: HOVER };
+      v = { g, cargo: g.getObjectByName('cargo') as THREE.Mesh, ring: g.getObjectByName('ring')!, px: d.x, py: d.y, x: d.x, y: d.y, h: HOVER };
       this.drones.set(d.id, v);
     }
     const x = v.px + (d.x - v.px) * alpha, y = v.py + (d.y - v.py) * alpha;
@@ -348,6 +523,7 @@ export class Renderer {
     v.y = y;
     v.g.position.set(x, v.h + bob, y);
     v.cargo.visible = d.cargo > 0;
+    v.cargo.material = M[d.cargoType];
     v.cargo.scale.setScalar(0.6 + d.cargo * 0.15);
     v.ring.visible = selected;
     if (!selected || !d.job) return;
@@ -356,22 +532,30 @@ export class Renderer {
     if (j.kind === 'move') to = j;
     else if (j.kind === 'mine') to = { x: (j.tile % w.size) + 0.5, y: Math.floor(j.tile / w.size) + 0.5 };
     else {
-      const b = getBuilding(w, j.kind === 'build' ? j.site : j.from);
+      const b = getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' ? j.turret : j.from);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
   }
 
-  /** Text shown over buildings. */
-  labels(w: World): { id: number; text: string; warn: boolean; x: number; y: number }[] {
-    return w.buildings.filter((b) => !b.done || isStore(b)).map((b) => {
-      const c = centre(b), def = BUILDINGS[b.type];
-      const orphan = !b.done && crewOf(w, b.id) === 0;
-      return {
-        id: b.id, warn: orphan,
-        text: b.done ? `${b.ore}/${def.storage}` : orphan ? 'Needs a drone' : `${b.delivered}/${def.cost}`,
-        ...this.toScreen(c.x, c.y + def.h / 2 + 0.35),
-      };
+  /** Text shown under buildings. `health` is 0 to 1. */
+  labels(w: World): { id: number; text: string; warn: boolean; health: number; x: number; y: number }[] {
+    return w.buildings.flatMap((b) => {
+      const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
+      let text = '', warn = false;
+      if (!b.done) {
+        const left = RESOURCES.filter((r) => b.delivered[r] < def.cost[r]);
+        warn = crewOf(w, b.id) === 0;
+        text = warn ? 'Needs a drone' : left.map((r) => `${b.delivered[r]}/${def.cost[r]} ${r}`).join(', ');
+      } else if (def.turret) {
+        warn = b.ammo < def.turret.maxShots * 0.2;
+        text = b.ammo ? (warn ? `${b.ammo} shots left` : '') : 'No ammo';
+      } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
+      else if (b.type === 'depot') text = `${b.ore[b.holds]}/${def.storage[b.holds]} ${b.holds}`;
+      if (!text && health < 1) text = def.name;
+      if (!text) return [];
+      const down = this.toGround(0, def.h * 0.68 + 0.35);
+      return [{ id: b.id, text, warn, health, ...this.toScreen(c.x + down.x, c.y + down.y) }];
     });
   }
 }

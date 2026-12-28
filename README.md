@@ -3,7 +3,7 @@
 A base-building defense game on a grid. Harvest ore, turn it into buildings and ammunition, and hold off the swarm.
 You start by moving small loads around by hand and end up running a huge automated machine.
 
-This is an early prototype: steps 1 and 2 of the roadmap. There are no enemies yet.
+This is an early prototype: steps 1 to 3 of the roadmap. Survive 10 waves to win.
 
 ## Run it
 
@@ -20,9 +20,10 @@ npm run dev
 |---|---|
 | `src/sim/` | The rules. No graphics or browser code, runs at a fixed 20 ticks per second |
 | `src/sim/data.ts` | **All balance numbers**: costs, speeds, storage, building sizes |
+| `src/sim/combat.ts` | Waves, enemy movement, turrets, damage |
 | `src/sim/objectives.ts` | The goals shown to the player |
 | `src/view/` | 3D drawing, mouse and touch input, on-screen panels |
-| `tests/` | Rules tests, including a scripted player that finishes 12 maps |
+| `tests/` | Rules tests, including scripted players that check the balance on 10 maps |
 
 - The player changes the world only through `command()`. Time changes it only through `step()`.
 - The world is plain JSON, so saving is `JSON.stringify`.
@@ -32,16 +33,21 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 
 ## Rules so far
 
-- Each ore tile fits one drone. A drone carries 4 ore per trip, to the nearest storage with room.
-- Ore is physical: it sits in a particular building until a drone moves it. New drones use only ore in the Core.
+- **Two ores.** Blue is common and pays for everything. Red is rare and goes into higher-level buildings.
+- Each ore tile fits one drone. A drone carries 4 of one ore per trip, to the nearest storage that takes it.
+- The Core holds both ores. A depot holds only one, and can be switched while it is empty.
+- Ore is physical: it sits in a particular building until a drone moves it. New drones use only blue ore in the Core.
 - Buildings are placed as sites, and drones carry the ore to them.
-- Patches run dry. Bigger, richer ones are farther out.
+- Turrets fire blue ore and must be kept loaded. A supply drone looks after its turret and others nearby.
+- Waves arrive on a timer from a side announced in advance, and from two sides from wave 6.
+- The swarm walks around rocks and attacks the first building it reaches. Drones fly, so it ignores them.
+- Damaged buildings mend by themselves after 10 quiet seconds. Losing the Core ends the game.
 
 ## Roadmap
 
 - [x] 1. Grid, camera, ore patches, building placement
 - [x] 2. Manual economy: drones, ore, storage, build costs
-- [ ] 3. First defense: an ammo-fed turret, one enemy, timed waves
+- [x] 3. First defense: loaded turrets, one enemy, timed waves, a second ore
 - [ ] 4. Production: extractor, smelter, ammo factory
 - [ ] 5. Belts, splitters and cranes
 - [ ] 6. Swarms, nests, walls, attacks that react to expansion

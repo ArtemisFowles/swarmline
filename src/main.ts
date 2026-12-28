@@ -1,22 +1,23 @@
 import './style.css';
-import { TICKS_PER_SECOND, type BuildingType } from './sim/data';
+import { BUILDINGS, TICKS_PER_SECOND, type BuildingType } from './sim/data';
 import { OBJECTIVES } from './sim/objectives';
-import { command, step, type Command, type GameEvent } from './sim/sim';
-import { createWorld, WORLD_VERSION, type World } from './sim/world';
+import { command, getBuilding, step, type Command, type GameEvent } from './sim/sim';
+import { createWorld, migrate, type World } from './sim/world';
 import { $, Hud } from './view/hud';
 import { Input } from './view/input';
 import { Renderer } from './view/renderer';
 
-const SAVE_KEY = 'swarmline-save';
+const SAVE_KEY = 'swarmline-save', YAW_KEY = 'swarmline-view-turn';
 
 function loadSave(): World | null {
   try {
-    const w = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
-    return w?.version === WORLD_VERSION ? w : null;
+    return migrate(JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'));
   } catch { return null; }
 }
 function save() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(world)); } catch { /* storage unavailable: play without saving */ }
+  try {
+    localStorage.setItem(YAW_KEY, String(renderer.yaw));
+    localStorage.setItem(SAVE_KEY, JSON.stringify(world)); } catch { /* storage unavailable: play without saving */ }
 }
 
 const newSeed = () => 1 + Math.floor(Math.random() * 1e6);
@@ -28,9 +29,14 @@ const input = new Input(renderer, () => world, send, $('box'), onKey);
 const hud = new Hud(renderer, input);
 
 function handle(events: GameEvent[]) {
+  renderer.effects(events);
   for (const e of events) {
     if (e.type === 'notice') hud.toast(e.text);
     if (e.type === 'objective') hud.toast(`Done: ${OBJECTIVES[e.index].title}`);
+    if (e.type === 'wave') hud.toast(`Wave ${e.wave} is on its way`);
+    if (e.type === 'attacked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} under attack`);
+    if (e.type === 'destroyed') hud.toast(`${BUILDINGS[e.building].name} destroyed`);
+    if (e.type === 'won' || e.type === 'lost') { hud.ending(world); if (e.type === 'won') setSpeed(0); save(); }
   }
 }
 function send(c: Command) { handle(command(world, c)); }
@@ -41,6 +47,8 @@ const pickAll = () => input.select(world.drones.map((d) => d.id));
 function onKey(k: string) {
   if (k === '1') input.startPlacing('depot');
   if (k === '2') input.startPlacing('bay');
+  if (k === '3') input.startPlacing('turret');
+  if (k === '4') input.startPlacing('heavy');
   if (k === 'f') pickIdle();
   if (k === 'g') pickAll();
   if (k === 'b') send({ type: 'queue-drone' });
@@ -56,7 +64,9 @@ function start(w: World) {
   hud.reset();
   renderer.load(w);
   hud.openingView(w);
-  renderer.distance = innerWidth < innerHeight ? 44 : 32;
+  renderer.distance = innerWidth < innerHeight ? 46 : 34;
+  $<HTMLDialogElement>('end').close();
+  if (w.lost) hud.ending(w);
 }
 
 $('idle').onclick = pickIdle;
@@ -64,11 +74,15 @@ $('all').onclick = pickAll;
 $('drone').onclick = () => send({ type: 'queue-drone' });
 $('cancel-drone').onclick = () => send({ type: 'cancel-drone' });
 $('demolish').onclick = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
+$('switch').onclick = () => { if (input.building !== null) send({ type: 'switch-depot', id: input.building }); };
 $('place-ok').onclick = () => input.confirmPlace();
 $('place-no').onclick = () => { input.ghost = null; };
 $('help-open').onclick = () => hud.help();
 $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
 $('new-map').onclick = () => { $<HTMLDialogElement>('help').close(); start(createWorld(newSeed())); save(); };
+$('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resumeSpeed); };
+$('end-same').onclick = () => { start(createWorld(world.seed)); setSpeed(1); save(); };
+$('end-new').onclick = () => { start(createWorld(newSeed())); setSpeed(1); save(); };
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });
 
@@ -76,7 +90,8 @@ const mini = $<HTMLCanvasElement>('mini');
 const jump = (e: PointerEvent) => {
   if (!e.buttons) return;
   const r = mini.getBoundingClientRect();
-  renderer.target.set(((e.clientX - r.left) / r.width) * world.size, ((e.clientY - r.top) / r.height) * world.size);
+  const p = hud.miniToMap(world, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  renderer.target.set(p.x, p.y);
 };
 mini.addEventListener('pointerdown', (e) => { mini.setPointerCapture(e.pointerId); jump(e); });
 mini.addEventListener('pointermove', jump);
@@ -86,6 +101,10 @@ addEventListener('pagehide', save);
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 setInterval(save, 5000);
 
+try {
+  const turn = parseFloat(localStorage.getItem(YAW_KEY) ?? '');
+  if (Number.isFinite(turn)) renderer.yaw = turn;
+} catch { /* storage unavailable */ }
 renderer.resize();
 start(world);
 

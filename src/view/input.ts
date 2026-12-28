@@ -64,8 +64,10 @@ export class Input {
   update(dt: number) {
     const held = (...k: string[]) => (k.some((n) => this.keys.has(n)) ? 1 : 0);
     const s = this.r.distance * 0.5 * dt;
-    this.r.target.x += (held('d', 'arrowright') - held('a', 'arrowleft')) * s;
-    this.r.target.y += (held('s', 'arrowdown') - held('w', 'arrowup')) * s;
+    const go = this.r.toGround((held('d', 'arrowright') - held('a', 'arrowleft')) * s, (held('s', 'arrowdown') - held('w', 'arrowup')) * s);
+    this.r.target.x += go.x;
+    this.r.target.y += go.y;
+    this.r.yaw += (held('e') - held('q')) * 0.6 * dt;
     if (this.ghost) this.ghost.ok = canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y);
   }
 
