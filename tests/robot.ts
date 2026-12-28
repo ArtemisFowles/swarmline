@@ -63,7 +63,7 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
     for (const b of all('smelter', 'factory', 'assembler', 'lab', 'workshop')) {
       if (!b.done || (b.type === 'workshop' && !b.part)) continue;
       // Ammo only from plates to spare, and only as much as is useful.
-      const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && totalOre(w, 'blue') < 60);
+      const idle = (b.type === 'factory' && (totalOre(w, 'ammo') >= 60 || (!!m.parts && totalOre(w, 'plate') < 12))) || (b.type === 'lab' && (b.holds === 'plate' ? w.studied.plate >= 20 || totalOre(w, 'plate') < 8 : totalOre(w, 'blue') < 60));
       if (idle) { for (const d of w.drones) if (d.job?.kind === 'feed' && d.job.machine === b.id) d.job = null; continue; }
       const on = w.drones.filter((d) => (d.job?.kind === 'feed' && d.job.machine === b.id) || (d.prev?.kind === 'feed' && d.prev.machine === b.id)).length;
       if (on >= (b.type === 'workshop' ? 2 : 1)) continue;
@@ -109,6 +109,7 @@ export function playMission(id: MissionId, opts: { turrets?: number; minutes?: n
         || (all('depot').length < 3 && afford('depot', 40) && put('depot', p(8, 3), 'blue'))
         || (!!(item || flags.resonator) && (guard({ x: 40, y: 22 }, 12, [{ x: 34, y: 1 }, { x: 62, y: 32 }]) || (!near({ x: 36, y: 26 }, 8, 'depot').length && afford('depot') && put('depot', { x: 36, y: 25 }, 'blue')))),
       landing: () => {
+        if (all('smelter').length && !all('lab').length && afford('lab')) return put('lab', p(-3, 7), 'plate');
         if (maker('smelter', 'plate', 1, p(-3, 6)) || maker('smelter', 'screw', 1, p(1, 6)) || maker('assembler', 'sprocket', 1, p(-7, 1)) || maker('smelter', 'plate', 2, p(5, 6)) || maker('factory', 'ammo', 1, p(6, -1)) || (!all('workshop').length && afford('workshop') && put('workshop', p(0, -6)))
           || maker('smelter', 'flux', 1, p(-6, 5)) || maker('assembler', 'coil', 1, p(-7, -4)) || maker('assembler', 'cell', 1, p(6, -5)) || maker('smelter', 'screw', 2, p(9, 4))) return true;
         for (const [part, q] of Object.entries(m.spots!) as [string, P][]) {

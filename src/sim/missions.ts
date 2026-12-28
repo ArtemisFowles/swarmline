@@ -419,7 +419,6 @@ export const MISSIONS: Mission[] = [
       also: (w) => {
         place(w, 'crystal', CRYSTAL.x, CRYSTAL.y);
         w.points = 160;
-        w.studied.plate = 20;
       },
     }),
   },
@@ -478,8 +477,6 @@ export const MISSIONS: Mission[] = [
       clear: [...Object.values(BEACON).map((s): [number, number, number] => [s.x + 1, s.y + 1, 7]), [31, 20, 4], [20, 40, 4], [42, 40, 4]],
       also: (w) => {
         w.points = 400;
-        w.studied.plate = 20;
-        w.studied.ammo = 40;
       },
     }),
   },

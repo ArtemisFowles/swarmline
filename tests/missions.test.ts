@@ -3,7 +3,7 @@ import { loadProgress, onClock, record, starsOf, weekSeed } from '../src/progres
 import { PARTS } from '../src/sim/data';
 import { MISSIONS, missionOf, startMission } from '../src/sim/missions';
 import { ORDER, goalsOf } from '../src/sim/objectives';
-import { unlocked } from '../src/sim/research';
+import { tierOpen, unlocked } from '../src/sim/research';
 import { canPlace, command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, type World } from '../src/sim/world';
 import { playMission } from './robot';
@@ -83,6 +83,11 @@ describe('story missions', () => {
     w.drones = [];
     run(w, 10);
     expect(w.mission!.ran).toBeGreaterThan(195);
+  });
+  it('all start with no upgrades and only the first tier of research open', () => {
+    for (const w of [...MISSIONS.map((m) => startMission(m.id)), createWorld(1), createWorld(1, 'weekly')]) {
+      expect([w.research, tierOpen(w, 1), tierOpen(w, 2), tierOpen(w, 3)]).toEqual([[], true, false, false]);
+    }
   });
   it('open up buildings step by step', () => {
     expect(unlocked(startMission('touchdown'), 'smelter')).toBe(false);
