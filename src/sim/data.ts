@@ -4,6 +4,7 @@ export const TICKS_PER_SECOND = 20;
 export const MAP_SIZE = 64;
 
 /**
+ * In the game, blue ore is called cyrium and red ore emberite.
  * Blue ore is common and pays for everything. Red ore is rare and goes into higher-level buildings.
  * Everything else is made by machines. See RECIPES.
  */
@@ -11,8 +12,12 @@ export type Res = 'blue' | 'red' | 'plate' | 'ammo' | 'screw' | 'flux' | 'sprock
 export const RESOURCES: Res[] = ['blue', 'red', 'plate', 'ammo', 'screw', 'flux', 'sprocket', 'coil', 'shell', 'chem', 'cell'];
 /** Shown from the start. The others appear once there is a use for them. */
 export const BASIC: Res[] = ['blue', 'red', 'plate', 'ammo'];
+/** What to call a number of something. */
+export const NOUN: Record<Res, string> = {
+  blue: 'cyrium', red: 'emberite', plate: 'plates', ammo: 'ammo', screw: 'screws', flux: 'flux', sprocket: 'sprockets', coil: 'coils', shell: 'shells', chem: 'chemicals', cell: 'power cells',
+};
 export const RES_NAMES: Record<Res, string> = {
-  blue: 'Blue', red: 'Red', plate: 'Plate', ammo: 'Ammo', screw: 'Screw', flux: 'Flux', sprocket: 'Sprocket', coil: 'Coil', shell: 'Shell', chem: 'Chemical', cell: 'Power cell',
+  blue: 'Cyrium', red: 'Emberite', plate: 'Plate', ammo: 'Ammo', screw: 'Screw', flux: 'Flux', sprocket: 'Sprocket', coil: 'Coil', shell: 'Shell', chem: 'Chemical', cell: 'Power cell',
 };
 export type Amounts = Record<Res, number>;
 const each = (n: number) => Object.fromEntries(RESOURCES.map((r) => [r, n])) as Amounts;
@@ -88,13 +93,13 @@ const BUFFER = each(20);
 
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { ...each(50), blue: 150 }, droneCap: 4, hp: 600, buildable: false,
-    blurb: 'Builds drones, using only the blue ore stored here.' },
+    blurb: 'Builds drones, using only the cyrium stored here.' },
   depot: { name: 'Depot', w: 2, h: 2, cost: amounts({ blue: 30 }), storage: each(100), droneCap: 0, hp: 160, buildable: true,
     blurb: 'Holds 100 of one item. You can change which at any time.' },
   bay: { name: 'Drone bay', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: NONE, droneCap: 4, hp: 160, buildable: true,
     blurb: 'Raises the drone limit by 4.' },
   turret: { name: 'Turret', w: 1, h: 1, cost: amounts({ blue: 25 }), storage: NONE, droneCap: 0, hp: 140, buildable: true,
-    blurb: 'Fires fast and holds little, so keep blue ore coming. The swarm goes for turrets first.',
+    blurb: 'Fires fast and holds little, so keep cyrium coming. The swarm goes for turrets first.',
     turret: { kind: 'gun', feeds: ['ammo', 'blue'], range: 8, damage: 3, shotsPerSecond: 12, shotsPerOre: 8, maxShots: 64 } },
   heavy: { name: 'Heavy turret', w: 2, h: 2, cost: amounts({ blue: 50, red: 30 }), storage: NONE, droneCap: 0, hp: 320, buildable: true,
     blurb: 'Hits three times as hard as a turret, from farther away.',
@@ -102,7 +107,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   pylon: { name: 'Shield pylon', w: 1, h: 1, cost: amounts({ blue: 5 }), storage: NONE, droneCap: 0, hp: 350, buildable: true,
     blurb: 'Holds up a shield to the pylons it is linked with. Hits on the shield drain both.' },
   smelter: { name: 'Smelter', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: BUFFER, droneCap: 0, hp: 200, buildable: true,
-    blurb: 'Refines ore. Choose plates or screws from blue, or flux from red.', makes: ['plate', 'screw', 'flux'] },
+    blurb: 'Refines ore. Choose plates or screws from cyrium, or flux from emberite.', makes: ['plate', 'screw', 'flux'] },
   factory: { name: 'Ammo factory', w: 3, h: 2, cost: amounts({ blue: 50, red: 20 }), storage: BUFFER, droneCap: 0, hp: 240, buildable: true,
     blurb: 'Turns a plate into 2 ammo. Ammo hits twice as hard as raw ore.', makes: ['ammo'] },
   lab: { name: 'Research lab', w: 2, h: 2, cost: amounts({ blue: 40, red: 5 }), storage: BUFFER, droneCap: 0, hp: 200, buildable: true,

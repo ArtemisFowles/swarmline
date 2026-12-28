@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { crags, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
@@ -17,10 +17,6 @@ import { centre, rng, type BeltItem, type Building, type Dir, type Drone, type W
 const MAX_BELTS = 4096, MAX_ITEMS = 8192;
 /** Provoked creatures turn orange, so you can see them going for a turret. */
 const CALM_BUG = new THREE.Color('#ffffff'), ANGRY_BUG = new THREE.Color('#ff8a5a').multiplyScalar(1.5);
-/** What to call a number of something. */
-export const NOUN: Record<Res, string> = {
-  blue: 'blue', red: 'red', plate: 'plates', ammo: 'ammo', screw: 'screws', flux: 'flux', sprocket: 'sprockets', coil: 'coils', shell: 'shells', chem: 'chemicals', cell: 'power cells',
-};
 /** The colour of each thing a creature can suffer from, and of the turret that does it. */
 const PIP = { burn: '#ff8a2a', poison: '#5fe08a', chill: '#8fe4ff', mark: '#ff6ad0' };
 const PIPS = Object.entries(PIP).map(([k, c]) => [k as keyof typeof PIP, new THREE.Color(c)] as const);
@@ -1062,8 +1058,7 @@ export class Renderer {
         if (def.turret.kind === 'gun') good = b.good / maxShots(w, b);
         warn = meter < 0.2;
         text = `${b.ammo}/${maxShots(w, b)}`;
-      } else if (b.type === 'core') text = `${b.ore.blue} blue, ${b.ore.red} red`;
-      else if (def.makes) {
+      } else if (def.makes) {
         const { needs, to, toCount } = recipeOf(b)!;
         const full = b.ore[to] + toCount > def.storage[to], short = needs.filter(([r, n]) => b.ore[r] < n).map(([r]) => NOUN[r]);
         warn = !b.timer;

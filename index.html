@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Swarmline prototype</title>
-<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine blue and red ore, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm with eleven kinds of creatures. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
+<meta name="claude:search" content="An early prototype of a base-building defense game on a grid map seen from above at an angle. The player sends drones to mine two minerals, blue cyrium and red emberite, builds depots and turrets, draws conveyor belts between them, runs smelters and assemblers, builds mortars, flamethrowers, tesla coils and lasers, raises shield walls, and researches upgrades in labs to survive ten waves of a swarm with eleven kinds of creatures. Violet alien ground, white buildings, green creatures, 3D graphics. An RTS and tower defense in the spirit of Factorio.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&display=swap">
 </head>
@@ -20,11 +20,10 @@
   <div class="stat study"><b id="s-points"></b><span>research</span></div>
   <div class="stat"><b id="s-drones"></b><span>drones</span></div>
   <div id="speed" role="group" aria-label="Game speed">
-    <button data-speed="0" title="Pause (Space)">Pause</button>
+    <button data-speed="0" title="Pause (Space)" aria-label="Pause"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2 1h3.6v12H2zM8.4 1H12v12H8.4z" fill="currentColor"/></svg><span>Pause</span></button>
     <button data-speed="1">1x</button>
     <button data-speed="2">2x</button>
     <button data-speed="4">4x</button>
-    <button id="speed-next" aria-label="Change speed"></button>
   </div>
 </header>
 
@@ -52,7 +51,7 @@
     <div id="p-actions">
       <button id="cancel-drone">Cancel a drone</button>
       <span id="holds" role="group" aria-label="What it takes">
-        <button id="holds-blue">Blue</button><button id="holds-red">Red</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button><button id="holds-screw">Screws</button><button id="holds-flux">Flux</button><button id="holds-sprocket">Sprockets</button><button id="holds-coil">Coils</button><button id="holds-shell">Shells</button><button id="holds-chem">Chemicals</button><button id="holds-cell">Power cells</button>
+        <button id="holds-blue">Cyrium</button><button id="holds-red">Emberite</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button><button id="holds-screw">Screws</button><button id="holds-flux">Flux</button><button id="holds-sprocket">Sprockets</button><button id="holds-coil">Coils</button><button id="holds-shell">Shells</button><button id="holds-chem">Chemicals</button><button id="holds-cell">Power cells</button>
         <kbd id="holds-tab">Tab</kbd>
       </span>
       <button id="remove-line">Remove whole line</button>
@@ -87,7 +86,7 @@
     <div class="group" role="tabpanel" data-group="defense" hidden>
       <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
       <button data-build="heavy"><b>Heavy turret</b><span></span><kbd>4</kbd></button>
-      <button id="shield"><b>Shield wall</b><span>5 blue a pylon</span><kbd>6</kbd></button>
+      <button id="shield"><b>Shield wall</b><span>5 cyrium a pylon</span><kbd>6</kbd></button>
       <button data-build="mortar"><b>Mortar</b><span></span><kbd>Z</kbd></button>
       <button data-build="beacon"><b>Marking beacon</b><span></span><kbd>Z</kbd></button>
       <button data-build="flame"><b>Flamethrower</b><span></span><kbd>Z</kbd></button>
@@ -103,7 +102,7 @@
       <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="belts" hidden>
-      <button id="belt"><b>Belt</b><span>1 blue a tile</span><kbd>5</kbd></button>
+      <button id="belt"><b>Belt</b><span>1 cyrium a tile</span><kbd>5</kbd></button>
       <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
     </div>
   </div>

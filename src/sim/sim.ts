@@ -1,5 +1,5 @@
 import {
-  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, MINE_SEARCH_RADIUS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
+  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, MINE_SEARCH_RADIUS, NOUN, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND, WAVES,
   amounts, type BuildingType, type EnemyType, type Res,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
@@ -341,7 +341,7 @@ export function command(w: World, c: Command): GameEvent[] {
       for (const r of leftovers(b)) {
         const lost = Math.max(0, b.ore[r] - roomFor(w, r));
         b.ore[r] -= lost;
-        if (lost) notice(`No room elsewhere: ${lost} ${r} lost`);
+        if (lost) notice(`No room elsewhere: ${lost} ${NOUN[r]} lost`);
       }
       break;
     }
@@ -353,7 +353,7 @@ export function command(w: World, c: Command): GameEvent[] {
       });
       if (!ok) { notice('Can’t lay a belt there'); break; }
       const cost = c.belts.filter((n) => !beltAt(w, n.tile)).length * BELT.cost;
-      if (totalOre(w, 'blue') < cost) { notice(`That belt needs ${cost} blue. You have ${totalOre(w, 'blue')} in storage`); break; }
+      if (totalOre(w, 'blue') < cost) { notice(`That belt needs ${cost} ${NOUN.blue}. You have ${totalOre(w, 'blue')} in storage`); break; }
       const x = c.belts[0].tile % w.size, y = Math.floor(c.belts[0].tile / w.size);
       for (let left = cost; left > 0;) {
         const from = nearest(w, x, y, (b) => canTake(b, 'blue'))!;
@@ -765,7 +765,7 @@ function dispatchClearing(w: World, ev: GameEvent[]) {
   for (const b of w.buildings) {
     for (const r of leftovers(b)) {
       if (roomFor(w, r)) continue;
-      ev.push({ type: 'notice', text: `No room elsewhere: ${b.ore[r]} ${r} lost` });
+      ev.push({ type: 'notice', text: `No room elsewhere: ${b.ore[r]} ${NOUN[r]} lost` });
       b.ore[r] = 0;
     }
     const trips = leftovers(b).reduce((n, r) => n + Math.ceil(b.ore[r] / carry(w)), 0);
@@ -791,7 +791,7 @@ function dispatchClearing(w: World, ev: GameEvent[]) {
 function stepClear(w: World, d: Drone, job: { depot: number; loaded: boolean }, ev: GameEvent[]) {
   if (d.cargo) {
     if (job.loaded && !roomFor(w, d.cargoType)) {
-      ev.push({ type: 'notice', text: `No room elsewhere: ${d.cargo} ${d.cargoType} lost` });
+      ev.push({ type: 'notice', text: `No room elsewhere: ${d.cargo} ${NOUN[d.cargoType]} lost` });
       d.cargo = 0;
     } else unload(w, d, undefined, !job.loaded);
     return;

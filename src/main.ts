@@ -43,7 +43,7 @@ function handle(events: GameEvent[]) {
   }
 }
 function send(c: Command) { handle(command(world, c)); }
-function setSpeed(s: number) { if (s) hud.resume = resumeSpeed = s; speed = s; }
+function setSpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
 const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) => d.id));
 const pickAll = () => input.select(world.drones.map((d) => d.id));
 
@@ -130,8 +130,6 @@ $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
 $('goal').onclick = () => { hud.folded = !hud.folded; keepShown(); };
 $('labels-on').onclick = toggleLabels;
-// Phones have one speed button. It starts a paused game, and otherwise goes to the next speed.
-$('speed-next').onclick = () => setSpeed(speed ? { 1: 2, 2: 4, 4: 1 }[speed]! : resumeSpeed);
 $('auto').onclick = toggleAuto;
 $('mend').onclick = toggleRepair;
 $('tree-open').onclick = () => show(drawTree);

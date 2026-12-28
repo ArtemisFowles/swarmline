@@ -46,7 +46,7 @@ export function groundTexture(w: World, px: number): THREE.CanvasTexture {
     if (o > 0.2) {
       const share = redOre(x, y) / Math.max(0.01, ore(x, y));
       mix(soil, step(0.3, 0.36, o));
-      mix(share > 0.5 ? red : blue, step(0.5, 1.1, o) * (0.25 + mid * 0.35));
+      mix(share > 0.5 ? red : blue, step(0.5, 1.1, o) * (0.1 + mid * 0.2));
       line = Math.max(line * (1 - step(0.3, 0.36, o)), 1 - Math.abs(o - 0.32) / 0.05);
     }
     // Darker at the foot of rocks.

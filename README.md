@@ -41,12 +41,12 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 
 ## Rules so far
 
-- **Two ores.** Blue is common and pays for everything. Red is rare and goes into higher-level buildings.
+- **Two minerals.** Cyrium (blue; `blue` in the code) is common and pays for everything. Emberite (red; `red` in the code) is rare and goes into higher-level buildings.
 - Each ore tile fits one drone. A drone carries 4 of one ore per trip, to the nearest storage that takes it.
 - The Core holds both ores. A depot holds only one item (either ore, plates or ammo), and can be changed at any time. Drones then move the old contents to other storage, and whatever has no room there is lost.
-- Ore is physical: it sits in a particular building until a drone moves it. New drones use only blue ore in the Core.
+- Ore is physical: it sits in a particular building until a drone moves it. New drones use only cyrium in the Core.
 - Buildings are placed as sites, and drones carry the ore to them.
-- Turrets fire ammo or raw blue ore. They hold little and empty in seconds, so what matters is how fast ore reaches them.
+- Turrets fire ammo or raw cyrium. They hold little and empty in seconds, so what matters is how fast ore reaches them.
 - With auto-load on, idle drones top turrets up, and miners are borrowed when a turret runs low. A drone can also be assigned to a turret by hand.
 - Belts move ore along the grid:
   - pointing into a building delivers to it (the Core, a depot or a turret)
@@ -57,15 +57,15 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
   - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row
   - drawn on through a depot or machine, it goes in one side and comes out of the other with the finished product
   - it only picks up what its last stop can hold, so it does not jam itself
-- A smelter turns 2 blue ore into 1 plate, and an ammo factory turns 1 plate into 2 ammo. Turrets still accept raw blue ore, but ammo does twice the damage (the bar under a turret is yellow for ammo and blue for ore) and spare damage carries into the next enemy.
+- A smelter turns 2 cyrium into 1 plate, and an ammo factory turns 1 plate into 2 ammo. Turrets still accept raw cyrium, but ammo does twice the damage (the bar under a turret is yellow for ammo and blue for ore) and spare damage carries into the next enemy.
 - Shield walls stand between two pylons up to 8 tiles apart, at any angle. Every hit on a shield is split between its two pylons, and it falls when either is lost. Turret fire, drones and belts pass through.
 - Waves arrive on a timer from a side announced in advance, and from two sides from wave 6.
 - The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters rank just below turrets. Shield pylons are only attacked when the shield is in the way.
 - Shoot one and it turns on that turret, along with others nearby (they turn orange). They go around obstacles, and break through only when walled off.
 - Drones fly, so the swarm ignores them.
-- Labs eat items and turn them into research points (blue 1, plate 4, ammo 4, red 5). Points are not a physical thing; they are spent on upgrades. Tier 2 opens after labs have studied 20 plates, tier 3 after 40 ammo.
-- Drones repair damaged buildings with blue ore. Idle ones do it by themselves while auto-repair is on, and miners help when something is badly hurt. Loading turrets comes first. A drone sent to a pylon or drone bay stays there and looks after everything around it.
-- Smelters turn blue ore into plates or screws, or red ore into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + blue = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both.
+- Labs eat items and turn them into research points (cyrium 1, plate 4, ammo 4, emberite 5). Points are not a physical thing; they are spent on upgrades. Tier 2 opens after labs have studied 20 plates, tier 3 after 40 ammo.
+- Drones repair damaged buildings with cyrium. Idle ones do it by themselves while auto-repair is on, and miners help when something is badly hurt. Loading turrets comes first. A drone sent to a pylon or drone bay stays there and looks after everything around it.
+- Smelters turn cyrium into plates or screws, or emberite into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + cyrium = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both.
 - Special turrets are unlocked by research and need their own supplies: mortar (shells), flamethrower and venom (chemicals), cryo and tesla (coils), laser and marking beacon (power cells).
 - Effects work together. Lightning hits chilled creatures twice as hard, fire blows up poisoned ones, fire and ice cancel each other, poison jumps on when its victim dies, and marked creatures take 50% more damage from everything.
 - The base is modelled in code, in one style: pale panels, slate frames, amber edges, cyan lights and an inked outline. `src/view/kit.ts` has the paints and shapes, `src/view/models.ts` every building, belt piece, item and drone. `src/view/land.ts` makes the ground, rocks, minerals and plants from the map's seed.

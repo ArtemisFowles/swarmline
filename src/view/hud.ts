@@ -2,12 +2,12 @@ import { beltAt, destination } from '../sim/belts';
 import { inGoo, spawnPoint, waveAngles, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BASIC, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { BASIC, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, totalOre } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
-import { NOUN, type Renderer } from './renderer';
+import type { Renderer } from './renderer';
 
 export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -87,7 +87,14 @@ export class Hud {
   constructor(private r: Renderer, private input: Input) {
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) {
       const d = BUILDINGS[b.dataset.build as BuildingType];
-      b.querySelector('span')!.textContent = RESOURCES.filter((r) => d.cost[r]).map((r) => `${d.cost[r]} ${NOUN[r]}`).join(', ');
+      // Phones show a coloured gem in place of each name.
+      b.querySelector('span')!.replaceChildren(...RESOURCES.filter((r) => d.cost[r]).map((r) => {
+        const e = document.createElement('i'), name = document.createElement('em');
+        e.className = `cost ${r}`;
+        name.textContent = ` ${NOUN[r]}`;
+        e.append(`${d.cost[r]}`, name);
+        return e;
+      }));
       b.title = d.blurb;
     }
   }
@@ -174,14 +181,12 @@ export class Hud {
   folded = false;
   shut = false;
   showLabels = true;
-  /** The speed to go back to after a pause. */
-  resume = 1;
 
   update(w: World, speed: number, time: number) {
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
     for (const r of ['blue', 'red'] as const) {
       text(`s-${r}`, `${core.ore[r]}/${BUILDINGS.core.storage[r]}`);
-      text(`s-${r}-all`, innerWidth <= 1180 ? r : `${r} in Core, ${totalOre(w, r)} in all`);
+      text(`s-${r}-all`, innerWidth <= 1180 ? NOUN[r] : `${NOUN[r]} in Core, ${totalOre(w, r)} in all`);
     }
     text('s-plate', String(totalOre(w, 'plate')));
     text('s-ammo', String(totalOre(w, 'ammo')));
@@ -200,8 +205,8 @@ export class Hud {
     text('idle-n', innerWidth <= 900 ? (idle ? `${idle}` : '') : `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
     const secs = Math.ceil(core.timer / TICKS_PER_SECOND);
-    text('drone-n', core.queue ? (core.timer ? `${secs} s, ${core.queue} queued` : `waiting for ${DRONE.cost} blue`)
-      : w.drones.length >= cap ? 'limit reached' : `${DRONE.cost} blue`);
+    text('drone-n', core.queue ? (core.timer ? `${secs} s, ${core.queue} queued` : `waiting for ${DRONE.cost} ${NOUN.blue}`)
+      : w.drones.length >= cap ? 'limit reached' : `${DRONE.cost} ${NOUN.blue}`);
     attr($('drone'), 'aria-disabled', w.drones.length + core.queue >= cap);
 
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) b.hidden = !unlocked(w, b.dataset.build as BuildingType);
@@ -209,8 +214,6 @@ export class Hud {
     for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) g.hidden = this.shut || g.dataset.group !== this.tab;
     $('build').classList.toggle('shut', this.shut);
     attr($('labels-on'), 'aria-pressed', this.showLabels);
-    text('speed-next', `${this.resume}x`);
-    attr($('speed-next'), 'aria-pressed', speed > 0);
     // Whatever is in hand belongs to a group, so show that one when it is picked up with a key.
     const inHand = this.input.ghost ? `[data-build=${this.input.ghost.type}]` : this.input.tool && this.input.tool !== 'remove' ? `#${this.input.tool}` : '';
     if (inHand !== this.inHand) {
@@ -232,6 +235,8 @@ export class Hud {
     const small = innerWidth <= 620 || innerHeight <= 500;
     $('goal').classList.toggle('folded', this.folded);
     attr($('wave'), 'aria-expanded', !this.folded);
+    // On a phone, messages appear under the goal, however tall it is.
+    $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
     text('w-next', `${this.folded ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
     text('w-mix', waveMix(w, w.wave + 1).map((m) => `${m.count} ${ENEMIES[m.type].name.toLowerCase()}${m.count === 1 ? '' : 's'}`).join(', '));
     text('w-now', w.enemies.length ? `${w.enemies.length}${this.folded && small ? '' : ' attacking'}` : '');
@@ -254,6 +259,8 @@ export class Hud {
       if (e.textContent !== label) e.textContent = label;
       e.style.transform = `translate(${(cx + dx * reach).toFixed(1)}px,${(cy + dy * reach).toFixed(1)}px) translate(-50%,-50%)`;
       e.style.setProperty('--turn', `${Math.atan2(dy, dx)}rad`);
+      // The arrow touches the edge of its tag, whichever way it points.
+      e.style.setProperty('--far', `${(Math.min(e.offsetWidth / 2 / Math.max(1e-3, Math.abs(dx)), e.offsetHeight / 2 / Math.max(1e-3, Math.abs(dy))) + 10).toFixed(1)}px`);
     });
   }
 
@@ -305,7 +312,7 @@ export class Hud {
       const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
       text('p-title', 'Shield wall');
       text('p-text', this.input.corner === null ? 'Click where the first corner goes, or on a pylon to continue from it.'
-        : !plan ? 'Pick the next corner.' : plan.ok ? `${fresh * BUILDINGS.pylon.cost.blue} blue. Right-click to end the wall` : 'Blocked. Pylons need free ground, with nothing built in between.');
+        : !plan ? 'Pick the next corner.' : plan.ok ? `${fresh * BUILDINGS.pylon.cost.blue} ${NOUN.blue}. Right-click to end the wall` : 'Blocked. Pylons need free ground, with nothing built in between.');
     } else if (tool === 'remove') {
       const a = this.input.area();
       const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;
@@ -317,7 +324,7 @@ export class Hud {
       text('p-title', 'Belt');
       text('p-text', !trace ? 'Hold and trace a path from ore or storage. Draw on through turrets to feed a whole row.'
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
-        : cost > have ? `${cost} blue needed, you have ${have}` : `${cost} blue${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : ', connected'}`);
+        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : ', connected'}`);
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? `${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : 'Blocked here. Find clear ground.');
@@ -326,7 +333,7 @@ export class Hud {
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
         ? b.type === 'depot' ? depotText(w, b) : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
-          : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw ore (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
+          : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? `${RESOURCES.reduce((n, r) => n + b.ore[r], 0)} items waiting. Points each: ${options(w, 'lab').map((r) => `${NOUN[r]} ${LAB.points[r]}`).join(', ')}.` : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
@@ -342,9 +349,19 @@ export class Hud {
   }
 
   private drawLabels(w: World) {
-    const seen = new Set<number>();
-    for (const l of this.r.labels(w)) {
-      if (!this.showLabels && l.id !== this.input.building) continue;
+    const seen = new Set<number>(), small = innerWidth <= 620 || innerHeight <= 500, taken: { x: number; y: number; w: number; h: number }[] = [];
+    // Labels never cover each other. The important ones are placed first, and one that finds no room nearby is left out.
+    const rank = (l: { id: number; warn: boolean; health: number; meter?: number }) => (l.id === this.input.building ? 0 : l.id < 0 ? 3 : l.warn ? 1 : l.health < 1 ? 2 : l.meter !== undefined ? 4 : 5);
+    // Nor do they cover the tags that show where a wave comes from.
+    for (const m of $('marks').children) { const r = m.getBoundingClientRect(); if (r.width) taken.push({ x: r.left + r.width / 2, y: r.top - 18, w: r.width + 36, h: r.height + 36 }); }
+    const list = this.r.labels(w).filter((l) => (this.showLabels || l.id === this.input.building) && l.x > -80 && l.x < innerWidth + 80 && l.y > -40 && l.y < innerHeight + 40)
+      .sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+    for (const l of list) {
+      const wide = Math.max(l.meter === undefined ? 0 : 58, l.text.length * (small ? 6.2 : 6.8) + (small ? 10 : 14)), high = (small ? 18 : 20) + (l.meter !== undefined ? 8 : l.health < 1 ? 6 : 0);
+      const down = [0, 12, -12, 22].find((d) => !taken.some((o) => Math.abs(o.x - l.x) < (o.w + wide) / 2 + 2 && l.y + d < o.y + o.h + 1 && o.y < l.y + d + high + 1));
+      if (down === undefined) continue;
+      l.y += down;
+      taken.push({ x: l.x, y: l.y, w: wide, h: high });
       seen.add(l.id);
       let e = this.labels.get(l.id);
       if (!e) { e = document.createElement('span'); $('labels').append(e); this.labels.set(l.id, e); }
