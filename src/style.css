@@ -43,7 +43,8 @@ button[aria-disabled=true]{color:#a88fad}
 #dock>*{pointer-events:auto}
 #panel{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;max-width:760px;padding:8px 14px;background:var(--panel);border-radius:8px}
 #panel p{margin:0;color:var(--soft);font-size:15px;flex:1 1 auto}
-#p-actions{display:flex;gap:6px}
+#p-actions{display:flex;flex-wrap:wrap;gap:6px}
+#holds{display:flex;align-items:center;gap:4px}#holds kbd{position:static;margin:0 10px 0 4px}
 #build{display:flex;gap:6px;max-width:100%;padding:6px;background:var(--panel);border-radius:10px;overflow-x:auto}
 #build button{flex:none;position:relative;display:grid;text-align:left;padding:6px 30px 6px 12px;line-height:1.2}
 #build span{font-size:14px;color:var(--soft)}

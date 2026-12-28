@@ -63,7 +63,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   core: { name: 'Core', w: 3, h: 3, cost: NONE, storage: { blue: 150, red: 50, plate: 50, ammo: 50 }, droneCap: 4, hp: 600, buildable: false,
     blurb: 'Builds drones, using only the blue ore stored here.' },
   depot: { name: 'Depot', w: 2, h: 2, cost: amounts({ blue: 30 }), storage: { blue: 100, red: 100, plate: 100, ammo: 100 }, droneCap: 0, hp: 160, buildable: true,
-    blurb: 'Holds 100 of one item: blue, red, plates or ammo. Press Tab to choose. You can also switch it later while it is empty.' },
+    blurb: 'Holds 100 of one item. You can change which later, while it is empty.' },
   bay: { name: 'Drone bay', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: NONE, droneCap: 4, hp: 160, buildable: true,
     blurb: 'Raises the drone limit by 4.' },
   turret: { name: 'Turret', w: 1, h: 1, cost: amounts({ blue: 25 }), storage: NONE, droneCap: 0, hp: 140, buildable: true,

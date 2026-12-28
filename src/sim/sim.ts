@@ -22,7 +22,7 @@ export type Command =
   | { type: 'place-shield'; points: number[]; drones: number[] }
   | { type: 'demolish'; id: number }
   | { type: 'remove-area'; x0: number; y0: number; x1: number; y1: number }
-  | { type: 'switch-depot'; id: number }
+  | { type: 'assign-depot'; id: number; holds: Res }
   | { type: 'lay-belt'; belts: { tile: number; dir: Dir }[] }
   | { type: 'remove-belts'; tiles: number[] }
   | { type: 'auto-load'; on: boolean }
@@ -288,11 +288,11 @@ export function command(w: World, c: Command): GameEvent[] {
       for (const b of inArea(w, x0, y0, x1, y1)) ev.push(...command(w, { type: 'demolish', id: b.id }));
       break;
     }
-    case 'switch-depot': {
+    case 'assign-depot': {
       const b = getBuilding(w, c.id);
       if (b?.type !== 'depot') break;
-      if (b.ore[b.holds]) notice('Empty the depot before switching it');
-      else b.holds = nextRes(b.holds);
+      if (b.ore[b.holds]) notice('Empty the depot before changing what it holds');
+      else b.holds = c.holds;
       break;
     }
     case 'lay-belt': {

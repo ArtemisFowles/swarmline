@@ -3,7 +3,7 @@ import { spawnPoint, waveAngles } from '../sim/combat';
 import { shields } from '../sim/shields';
 import { BELT, BUILDINGS, DRONE, RES_NAMES, RESOURCES, TICKS_PER_SECOND, WAVES, type BuildingType } from '../sim/data';
 import { OBJECTIVES } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, inArea, nextRes, totalOre } from '../sim/sim';
+import { crewOf, droneCap, getBuilding, getCore, inArea, totalOre } from '../sim/sim';
 import { centre, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import { NOUN, type Renderer } from './renderer';
@@ -26,7 +26,7 @@ const KEYS = {
     ['Scroll', 'Zoom'],
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
-    ['Tab', 'While placing a depot, change what it holds'],
+    ['Tab', 'While placing a depot, change what it will hold'],
     ['5', 'Draw belts: hold the button and trace the path. Trace back to undo'],
     ['6', 'Shield wall: click each corner in turn. Click a pylon to join it. Right-click to end'],
     ['7, 8', 'Smelter and ammo factory'],
@@ -181,9 +181,11 @@ export class Hud {
     $('place-no').hidden = !ghost && !tool;
     text('place-no', tool ? 'Done' : 'Cancel');
     $('remove-line').hidden = $('remove-tile').hidden = !!tool || !!ghost || !belt;
-    const depot = ghost?.type === 'depot' ? ghost : !ghost && !tool && b?.type === 'depot' && !b.ore[b.holds] ? b : null;
-    $('switch').hidden = !depot;
-    if (depot) text('switch', `${RES_NAMES[nextRes(depot.holds)]} instead${ghost && !this.input.touch ? ' (Tab)' : ''}`);
+    const depot = ghost?.type === 'depot' ? ghost : !ghost && !tool && b?.type === 'depot' ? b : null;
+    const filled = !!depot && depot === b && RESOURCES.some((r) => b.ore[r] > 0);
+    $('holds').hidden = !depot || filled;
+    $('holds-tab').hidden = !ghost || this.input.touch;
+    for (const r of RESOURCES) attr($(`holds-${r}`), 'aria-pressed', depot?.holds === r);
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core';
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
@@ -209,7 +211,7 @@ export class Hud {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
       text('p-text', b.done
-        ? (d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded, ${b.good} of them real ammo. ` : '') + d.blurb
+        ? (b.type === 'depot' ? (filled ? `${b.ore[b.holds]} of ${d.storage[b.holds]} ${NOUN[b.holds]}. Empty it to change what it holds.` : 'Empty. Holds 100 of one item:') : d.recipe ? `${b.ore[d.recipe.from]} ${NOUN[d.recipe.from]} in, ${b.ore[d.recipe.to]} ${NOUN[d.recipe.to]} ready. ` : d.turret ? `${b.ammo} of ${d.turret.maxShots} shots loaded, ${b.good} of them real ammo. ` : '') + (b.type === 'depot' ? '' : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${r}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);

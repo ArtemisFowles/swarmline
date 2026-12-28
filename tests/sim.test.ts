@@ -179,11 +179,11 @@ describe('two ores', () => {
     run(w, 60);
     expect(depot.ore.red).toBeGreaterThan(0);
     expect(depot.ore.blue).toBe(0);
-    command(w, { type: 'switch-depot', id: depot.id });
+    command(w, { type: 'assign-depot', id: depot.id, holds: 'ammo' });
     expect(depot.holds).toBe('red');
     depot.ore.red = 0;
-    command(w, { type: 'switch-depot', id: depot.id });
-    expect(depot.holds).toBe('plate');
+    command(w, { type: 'assign-depot', id: depot.id, holds: 'ammo' });
+    expect(depot.holds).toBe('ammo');
   });
   it('a depot placed as red stays red, even beside blue ore', () => {
     const w = createWorld(1), t = coreOre(w);

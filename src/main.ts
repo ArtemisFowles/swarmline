@@ -1,6 +1,6 @@
 import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
-import { BELT, BUILDINGS, TICKS_PER_SECOND, type BuildingType } from './sim/data';
+import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type BuildingType } from './sim/data';
 import { OBJECTIVES } from './sim/objectives';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { createWorld, migrate, type World } from './sim/world';
@@ -99,7 +99,7 @@ $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
 $('auto').onclick = toggleAuto;
-$('switch').onclick = () => { if (input.ghost) input.flipDepot(); else if (input.building !== null) send({ type: 'switch-depot', id: input.building }); };
+for (const r of RESOURCES) $(`holds-${r}`).onclick = () => input.assignDepot(r);
 $('place-ok').onclick = () => input.confirmPlace();
 $('place-no').onclick = () => { input.cancelTool(); };
 $('help-open').onclick = () => hud.help();

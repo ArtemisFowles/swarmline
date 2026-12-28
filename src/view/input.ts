@@ -112,6 +112,12 @@ export class Input {
     this.moveGhost(innerWidth / 2, innerHeight / 2);
   }
 
+  /** Chooses what the depot in hand, or the selected one, holds. */
+  assignDepot(holds: Res) {
+    if (this.ghost) this.depotFor = this.ghost.holds = holds;
+    else if (this.building !== null) this.send({ type: 'assign-depot', id: this.building, holds });
+  }
+
   confirmPlace(keep = false) {
     const g = this.ghost;
     if (!g) return;
