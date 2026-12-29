@@ -79,9 +79,13 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #research{width:min(1400px,calc(100vw - 24px));max-width:none;height:min(860px,calc(100dvh - 24px));max-height:none;padding:14px 18px 16px;overflow:hidden}
 #research[open]{display:flex;flex-direction:column;gap:10px}
 #research header{display:flex;align-items:center;gap:6px 18px;flex:none}
-#research h1{margin:0}#r-now{color:var(--study);font-size:18px}#r-close{margin-left:auto}
+#research h1{margin:0}#r-now{color:var(--study);font-size:18px}#r-zoom{margin-left:auto;display:flex;gap:4px}#r-zoom button{min-width:40px}#z-in,#z-out{font-size:20px;line-height:1}
 #tree-box{flex:1 1 auto;min-height:0;overflow:auto;background:#1f1024;border-radius:8px;padding:10px;display:block;overscroll-behavior:contain;outline:0}
-#tree{position:relative;display:block;margin:auto}#tree svg{position:absolute;left:0;top:0}
+#tree-room{position:relative;margin:auto;overflow:hidden}#tree{position:absolute;left:0;top:0;transform-origin:0 0}
+#tree-box{touch-action:pan-x pan-y;cursor:grab}#tree-box.pulled{cursor:grabbing;user-select:none}
+/* Zoomed out, only the names stay, drawn larger. Farther out still, only the colours. */
+#tree.far .up{padding:0;text-align:center}#tree.far .up b{font-size:var(--name);line-height:1}#tree.far .up span,#tree.far .up i{display:none}#tree.tiny .up b{display:none}#tree.far .up{border-width:3px}
+#tree svg{position:absolute;left:0;top:0}
 #tree path{fill:none;stroke:#5b3d63;stroke-width:2.5}#tree path.done{stroke:#8f7ac4}#tree path.lit{stroke:var(--hot);stroke-width:3.5}
 .up{position:absolute;display:grid;align-content:center;gap:2px;text-align:left;padding:4px 10px;border:2px solid transparent;overflow:hidden;background:#36203c;color:var(--ink)}
 .up b{font-size:16px;line-height:1.1}.up span{font-size:13px;line-height:1.15;color:var(--soft)}
@@ -95,7 +99,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #r-info .acts{flex:none;margin:0;justify-content:flex-end}
 @media(max-width:700px),(max-height:520px){#research{width:100vw;height:100dvh;max-height:none;border-radius:0;padding:10px;gap:6px}#research header{flex-wrap:wrap}#research h1{font-size:22px}#r-now{font-size:15px}
 #tree-box{padding:6px}.up{padding:3px 7px}.up b{font-size:14px}.up span{font-size:11.5px}#r-info{min-height:0}#r-info b{font-size:17px}#r-info p{font-size:14px;line-height:1.25}}
-@media(max-width:700px){#r-now{order:3;width:100%}#r-info{flex-direction:column;align-items:stretch}#r-info .acts{justify-content:flex-start}}
+@media(max-width:700px){#r-now{order:3;width:100%}#research header{gap:4px 8px}#r-close{font-size:14px}#r-zoom button{min-width:36px;padding:4px 7px;font-size:14px}#r-info{flex-direction:column;align-items:stretch}#r-info .acts{justify-content:flex-start}}
 /* The swarm: one card per creature. */
 #swarm{width:min(1000px,calc(100vw - 32px));max-width:none;padding:18px 22px 22px}
 #swarm header{display:flex;align-items:center;gap:18px;margin-bottom:14px}#swarm h1{margin:0}#swarm-close{margin-left:auto}
@@ -191,7 +195,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 /* Which creature a turret goes for. */
 #aims{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;padding:2px 2px 2px 10px;background:var(--raised);border-radius:8px}#aims[hidden]{display:none}#aims em{margin-right:8px;font-style:normal;color:var(--soft);font-size:15px}#aims button{padding:6px 10px;background:none}#aims button:hover{background:#573760}#aims button[aria-pressed=true]{background:var(--ore);color:#0b2136}
 @media(max-width:620px){#aims{padding:2px;display:grid;grid-template-columns:repeat(3,1fr);width:100%}#aims[hidden],#aims em{display:none}#aims button{padding:7px 4px;font-size:13px}}
-[id^=up-] kbd{position:static;margin-left:9px;color:inherit;opacity:.65}
+[id^=up-] kbd,#raise kbd{position:static;margin-left:9px;color:inherit;opacity:.65}
 @media(min-width:1100px){#panel{max-width:min(760px,calc(100vw - 588px))}#aims button{padding-left:8px;padding-right:8px;font-size:14px}}
 
 /* Small screens: the map comes first. One slim menu bar, and whatever is in hand or selected takes its place. */
@@ -220,7 +224,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 .small #p-actions{display:contents}
 .small #panel button{min-height:36px;padding:3px 9px;font-size:14px}
 .small #p-close:not([hidden]){display:grid;place-items:center;width:36px;padding:0;order:2}
-.small #demolish,.small #switch:not([hidden]),.small #place-ok,.small #place-no,.small #remove-line,.small #remove-tile,.small #cancel-drone{order:1;margin:0}
+.small #raise:not([hidden]),.small #raise-all:not([hidden]){order:1;margin:0}.small #demolish,.small #switch:not([hidden]),.small #place-ok,.small #place-no,.small #remove-line,.small #remove-tile,.small #cancel-drone{order:1;margin:0}
 .small #place-ok{background:var(--hot);color:#2a1730;font-weight:700}
 .small #p-stats:not([hidden]){display:flex;flex-wrap:wrap;gap:0 11px;flex:1 1 100%;order:3;font-size:13px;line-height:1.35;font-weight:600}
 #p-stats i{font-style:normal;font-weight:500;color:var(--soft)}#p-stats u{text-decoration:none;color:var(--hot)}#p-stats u::before{content:" ›"}

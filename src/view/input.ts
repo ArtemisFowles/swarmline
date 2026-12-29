@@ -392,7 +392,7 @@ export class Input {
     }
     this.selected.clear();
     // Creatures are small and on the move, so close is good enough.
-    const foe = w.enemies.map((e) => { const s = this.r.toScreen(e.x, e.y, 0.3); return { e, far: Math.hypot(s.x - x, s.y - y) }; }).filter((o) => !o.e.under && o.far < (this.touch ? 34 : 24)).sort((m, n) => m.far - n.far)[0]?.e;
+    const foe = w.enemies.map((e) => { const s = this.r.toScreen(e.x, e.y, 0.3); return { e, far: Math.hypot(s.x - x, s.y - y) }; }).filter((o) => !o.e.under && o.far < (o.e.type === 'nest' ? 60 : this.touch ? 34 : 24)).sort((m, n) => m.far - n.far)[0]?.e;
     this.enemy = foe?.id ?? null;
     if (foe) { this.building = this.belt = null; return; }
     this.building = b?.id ?? null;
@@ -407,7 +407,7 @@ export class Input {
 
   private order(sx: number, sy: number) {
     if (!this.selected.size) return;
-    const w = this.world(), p = this.r.groundAt(sx, sy), tx = Math.floor(p.x), ty = Math.floor(p.y);
+    const w = this.world(), p = this.r.spotAt(sx, sy), tx = Math.floor(p.x), ty = Math.floor(p.y);
     if (tx < 0 || ty < 0 || tx >= w.size || ty >= w.size) return;
     const b = buildingAt(w, tx, ty), tile = ty * w.size + tx, load = this.loadAt(sx, sy);
     const target: Target = load ? { kind: 'item', id: load.id } : b ? { kind: 'building', id: b.id }

@@ -7,7 +7,7 @@ import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { LAST_SEED, loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
-import { createWorld, migrate, type ModeId, type World } from './sim/world';
+import { createWide, createWorld, migrate, type ModeId, type World } from './sim/world';
 import { $, Hud, SMALL } from './view/hud';
 import { Sound } from './audio/sound';
 import { Input } from './view/input';
@@ -79,6 +79,7 @@ function handle(events: GameEvent[]) {
     if (e.type === 'attacked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} under attack`);
     if (e.type === 'belt-cut') hud.toast('The swarm cut a belt');
     if (e.type === 'destroyed') hud.toast(`${BUILDINGS[e.building].name} destroyed`);
+    if (e.type === 'raised') { const b = getBuilding(world, e.id); if (b) hud.toast(`${BUILDINGS[b.type].name} is now Mark ${b.mark}`); }
     if (e.type === 'broken') hud.toast(`${BUILDINGS[e.building].name} broke down. Drones have to repair it`);
     if (e.type === 'say') menu.say(e.lines);
     if (e.type === 'ranked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} can be upgraded`);
@@ -119,6 +120,8 @@ const drawSwarm = () => hud.swarm(world, (enemy, on) => { send({ type: 'use-enem
   send({ type: 'send-enemy', enemy });
 });
 const flip = () => { const b = input.building === null ? undefined : getBuilding(world, input.building); if (b) send({ type: 'switch', id: b.id, on: !!b.paused }); };
+/** Upgrades the machine that is selected, or with `all` every one like it. */
+const raise = (all = false) => { if (input.building !== null) send({ type: 'raise', id: input.building, all }); };
 const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
 function removeBelts(all: boolean) {
   if (input.belt === null) return;
@@ -159,6 +162,7 @@ function onKey(k: string) {
   if (k === 'n') show(drawSwarm);
   if (k === 'l') toggleLabels();
   if (k === 'o') flip();
+  if (k === 'u' && !world.siege && !input.tool && !input.ghost) raise();
   if (k === 'v') toggleRepair();
   if (k === 'r') toggleAuto();
   // X only ever picks up the remove tool, so it can't destroy whatever happens to be selected.
@@ -190,8 +194,8 @@ function start(w: World) {
   setSpeed(1);
   if (w.lost) menu.ending(w, false);
 }
-const fresh = (s: Slot): World => (s === 'open' ? createWorld(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
-  : createWorld(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
+const fresh = (s: Slot): World => (s === 'open' ? createWide(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
+  : createWide(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
 function play(s: Slot, w: World) {
   save();
   slot = s;
@@ -204,6 +208,8 @@ $('all').onclick = pickAll;
 $('drone').onclick = () => send({ type: 'queue-drone' });
 $('cancel-drone').onclick = () => send({ type: 'cancel-drone' });
 $('switch').onclick = flip;
+$('raise').onclick = () => raise();
+$('raise-all').onclick = () => raise(true);
 for (const pick of ['power', 'rate', 'range'] as const) $(`up-${pick}`).onclick = () => { if (input.building !== null) send({ type: 'upgrade', id: input.building, pick }); };
 $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
@@ -242,7 +248,7 @@ $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
 $('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resumeSpeed); };
 $('end-same').onclick = () => {
   if (world.mission) menu.setHard(hardOf(world));
-  play(slot!, slot === 'open' ? createWorld(world.seed) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!));
+  play(slot!, slot === 'open' ? createWorld(world.seed, undefined, world.size) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!));
 };
 $('end-new').onclick = () => (slot === 'maze' ? play('maze', fresh('maze')) : play('open', fresh('open')));
 $('end-menu').onclick = () => menu.open();

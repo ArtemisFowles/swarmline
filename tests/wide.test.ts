@@ -1,0 +1,241 @@
+import { describe, expect, it } from 'vitest';
+import { BUILDINGS, ENEMIES, LAND, MARKS, NEST, TICKS_PER_SECOND, WIDE_MAP, amounts, type BuildingType } from '../src/sim/data';
+import { attackers, nestsOf, origins, waveMix } from '../src/sim/combat';
+import { beltAt } from '../src/sim/belts';
+import { craftTicks, digTicks, nextMark, reach } from '../src/sim/research';
+import { canPlace, command, getCore, step, totalOre } from '../src/sim/sim';
+import { planShield } from '../src/sim/shields';
+import { createWide, createWorld, migrate, type Building, type World } from '../src/sim/world';
+
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 11, 42, 77, 1234];
+function put(w: World, type: BuildingType, x: number, y: number, more: Partial<Building> = {}): Building {
+  const b = { id: w.nextId++, type, x, y, done: true, delivered: amounts(), ore: amounts(), holds: 'plate', ammo: 0, good: 0, timer: 0, hp: BUILDINGS[type].hp, hurt: -9999, ...more } as Building;
+  w.buildings.push(b);
+  return b;
+}
+const run = (w: World, seconds: number) => { const ev = []; for (let t = 0; t < seconds * TICKS_PER_SECOND; t++) ev.push(...step(w)); return ev; };
+const free = (w: World, type: BuildingType, ok: (x: number, y: number) => boolean = () => true) => {
+  const m = w.size / 2, spots: [number, number][] = [];
+  for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) if (ok(x, y) && canPlace(w, type, x, y)) spots.push([x, y]);
+  return spots.sort((a, b) => Math.hypot(a[0] - m, a[1] - m) - Math.hypot(b[0] - m, b[1] - m))[0];
+};
+const calm = (w: World) => { w.nextWave = Infinity; return w; };
+
+describe('machine upgrades', () => {
+  const ready = (research = ['furnaces']) => {
+    const w = calm(createWorld(1));
+    w.research = research;
+    const [x, y] = free(w, 'smelter')!, b = put(w, 'smelter', x, y);
+    return { w, b, core: getCore(w) };
+  };
+  it('needs research first', () => {
+    const { w, b } = ready([]);
+    command(w, { type: 'raise', id: b.id });
+    expect(b.raise).toBeUndefined();
+  });
+  it('is paid for in parts that drones bring, and doubles the speed', () => {
+    const { w, b, core } = ready(), before = craftTicks(w, b);
+    core.ore.screw = 12;
+    core.ore.sprocket = 5;
+    command(w, { type: 'raise', id: b.id });
+    const ev = run(w, 60);
+    expect(b.mark).toBe(2);
+    expect(b.raise).toBeUndefined();
+    expect(ev.filter((e) => e.type === 'raised')).toHaveLength(1);
+    expect(totalOre(w, 'screw')).toBe(2);
+    expect(totalOre(w, 'sprocket')).toBe(0);
+    expect(craftTicks(w, b)).toBe(Math.round(before / 2));
+    // The drones are free again, and Mark 3 has not been researched.
+    expect(w.drones.every((d) => d.job?.kind !== 'build' && !d.cargo)).toBe(true);
+    expect(nextMark(w, b)).toBeUndefined();
+  });
+  it('waits for parts without holding on to drones', () => {
+    const { w, b, core } = ready();
+    command(w, { type: 'raise', id: b.id });
+    run(w, 5);
+    expect(w.drones.some((d) => d.job)).toBe(false);
+    core.ore.screw = 10;
+    run(w, 40);
+    expect(b.raise!.screw).toBe(10);
+    expect(w.drones.some((d) => d.job)).toBe(false);
+    core.ore.sprocket = 5;
+    run(w, 40);
+    expect(b.mark).toBe(2);
+  });
+  it('works on through the upgrade, and miners go back to work after it', () => {
+    const { w, b, core } = ready();
+    const tile = w.ore.findIndex((o, i) => o > 0 && w.red[i] === 0);
+    command(w, { type: 'order', drones: w.drones.map((d) => d.id), target: { kind: 'ore', tile } });
+    b.ore.blue = 6;
+    core.ore.screw = 10; core.ore.sprocket = 5;
+    command(w, { type: 'raise', id: b.id });
+    run(w, 20);
+    expect(b.ore.plate).toBeGreaterThan(0);
+    run(w, 60);
+    expect(b.mark).toBe(2);
+    expect(w.drones.every((d) => d.job?.kind === 'mine')).toBe(true);
+  });
+  it('gives everything back when called off, and half of it when the machine goes', () => {
+    const { w, b, core } = ready();
+    command(w, { type: 'raise', id: b.id });
+    b.raise!.screw = 7;
+    command(w, { type: 'raise', id: b.id });
+    expect(b.raise).toBeUndefined();
+    expect(core.ore.screw).toBe(7);
+    b.mark = 2;
+    command(w, { type: 'demolish', id: b.id });
+    expect(core.ore.screw).toBe(7 + 5);
+    expect(core.ore.sprocket).toBe(2);
+  });
+  it('can be ordered for every machine of a kind at once', () => {
+    const { w, b } = ready(), [x, y] = free(w, 'smelter')!, other = put(w, 'smelter', x, y), [fx, fy] = free(w, 'factory')!, factory = put(w, 'factory', fx, fy);
+    command(w, { type: 'raise', id: b.id, all: true });
+    expect(!!other.raise && !!b.raise).toBe(true);
+    expect(factory.raise).toBeUndefined();
+  });
+  it('goes on to Mark 3, on rigs too', () => {
+    const w = calm(createWorld(1));
+    w.research = ['furnaces', 'plasma', 'drills'];
+    const rig = put(w, 'rig', 5, 5), one = digTicks(w, rig);
+    rig.mark = 3;
+    expect(digTicks(w, rig)).toBe(Math.round(one / 3));
+    for (const [type, costs] of Object.entries(MARKS.cost)) expect(costs, type).toHaveLength(2);
+  });
+  it('turns the research of old saves into upgraded machines', () => {
+    const { w, b } = ready();
+    const old = { ...JSON.parse(JSON.stringify(w)), version: 9, objective: 13 };
+    const now = migrate(old)!;
+    expect(now.version).toBe(10);
+    expect(now.buildings.find((o) => o.id === b.id)!.mark).toBe(2);
+    expect(now.buildings[0].mark).toBeUndefined();
+    expect(now.objective).toBe(14);
+  });
+});
+
+describe('wide maps', () => {
+  it('are the same every time, and leave the smaller ones alone', () => {
+    expect(JSON.stringify(createWide(5))).toBe(JSON.stringify(createWide(5)));
+    expect(createWide(5).size).toBe(WIDE_MAP);
+    const small = createWorld(5);
+    expect(small.size).toBe(64);
+    expect(small.high ?? small.vents ?? small.nests).toBeUndefined();
+  });
+  it.each(SEEDS)('seed %i has everything, in reach', (seed) => {
+    const w = createWide(seed), n = w.size, mid = n / 2, far = (i: number) => Math.hypot((i % n) + 0.5 - mid, Math.floor(i / n) + 0.5 - mid);
+    expect(nestsOf(w)).toHaveLength(NEST.count);
+    const high = w.high!.flatMap((h, i) => (h ? [i] : []));
+    expect(high.length).toBeGreaterThan(120);
+    expect(Math.min(...high.map(far))).toBeLessThan(16);
+    expect(w.vents!.length).toBeGreaterThanOrEqual(6);
+    expect(Math.min(...w.vents!.map(far))).toBeLessThan(12);
+    expect(w.rocks.filter((r) => r === 2).length).toBeGreaterThan(80);
+    // Nothing lies on top of something else.
+    w.high!.forEach((h, i) => { if (h) expect(w.rocks[i] || w.oreMax[i]).toBe(0); });
+    w.rocks.forEach((r, i) => { if (r) expect(w.oreMax[i]).toBe(0); });
+    for (const t of w.vents!) expect(canPlace(w, 'smelter', (t % n) - 1, Math.floor(t / n) - 1)).toBe(true);
+    // Every nest has a way in, and verdanite next to it.
+    const seen = new Uint8Array(n * n), todo = [mid * n + mid];
+    for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const j of [i + 1, i - 1, i + n, i - n]) if (j >= 0 && j < n * n && Math.abs((j % n) - (i % n)) <= 1 && !seen[j] && !w.rocks[j]) { seen[j] = 1; todo.push(j); }
+    for (const e of nestsOf(w)) {
+      expect(seen[Math.floor(e.y) * n + Math.floor(e.x)]).toBe(1);
+      expect(w.oreMax.some((o, i) => o > 0 && w.red[i] === 2 && Math.hypot((i % n) - e.x, Math.floor(i / n) - e.y) < 12)).toBe(true);
+    }
+    const total = (k: number) => w.ore.reduce((s, o, i) => s + (w.red[i] === k ? o : 0), 0);
+    expect(total(0)).toBeGreaterThan(30000);
+    expect(total(1)).toBeGreaterThan(3000);
+    expect(total(2)).toBeGreaterThan(3000);
+    // No crack in the ground right where a base begins.
+    w.rocks.forEach((r, i) => { if (r === 2) expect(far(i)).toBeGreaterThan(8); });
+  });
+
+  const cliff = (w: World) => w.high!.findIndex((h, i) => h && !w.high![i - 1] && !w.rocks[i - 1] && w.high![i + 1] && !w.oreMax[i - 1] && !w.oreMax[i - 2] && !w.rocks[i - 2] && !w.high![i - 2]);
+  it('high ground: nothing across the edge, no belts, no pylons, longer reach', () => {
+    const w = calm(createWide(3)), n = w.size, t = cliff(w), x = t % n, y = Math.floor(t / n);
+    expect(canPlace(w, 'turret', x, y)).toBe(true);
+    expect(canPlace(w, 'pylon', x, y)).toBe(false);
+    expect(canPlace(w, 'heavy', x - 1, y)).toBe(false);
+    expect(planShield(w, y * n + x - 1, y * n + x + 8).ok).toBe(false);
+    getCore(w).ore.blue = 100;
+    command(w, { type: 'lay-belt', belts: [{ tile: t, dir: 0 }] });
+    expect(beltAt(w, t)).toBeUndefined();
+    expect(reach(w, put(w, 'turret', x, y))).toBe(reach(w, { type: 'turret', x: x - 1, y }) + LAND.view);
+  });
+  it('a vent speeds up a machine built over it', () => {
+    const w = calm(createWide(3)), t = w.vents![0], b = put(w, 'smelter', (t % w.size) - 1, Math.floor(t / w.size)), [x, y] = free(w, 'smelter')!, plain = put(w, 'smelter', x, y);
+    expect(craftTicks(w, plain) / craftTicks(w, b)).toBeCloseTo(LAND.vent, 1);
+  });
+  it('waves come out of nests, reach the base, and shrink as nests go', () => {
+    const w = createWide(3), nests = nestsOf(w);
+    expect(nests.some((e) => e.x === origins(w, 1)[0].x && e.y === origins(w, 1)[0].y)).toBe(true);
+    const full = waveMix(w, 12).reduce((s, m) => s + m.count * ENEMIES[m.type].worth, 0);
+    expect(attackers(w)).toHaveLength(0);
+    w.nextWave = w.tick + 1;
+    let ticks = 0;
+    for (; ticks < 150 * TICKS_PER_SECOND && getCore(w).hp === BUILDINGS.core.hp && w.buildings.length === 1; ticks++) step(w);
+    expect(ticks / TICKS_PER_SECOND).toBeLessThan(120);
+    for (const e of nests.slice(0, 3)) e.hp = 0;
+    w.enemies = w.enemies.filter((e) => e.hp > 0);
+    const less = waveMix(w, 12).reduce((s, m) => s + m.count * ENEMIES[m.type].worth, 0);
+    expect(less / full).toBeLessThan(0.75);
+    w.enemies = [];
+    expect(origins(w, 13).length).toBeGreaterThan(0);
+  });
+  it('a wave is beaten although nests still stand', () => {
+    const w = createWide(3);
+    w.nextWave = w.tick + 1;
+    run(w, 1);
+    expect(w.cleared).toBe(0);
+    for (const e of attackers(w)) e.hp = 0;
+    run(w, 1);
+    expect(w.cleared).toBe(1);
+  });
+  it('a nest hatches a limited guard while something stands near it, and turrets can kill it', () => {
+    const w = calm(createWide(3)), e = nestsOf(w)[0];
+    run(w, 20);
+    expect(w.enemies).toHaveLength(NEST.count);
+    const [x, y] = free(w, 'heavy', (a, b) => Math.hypot(a - e.x, b - e.y) > 6 && Math.hypot(a - e.x, b - e.y) < 7.5)!, guns: Building[] = [];
+    guns.push(put(w, 'heavy', x, y));
+    for (let k = 0; k < 9; k++) { const s = free(w, 'heavy', (a, b) => Math.hypot(a - e.x, b - e.y) > 5 && Math.hypot(a - e.x, b - e.y) < 8.5); if (s) guns.push(put(w, 'heavy', s[0], s[1])); }
+    run(w, 3);
+    expect(w.enemies.filter((o) => o.home === e.id).length).toBeGreaterThan(0);
+    let most = 0;
+    const ev = [];
+    for (let t = 0; t < 180 * TICKS_PER_SECOND && w.enemies.includes(e); t++) {
+      for (const g of guns) { g.ammo = 20; g.good = 20; g.hp = BUILDINGS.heavy.hp; }
+      ev.push(...step(w));
+      most = Math.max(most, w.enemies.filter((o) => o.home === e.id).length);
+    }
+    expect(w.enemies.includes(e)).toBe(false);
+    expect(most).toBeLessThanOrEqual(NEST.guards);
+    expect(ev.some((o) => o.type === 'notice' && /Nest destroyed/.test(o.text))).toBe(true);
+    expect(w.enemies.every((o) => o.home !== e.id)).toBe(true);
+  });
+  it('climbing is slow', () => {
+    const w = calm(createWide(3)), n = w.size, full = ENEMIES.crawler.speed / TICKS_PER_SECOND;
+    const paces = w.high!.flatMap((h, i) => (h ? [i] : [])).slice(0, 60).map((i) => {
+      const e = { id: w.nextId++, type: 'crawler' as const, x: (i % n) + 0.5, y: Math.floor(i / n) + 0.5, hp: 20, timer: 0 }, { x, y } = e;
+      w.enemies = [e];
+      step(w);
+      return Math.hypot(e.x - x, e.y - y) / full;
+    });
+    expect(Math.min(...paces)).toBeCloseTo(LAND.climb.pace);
+    expect(Math.max(...paces)).toBeCloseTo(1);
+  });
+  it.each([2, 4, 7, 42])('seed %i: nobody gets stuck on the way in', (seed) => {
+    const w = createWide(seed), core = getCore(w);
+    w.wave = 11;
+    w.nextWave = w.tick + 1;
+    for (let t = 0; t < 130 * TICKS_PER_SECOND; t++) { core.hp = 1e6; if (t === 40) w.nextWave = Infinity; step(w); }
+    const all = attackers(w), lost = all.filter((e) => Math.hypot(e.x - w.size / 2, e.y - w.size / 2) > 9 && !['spitter', 'brood'].includes(e.type ?? 'crawler'));
+    expect(all.length).toBeGreaterThan(10);
+    expect(lost.map((e) => `${e.type} ${e.x.toFixed(1)} ${e.y.toFixed(1)}`)).toEqual([]);
+  });
+  it('keeps up with real time in a big fight', () => {
+    const w = createWide(3);
+    w.wave = 14;
+    w.nextWave = w.tick + 1;
+    const from = performance.now();
+    run(w, 30);
+    expect((performance.now() - from) / 30).toBeLessThan(400);
+  });
+});

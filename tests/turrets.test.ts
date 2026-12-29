@@ -264,7 +264,7 @@ it('a version 6 save keeps its stock, its loaded guns and its goal', () => {
   for (const [type, ammo] of [['turret', 32], ['heavy', 12], ['factory', 0]] as const) old.buildings.push({ ...makeBuilding(50 + ammo, type, 5 + ammo / 4, 5), done: true, ammo, good: ammo / 2, ore: four, delivered: four });
   const m = migrate(old)!;
   run(m, 1);
-  expect(m.objective).toBe(13);
+  expect(m.objective).toBe(14);
   expect(m.buildings.slice(1).map((b) => [b.ammo, b.good])).toEqual([[64, 32], [48, 24], [0, 0]]);
   expect([getCore(m).ore.cell, m.studied.coil, recipeOf(m.buildings[3])!.to]).toEqual([0, 0, 'ammo']);
 });

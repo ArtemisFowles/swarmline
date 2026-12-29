@@ -13,9 +13,9 @@ describe('creature shapes', () => {
       expect(max.y, t).toBeLessThan(1.15);
       expect(max.x - min.x, t).toBeLessThan(1.7);
       expect(max.z - min.z, t).toBeLessThan(1.9);
-      expect(g.attributes.position.count / 3, t).toBeLessThan(['warden', 'brood', 'bloater'].includes(t) ? 2200 : 1400);
+      expect(g.attributes.position.count / 3, t).toBeLessThan(['warden', 'brood', 'bloater', 'nest'].includes(t) ? 2200 : 1400);
       // Only legs walk.
-      expect(Math.max(...g.attributes.gait.array.filter((_, i) => i % 2 === 1)), t).toBeGreaterThan(0.2);
+      if (t !== 'nest') expect(Math.max(...g.attributes.gait.array.filter((_, i) => i % 2 === 1)), t).toBeGreaterThan(0.2);
     }
   });
   it('are all different', () => {

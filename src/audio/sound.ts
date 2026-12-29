@@ -168,7 +168,7 @@ export class Sound {
       else if (e.type === 'wave') this.play('wave');
       else if (e.type === 'ported') this.play('portal', e);
       else if (e.type === 'drone-built') this.call('drone');
-      else if (e.type === 'built') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }
+      else if (e.type === 'built' || e.type === 'raised') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }
       else if (e.type === 'objective') this.play('goal');
       else if (e.type === 'won' || e.type === 'lost') this.play(e.type);
     }

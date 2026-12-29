@@ -166,7 +166,8 @@ describe('upgrades', () => {
     expect(ratio(['holds'], mine)).toBeGreaterThan(1.05);
     expect(ratio(['engines'], mine)).toBeGreaterThan(1.05);
     const smelt = (w: World) => { const s = add(w, 'smelter', 10, 10, { blue: 12 }); run(w, 8.1); return s.ore.plate; };
-    expect(ratio(['furnaces'], smelt)).toBeGreaterThanOrEqual(1.25);
+    // On its own this one changes nothing: machines have to be upgraded one by one (see wide.test.ts).
+    expect(ratio(['furnaces'], smelt)).toBe(1);
     const shots = (w: World) => { const t = add(w, 'turret', 38, 32); t.ammo = 64; w.enemies.push({ id: 999, x: 42.5, y: 32.5, hp: 1e6, timer: 0 }); run(w, 2); return 64 - t.ammo; };
     expect(ratio(['rapid'], shots)).toBeGreaterThan(1.4);
     const hurt = (w: World) => { const t = add(w, 'turret', 38, 32); t.ammo = 5; const e = { id: 999, x: 42.5, y: 32.5, hp: 1e6, timer: 0 }; w.enemies.push(e); run(w, 2); return 1e6 - e.hp; };
@@ -248,7 +249,7 @@ it('a version 5 save gets research and repairs', () => {
   Object.assign(old, { version: 5, objective: 11 });
   const m = migrate(old)!;
   run(m, 2);
-  expect(m).toMatchObject({ version: WORLD_VERSION, queue: [], given: {}, research: [], autoRepair: true, objective: 13 });
+  expect(m).toMatchObject({ version: WORLD_VERSION, queue: [], given: {}, research: [], autoRepair: true, objective: 14 });
 });
 
 it('a version 8 save swaps its points for the new tree, and gets verdanite', () => {

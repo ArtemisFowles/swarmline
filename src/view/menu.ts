@@ -237,7 +237,7 @@ export class Menu {
   brief(id: Slot, read = true) {
     const m = MISSIONS.find((o) => o.id === id), mode = ALL_MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
     $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
-    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a new map, with ${WAVES.goal} waves to survive. Every map is different. You can carry on for as long as you like afterwards.`)]),
+    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a big new map, with ${WAVES.goal} waves to survive. Look for high ground for your turrets and heat vents for your machines, and go after the nests that the swarm comes from. Every map is different. You can carry on for as long as you like afterwards.`)]),
       ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : []));
     $('brief-goals').replaceChildren(...(m ? [...this.bonus(m.id, this.progress.missions[doneKey(m.id, this.hard)]?.got ?? []), el('h2', '', 'Difficulty'), ...this.hards(() => this.brief(id, false))] : id === 'maze' ? this.seeds(w) : []));
     const go = $('brief-go'), fresh = $('brief-new');

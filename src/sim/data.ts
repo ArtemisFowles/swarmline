@@ -1,7 +1,9 @@
 // All balance numbers live here. Change these to tune the game; no logic needs to change.
 
 export const TICKS_PER_SECOND = 20;
+/** Tiles along each side of the story and tower defense maps, and of all other games. */
 export const MAP_SIZE = 64;
+export const WIDE_MAP = 128;
 
 /**
  * In the game, blue ore is called cyrium, red ore emberite and green ore verdanite.
@@ -215,6 +217,32 @@ export const EFFECTS = {
 /** The farthest apart two linked pylons can be, in tiles, at any angle. */
 export const SHIELD = { maxSpan: 8 };
 
+/**
+ * Finished machines can be upgraded one by one, once that is researched. Drones bring the components, and it keeps
+ * working meanwhile. `speed` is what a Mark 1, 2 and 3 machine does compared with a new one.
+ */
+export const MARKS: { speed: number[]; cost: Partial<Record<BuildingType, Partial<Amounts>[]>> } = {
+  speed: [1, 2, 3],
+  cost: {
+    smelter: [{ screw: 10, sprocket: 5 }, { frame: 2, processor: 1 }],
+    factory: [{ plate: 10, sprocket: 5 }, { frame: 2, processor: 1 }],
+    assembler: [{ sprocket: 10, coil: 10 }, { frame: 3, processor: 2 }],
+    rig: [{ plate: 10, sprocket: 10 }, { frame: 3, processor: 1 }],
+    fabricator: [{ alloy: 10, circuit: 10 }, { frame: 5, processor: 5 }],
+  },
+};
+
+/** The lie of the land on wide maps. The swarm can climb high ground, but slowly, and avoids it if the way around is short. */
+export const LAND = {
+  /** How many tiles farther turrets on high ground reach. */
+  view: 2,
+  climb: { detour: 6, pace: 0.4 },
+  /** How much faster a machine works that stands on a heat vent. */
+  vent: 1.5,
+};
+/** Nests hatch guards while something of yours stands within `wakes` tiles, or while they are under fire. Each one gone takes `share` off every wave. */
+export const NEST = { count: 5, wakes: 14, everySeconds: 3, guards: 8, mendsPerSecond: 25, share: 0.12 };
+
 /** Building sites are flimsy until they are finished. */
 export const SITE_HEALTH = 0.15;
 
@@ -238,6 +266,8 @@ export type EnemyType =
   | 'crawler' | 'runner' | 'splitter' | 'brute' | 'beetle' | 'spitter' | 'breaker' | 'raider' | 'bloater' | 'burrower' | 'brood'
   /** Never sent by themselves: what is left of a splitter, and what a brood mother lays. */
   | 'splitling' | 'hatchling'
+  /** Where waves come from on wide maps. It never moves. */
+  | 'nest'
   /** Only in the harder versions of the story. */
   | 'ironback'
   /** Only in tower defense: the mini boss that carries the swarm heart. */
@@ -277,6 +307,7 @@ export const ENEMIES: Record<EnemyType, EnemyDef> = {
   ironback: { name: 'Ironback', text: 'Bullets bounce off, from turrets and heavy turrets alike. Fire, poison, lightning, shells and lasers all go right through.', hp: 400, speed: 1.5, damage: 12, size: 1.7, worth: 4, hide: { bullets: 0.02, others: 3 } },
   warden: { name: 'Hive warden', text: 'Carries the swarm heart. Kill it to win the heart.', hp: 700, speed: 1, damage: 20, size: 2.4, worth: 6 },
   hatchling: { name: 'Hatchling', text: '', hp: 12, speed: 2.4, damage: 2, size: 0.6, worth: 0.5 },
+  nest: { name: 'Nest', text: 'Waves come from here. Destroy it and every wave gets smaller.', hp: 6000, speed: 0, damage: 0, size: 4, worth: 20, stubborn: true },
 };
 /** The ones that can be sent in waves, in the order they first appear. */
 export const ENEMY_TYPES = (Object.keys(ENEMIES) as EnemyType[]).filter((t) => ENEMIES[t].from);

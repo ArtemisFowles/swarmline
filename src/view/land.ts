@@ -23,7 +23,7 @@ function noise(rand: Rand) {
 
 /** Paints the ground: layered patches of soil with crisp edges, then cracks, stones and craters. */
 export function groundTexture(w: World, px: number): THREE.CanvasTexture {
-  const n = w.size, rand = rng(w.seed + 99), f = noise(rand), R = 16, side = n * R;
+  const n = w.size, rand = rng(w.seed + 99), f = noise(rand), R = n > 64 ? 10 : 16, side = n * R;
   const small = document.createElement('canvas');
   small.width = small.height = side;
   const g = small.getContext('2d')!, img = g.createImageData(side, side), d = img.data;
@@ -176,29 +176,49 @@ const ring = (n: number, r: (k: number) => number, y: (k: number) => number, x0 
   Array.from({ length: n }, (_, k) => { const a = (-k / n) * Math.PI * 2; return [x0 + Math.cos(a) * r(k), y(k), z0 + Math.sin(a) * r(k)]; });
 
 /** High ground: flat tops that carry on the painted ground, worn cliffs around them, and a bright line along the edge. */
-export function plateau(high: Uint8Array, n: number, rise: number) {
+export function plateau(high: ArrayLike<number>, n: number, rise: number, worn = false, base = 0, shades = ['#4b3350', '#a07c90']) {
+  const is = (a: number, b: number) => a >= 0 && b >= 0 && a < n && b < n && !!high[b * n + a];
+  /** Where a corner of a tile is drawn. Worn edges are rounded off and a little uneven. */
+  const corner = (x: number, y: number): [number, number] => {
+    if (!worn || x <= 0 || y <= 0 || x >= n || y >= n) return [x, y];
+    const [a, b, c, d] = [is(x - 1, y - 1), is(x, y - 1), is(x - 1, y), is(x, y)], count = +a + +b + +c + +d;
+    if (count === 0 || count === 4) return [x, y];
+    const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453, u = h - Math.floor(h), g = Math.sin(x * 269.5 + y * 183.3) * 43758.5453, v = g - Math.floor(g);
+    // The odd one out of the four tiles gets its corner cut.
+    const odd = count === 1 || count === 3 ? [a, b, c, d].indexOf(count === 1) : -1, cut = 0.3;
+    return [x + (u - 0.5) * 0.26 + (odd < 0 ? 0 : odd % 2 ? cut : -cut), y + (v - 0.5) * 0.26 + (odd < 0 ? 0 : odd > 1 ? cut : -cut)];
+  };
+  /** Which way the foot of the wall leans at a corner. Shared by the walls that meet there, so that there is no gap between them. */
+  const lean = (x: number, y: number, ox: number, oy: number): [number, number] => {
+    if (!worn) return [ox, oy];
+    let dx = 0, dy = 0;
+    for (const [sx, sy] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) if (!is(x + sx, y + sy)) { dx += sx + 0.5; dy += sy + 0.5; }
+    const d = Math.hypot(dx, dy);
+    return d ? [dx / d, dy / d] : [ox, oy];
+  };
   const top: number[] = [], uv: number[] = [], sides: number[] = [], tint: number[] = [], rim: number[] = [], rand = rng(311);
-  const low = new THREE.Color('#4b3350'), hi = new THREE.Color('#a07c90');
-  const wall = (ax: number, ay: number, bx: number, by: number, ox: number, oy: number) => {
+  const low = new THREE.Color(shades[0]), hi = new THREE.Color(shades[1]), tall = rise - base;
+  const wall = (x0: number, y0: number, x1: number, y1: number, ox: number, oy: number) => {
+    const [ax, ay] = corner(x0, y0), [bx, by] = corner(x1, y1), [px, py] = lean(x0, y0, ox, oy), [qx, qy] = lean(x1, y1, ox, oy);
     // Two layers, the lower one standing out a little, like the ledges of the crags.
-    const steps = [[0, 0.22 + rand() * 0.12], [rise * 0.55, 0.14], [rise * 0.6, 0.03], [rise, 0]];
+    const steps = [[base, worn ? 0.3 : 0.22 + rand() * 0.12], [base + tall * 0.55, 0.14], [base + tall * 0.6, 0.03], [rise, 0]];
     for (let k = 0; k + 1 < steps.length; k++) {
       const [y0, o0] = steps[k], [y1, o1] = steps[k + 1], light = 0.9 + rand() * 0.2;
-      const a = [ax + ox * o0, y0, ay + oy * o0], b = [bx + ox * o0, y0, by + oy * o0], c = [bx + ox * o1, y1, by + oy * o1], d = [ax + ox * o1, y1, ay + oy * o1];
+      const a = [ax + px * o0, y0, ay + py * o0], b = [bx + qx * o0, y0, by + qy * o0], c = [bx + qx * o1, y1, by + qy * o1], d = [ax + px * o1, y1, ay + py * o1];
       sides.push(...a, ...b, ...c, ...a, ...c, ...d);
-      for (const y of [y0, y0, y1, y0, y1, y1]) low.clone().lerp(hi, y / rise).multiplyScalar(light).toArray(tint, tint.length);
+      for (const y of [y0, y0, y1, y0, y1, y1]) low.clone().lerp(hi, (y - base) / tall).multiplyScalar(light).toArray(tint, tint.length);
     }
     rim.push(ax, rise + 0.03, ay, bx, rise + 0.03, by);
   };
-  high.forEach((h, i) => {
-    if (!h) return;
-    const x = i % n, y = Math.floor(i / n), at = (a: number, b: number) => a >= 0 && b >= 0 && a < n && b < n && !!high[b * n + a];
-    for (const [px, py] of [[x, y], [x, y + 1], [x + 1, y + 1], [x, y], [x + 1, y + 1], [x + 1, y]]) { top.push(px, rise, py); uv.push(px / n, 1 - py / n); }
+  for (let i = 0; i < n * n; i++) {
+    if (!high[i]) continue;
+    const x = i % n, y = Math.floor(i / n), at = is, p = corner(x, y), q = corner(x + 1, y + 1);
+    for (const [px, py] of [p, corner(x, y + 1), q, p, q, corner(x + 1, y)]) { top.push(px, rise, py); uv.push(px / n, 1 - py / n); }
     if (!at(x, y + 1)) wall(x, y + 1, x + 1, y + 1, 0, 1);
     if (!at(x, y - 1)) wall(x + 1, y, x, y, 0, -1);
     if (!at(x + 1, y)) wall(x + 1, y + 1, x + 1, y, 1, 0);
     if (!at(x - 1, y)) wall(x, y, x, y + 1, -1, 0);
-  });
+  }
   const geo = (p: number[]) => new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
   const t = geo(top).setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)), s = geo(sides).setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
   t.computeVertexNormals();

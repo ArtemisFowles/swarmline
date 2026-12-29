@@ -21,8 +21,10 @@ export class Trace {
   }
 
   private building(t: number) { return buildingAt(this.w, t % this.w.size, Math.floor(t / this.w.size)); }
+  /** Ground that belts can't cross: rocks, chasms and high ground. */
+  private bars(t: number) { return !!this.w.rocks[t] || !!this.w.high?.[t]; }
   /** Whether a belt can lie on this tile. */
-  private open(t: number) { const b = this.building(t); return !this.w.rocks[t] && (!b || passesUnder(b.type)); }
+  private open(t: number) { const b = this.building(t); return !this.bars(t) && (!b || passesUnder(b.type)); }
 
   /** Starting on a turret that a belt already points into: begin where that belt arrives, so the line runs on. */
   private entry(start: number): number {
@@ -58,7 +60,7 @@ export class Trace {
     const last = this.path[this.path.length - 1];
     if (target === last) return;
     let route = this.direct(last, target);
-    if (route.some((t) => this.w.rocks[t])) route = this.around(last, target);
+    if (route.some((t) => this.bars(t))) route = this.around(last, target);
     for (const t of route) {
       const seen = this.path.indexOf(t);
       if (seen >= 0) { this.path.length = seen + 1; continue; }
@@ -84,13 +86,13 @@ export class Trace {
 
   /** Shortest way that avoids rocks, buildings and other belts. Empty if there is none. */
   private around(from: number, to: number): number[] {
-    if (this.w.rocks[to]) return [];
+    if (this.bars(to)) return [];
     const came = new Map([[from, from]]), queue = [from], home = this.building(from);
     const blocked = (t: number) => { const b = this.building(t); return (!!b && b !== home) || !!beltAt(this.w, t) || this.path.includes(t); };
     for (let q = 0; q < queue.length && !came.has(to); q++) {
       for (let d = 0 as Dir; d < 4; d++) {
         const t = neighbour(this.w, queue[q], d);
-        if (t < 0 || came.has(t) || this.w.rocks[t] || (t !== to && blocked(t))) continue;
+        if (t < 0 || came.has(t) || this.bars(t) || (t !== to && blocked(t))) continue;
         came.set(t, queue[q]);
         queue.push(t);
       }

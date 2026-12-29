@@ -70,6 +70,7 @@
       <button id="remove-tile">Remove this tile</button>
       <button id="up-power" class="main" hidden><span id="up-power-text"></span><kbd>R</kbd></button><button id="up-rate" class="main" hidden><span id="up-rate-text"></span><kbd>T</kbd></button><button id="up-range" class="main" hidden><span id="up-range-text"></span><kbd>Y</kbd></button>
       <span id="aims" role="group" aria-label="Which creature it shoots at" hidden><em>Target</em></span>
+      <button id="raise" class="main" hidden><span id="raise-text"></span><kbd>U</kbd></button><button id="raise-all" hidden></button>
       <button id="switch"></button>
       <button id="demolish">Remove</button>
       <button id="place-ok">Place here</button>
@@ -139,8 +140,10 @@
 </dialog>
 
 <dialog id="research" aria-labelledby="r-title">
-  <header><h1 id="r-title">Research</h1><b id="r-now"></b><button id="r-close">Back to game</button></header>
-  <div id="tree-box" tabindex="-1"><div id="tree"></div></div>
+  <header><h1 id="r-title">Research</h1><b id="r-now"></b>
+    <span id="r-zoom" role="group" aria-label="Zoom"><button id="z-out" aria-label="Zoom out" title="Zoom out">−</button><button id="z-all">Whole tree</button><button id="z-in" aria-label="Zoom in" title="Zoom in">+</button></span>
+    <button id="r-close">Back to game</button></header>
+  <div id="tree-box" tabindex="-1"><div id="tree-room"><div id="tree"></div></div></div>
   <div id="r-info"></div>
 </dialog>
 

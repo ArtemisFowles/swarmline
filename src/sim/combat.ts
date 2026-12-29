@@ -1,5 +1,5 @@
 import { beltAt } from './belts';
-import { QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
+import { LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
@@ -64,7 +64,7 @@ function field(w: World, goal: number): Float64Array {
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy, j = ny * n + nx;
       if (nx < 0 || ny < 0 || nx >= n || ny >= n || w.rocks[j]) continue;
-      reach(j, d + (owner[j] ? SWARM.breakThrough : 1));
+      reach(j, d + (owner[j] ? SWARM.breakThrough : 1) + (w.high && w.high[i] !== w.high[j] ? LAND.climb.detour : 0));
     }
   }
   f.maps.set(goal, { dist });
@@ -123,14 +123,30 @@ export function spawnPoint(w: World, angle: number): { x: number; y: number } {
 }
 
 /** The points a wave comes from. */
-export const origins = (w: World, wave: number) => (w.siege ? siegeLanes(w, wave).map((l) => laneStart(w, l)) : waveAngles(w, wave).map((a) => spawnPoint(w, a)));
+export const origins = (w: World, wave: number): { x: number; y: number }[] => {
+  if (w.siege) return siegeLanes(w, wave).map((l) => laneStart(w, l));
+  const nests = nestsOf(w), angles = waveAngles(w, wave);
+  if (!nests.length) return angles.map((a) => spawnPoint(w, a));
+  // The nest closest to each direction, and never the same one twice.
+  const mid = w.size / 2;
+  return angles.slice(0, nests.length).map((a) => {
+    const off = (e: Enemy) => { const d = Math.atan2(e.y - mid, e.x - mid) - a; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };
+    const near = nests.reduce((p, q) => (off(q) < off(p) ? q : p));
+    nests.splice(nests.indexOf(near), 1);
+    return { x: near.x, y: near.y };
+  });
+};
+/** Nests that still stand. */
+export const nestsOf = (w: World) => (w.nests ? w.enemies.filter((e) => e.type === 'nest' && e.hp > 0) : []);
+/** Creatures on the attack, so not nests or whoever stays around them. */
+export const attackers = (w: World) => (w.nests ? w.enemies.filter((e) => e.type !== 'nest' && e.home === undefined) : w.enemies);
 
-/** What a wave is made of, so it can be shown in advance. Depends only on the map, the wave and what is left out. */
+/** What a wave is made of, so it can be shown in advance. Depends only on the map, the wave, what is left out and how many nests are gone. */
 export function waveMix(w: World, wave: number): { type: EnemyType; count: number }[] {
   const m = missionOf(w);
   if (w.siege) return siegeMix(w, wave);
   if (m) return missionMix(w, wave);
-  const rand = rng(w.seed * 389 + wave * 17), size = WAVES.size(wave);
+  const rand = rng(w.seed * 389 + wave * 17), size = WAVES.size(wave) * (1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length));
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
   for (const most = Math.min(pool.length, WAVES.kinds, 1 + Math.floor(wave / 4)); kinds.length < most;) {
@@ -183,7 +199,7 @@ function launchWave(w: World, ev: GameEvent[]) {
 /** A handful of one kind, about as strong as six crawlers. Returns how many. */
 export function sendGroup(w: World, type: EnemyType): number {
   const n = Math.max(1, Math.round(6 / ENEMIES[type].worth));
-  arrive(w, Array<EnemyType>(n).fill(type), [spawnPoint(w, waveAngles(w, w.wave + 1)[0])], rng(w.nextId));
+  arrive(w, Array<EnemyType>(n).fill(type), origins(w, w.wave + 1).slice(0, 1), rng(w.nextId));
   return n;
 }
 
@@ -259,6 +275,11 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
   w.kills++;
   if (w.siege) { w.siege.cash += bounty(w, type); credit(w, e, ev); if (type === 'warden') winHeart(w, ev); }
   ev.push({ type: 'killed', id: e.id, enemy: type, x: e.x, y: e.y, ...(trial ? { back: true, pay: bounty(w, type) } : {}) });
+  if (type === 'nest') {
+    const left = nestsOf(w).length;
+    for (const o of w.enemies) if (o.home === e.id) delete o.home;
+    ev.push({ type: 'notice', text: left ? `Nest destroyed, ${left} left. Every wave is smaller now` : 'The last nest is gone. What is left of the swarm comes from beyond the map' });
+  }
   if (type === 'splitter' && !trial) {
     for (let k = 0; k < ENEMY.splitsInto; k++) {
       if (w.siege) { follow(w, makeEnemy(w, 'splitling', e.x, e.y), e, k); continue; }
@@ -355,6 +376,20 @@ const gap = (e: Enemy, b: Building) => {
 
 /** Special behaviour. Returns true if the creature stays where it is. */
 function stepSpecial(w: World, e: Enemy, pace: number, ev: GameEvent[]): boolean {
+  if (e.type === 'nest') {
+    if (e.hp < (e.was ?? ENEMIES.nest.hp)) e.hurt = w.tick;
+    const calm = e.hurt === undefined || w.tick - e.hurt > secs(REPAIR.delaySeconds);
+    if (calm) e.hp = Math.min(ENEMIES.nest.hp, e.hp + NEST.mendsPerSecond / TICKS_PER_SECOND);
+    e.was = e.hp;
+    if (e.timer > 0) { e.timer -= pace; return true; }
+    if (w.tick % 10 || (calm && !w.buildings.some((b) => gap(e, b) <= NEST.wakes)) || w.enemies.reduce((n, o) => n + +(o.home === e.id), 0) >= NEST.guards) return true;
+    // Tougher guards as the game goes on.
+    const n = (e.count = (e.count ?? 0) + 1), type: EnemyType = w.wave >= 9 && n % 4 === 0 ? 'beetle' : w.wave >= 4 && n % 2 === 0 ? 'runner' : 'crawler', a = n * 2.4;
+    const x = e.x + Math.cos(a) * 2, y = e.y + Math.sin(a) * 2, free = !w.rocks[Math.floor(y) * w.size + Math.floor(x)];
+    makeEnemy(w, type, free ? x : e.x, free ? y : e.y).home = e.id;
+    e.timer = secs(NEST.everySeconds);
+    return true;
+  }
   if (e.type === 'spitter') {
     const { reach, everySeconds, times } = ENEMY.spit;
     if ((e.count ?? 0) >= times) return false;
@@ -393,6 +428,13 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
   const pace = e.chill ? EFFECTS.chill.pace : 1;
   if (e.target !== undefined && !w.buildings.some((b) => b.id === e.target)) e.target = undefined;
   if (e.hp <= 0 || stepSpecial(w, e, pace, ev)) return;
+  if (e.home !== undefined && e.target === undefined) {
+    // Guards go for whatever stands close to their nest, and wait when there is nothing.
+    const nest = w.tick % 10 ? undefined : w.enemies.find((o) => o.id === e.home);
+    let best: number = NEST.wakes;
+    for (const b of nest ? w.buildings : []) { const d = gap(nest!, b); if (d <= best && !BUILDINGS[b.type].neutral) { best = d; e.target = b.id; } }
+    if (e.target === undefined) return;
+  }
   const type = e.type ?? 'crawler', def = ENEMIES[type], digs = type === 'burrower', eats = type === 'raider';
   const n = w.size, all = fields(w), owner = digs ? all.solid : all.owner, tx = Math.floor(e.x), ty = Math.floor(e.y);
   let goal = type === 'breaker' ? PYLONS : eats ? BELTS : digs ? TUNNEL : e.target ?? CALM;
@@ -464,13 +506,16 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     // In a packed crowd a few neighbours are enough to push against.
     for (let i = 0; near && i < near.length && i < 6; i++) {
       const o = near[i], dx = e.x - o.x, dy = e.y - o.y, dist = Math.hypot(dx, dy), apart = 0.3 * (def.size + size(o));
-      if (o === e || dist >= apart) continue;
+      // They can walk right over their nest. Pushed away by it, some would never get past.
+      if (o === e || dist >= apart || o.type === 'nest') continue;
       const push = (apart - dist) * 2;
       vx += dist ? (dx / dist) * push : Math.cos(e.id);
       vy += dist ? (dy / dist) * push : Math.sin(e.id);
     }
   }
-  const v = Math.hypot(vx, vy) || 1, s = (def.speed * pace) / TICKS_PER_SECOND / Math.max(1, v);
+  // Climbing takes a while, up or down.
+  const climbs = !!w.high && next >= 0 && w.high[next] !== w.high[ty * n + tx];
+  const v = Math.hypot(vx, vy) || 1, s = (def.speed * pace * (climbs ? LAND.climb.pace : 1)) / TICKS_PER_SECOND / Math.max(1, v);
   const walk = (x: number, y: number) => {
     if (x < 0 || y < 0 || x >= n || y >= n) return false;
     const to = Math.floor(y) * n + Math.floor(x);

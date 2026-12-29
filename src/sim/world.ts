@@ -1,5 +1,5 @@
 import type { MissionId } from './missions';
-import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim } from './data';
+import { ENEMIES, MARKS, NEST, WIDE_MAP, ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -64,6 +64,9 @@ export interface Building {
   good: number;
   /** Workshop: the part it is working on. */
   part?: PartType;
+  /** Machines: which version this is, 1 if missing, and what has been brought for the next one while it is being upgraded. */
+  mark?: number;
+  raise?: Amounts;
   /** Lab: what the current research still lacks. See askLabs. */
   asks?: Partial<Amounts>;
   /** Story machines: broken down until repaired. */
@@ -120,6 +123,11 @@ export interface Enemy {
   type?: EnemyType;
   /** The wave it belongs to. Creatures sent on demand belong to none. */
   wave?: number;
+  /** The nest it guards. */
+  home?: number;
+  /** Nest: tick of the last hit, and its health then, to notice the next one. */
+  hurt?: number;
+  was?: number;
   /** Part of an attack that a story mission set off. */
   raid?: number;
   /** Raider: items eaten. Spitter: times it has spat. Brood mother: young laid. */
@@ -208,7 +216,13 @@ export interface World {
   tick: number;
   size: number;
   nextId: number;
+  /** What nothing can be built on or walk through: 1 is rock and 2 a chasm. Drones fly over both. */
   rocks: number[];
+  /** Wide maps: 1 where the ground is high, and the tiles with a heat vent. */
+  high?: number[];
+  vents?: number[];
+  /** Wide maps: how many nests there were to begin with. */
+  nests?: number;
   ore: number[];
   /** Which ore a tile has: 0 blue, 1 red, 2 green. See ORES. */
   red: number[];
@@ -260,7 +274,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 9;
+export const WORLD_VERSION = 10;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -346,11 +360,19 @@ export function migrate(saved: any): World | null {
     // Version 8 had research points instead of items for each technology, five kinds of items fewer, and no verdanite.
     const { points: _, ...rest } = saved;
     const w: World = {
-      ...rest, version: WORLD_VERSION, queue: [], given: {}, mined: amounts(saved.mined), studied: amounts(saved.studied), tally: amounts(saved.tally),
+      ...rest, version: 9, queue: [], given: {}, mined: amounts(saved.mined), studied: amounts(saved.studied), tally: amounts(saved.tally),
       buildings: saved.buildings.map((b: Building) => ({ ...b, ore: amounts(b.ore), delivered: amounts(b.delivered) })),
     };
     if (!w.mission && !w.siege) addPatches(w, 2);
-    return w;
+    return migrate(w);
+  }
+  if (saved?.version === 9) {
+    // In version 9 research sped up every machine at once, and there was one goal fewer.
+    const mark = saved.research.includes('plasma') ? 3 : saved.research.includes('furnaces') ? 2 : 1;
+    return {
+      ...saved, version: WORLD_VERSION, objective: saved.objective + (!saved.mission && !saved.mode && saved.objective >= 13 ? 1 : 0),
+      buildings: saved.buildings.map((b: Building) => (mark > 1 && b.done && MARKS.cost[b.type] ? { ...b, mark } : b)),
+    };
   }
   return saved?.version === WORLD_VERSION ? saved : null;
 }
@@ -380,6 +402,11 @@ export function blob(size: number, rand: Rand, cx: number, cy: number, count: nu
   return placed;
 }
 
+/** Where each kind of ore lies around the Core: how many patches, how far out, how many tiles each, and how rich. */
+const RINGS = {
+  red: [[2, 14, 7, 10], [3, 24, 12, 16]], green: [[3, 28, 14, 20]],
+  wide: { red: [[2, 14, 7, 10], [3, 24, 12, 16], [4, 40, 16, 30], [4, 54, 20, 40]], green: [[2, 30, 10, 14]] },
+};
 /** Red is rare: a few small patches, none right beside the Core, kept clear of blue ore. */
 function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
   const n = w.size, rand = rng(w.seed * 53 + (kind === 1 ? 7 : 31)), mid = n / 2;
@@ -388,10 +415,11 @@ function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
     const d = BUILDINGS[b.type];
     for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) built.add(y * n + x);
   }
+  if (w.vents) for (const t of keepClear(w)) built.add(t);
   const clear = (i: number) => {
-    return !w.oreMax[i] && !w.rocks[i] && !built.has(i) && ![1, -1, n, -n].some((o) => w.oreMax[i + o] && w.red[i + o] !== kind);
+    return !w.oreMax[i] && !w.high?.[i] && !w.rocks[i] && !built.has(i) && ![1, -1, n, -n].some((o) => w.oreMax[i + o] && w.red[i + o] !== kind);
   };
-  for (const [count, dist, tiles, richness] of kind === 1 ? [[2, 14, 7, 10], [3, 24, 12, 16]] : [[3, 28, 14, 20]]) {
+  for (const [count, dist, tiles, richness] of (w.size > 64 ? RINGS.wide : RINGS)[kind === 1 ? 'red' : 'green']) {
     const base = rand() * Math.PI * 2;
     for (let k = 0; k < count; k++) {
       // Try spots around the ring until one has room.
@@ -409,9 +437,96 @@ function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
   }
 }
 
+/** Tiles around nests and vents, which stay free of loose rock. */
+function keepClear(w: World): Set<number> {
+  const out = new Set<number>(), n = w.size;
+  const add = (cx: number, cy: number, r: number) => { for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if (x >= 0 && y >= 0 && x < n && y < n) out.add(y * n + x); };
+  for (const e of w.enemies) add(Math.floor(e.x), Math.floor(e.y), 3);
+  for (const t of w.vents ?? []) add(t % n, Math.floor(t / n), 2);
+  return out;
+}
+
+/** Shapes a wide map: nests beside the richest verdanite, high ground, chasms and heat vents. */
+function carve(w: World) {
+  const n = w.size, mid = n / 2, rand = rng(w.seed * 7919 + 11), high = w.high = new Array(n * n).fill(0) as number[];
+  const at = (x: number, y: number) => Math.floor(y) * n + Math.floor(x), inside = (x: number, y: number, m: number) => x >= m && y >= m && x < n - m && y < n - m;
+  const far = (x: number, y: number) => Math.hypot(x - mid, y - mid);
+
+  const turn = rand() * Math.PI * 2;
+  w.nests = NEST.count;
+  for (let k = 0; k < NEST.count; k++) {
+    const a = turn + ((k + (rand() - 0.5) * 0.4) / NEST.count) * Math.PI * 2, r = 46 + rand() * 7;
+    const x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r), side = rand() < 0.5 ? 1 : -1;
+    for (let ty = y - 3; ty <= y + 3; ty++) for (let tx = x - 3; tx <= x + 3; tx++) { const i = at(tx, ty); w.ore[i] = w.oreMax[i] = w.red[i] = 0; }
+    w.enemies.push({ id: w.nextId++, type: 'nest', x: x + 0.5, y: y + 0.5, hp: ENEMIES.nest.hp, timer: 0 });
+    // Verdanite off to one side of it, so that it is never in the way of a wave.
+    blob(n, rand, x - Math.sin(a) * 7 * side, y + Math.cos(a) * 7 * side, 24, (i) => Math.hypot((i % n) - x, Math.floor(i / n) - y) > 3.5,
+      (i) => { w.red[i] = 2; w.ore[i] = w.oreMax[i] = Math.round(40 * ORE_RICHNESS * (0.8 + rand() * 0.4)); });
+  }
+  const nests = w.enemies.map((e) => ({ x: e.x, y: e.y })), apart = (x: number, y: number, d: number) => nests.every((e) => Math.hypot(e.x - x, e.y - y) > d);
+
+  // High ground. The first is close to the Core, so that everybody finds one.
+  for (let k = 0, tries = 0; k < 10 && tries < 500; tries++) {
+    const a = rand() * Math.PI * 2, r = k ? 20 + rand() * 36 : 11 + rand() * 4, cx = mid + Math.cos(a) * r, cy = mid + Math.sin(a) * r;
+    const wide = 2.6 + rand() * 3, deep = 2.4 + rand() * 2, lean = rand() * Math.PI, wave = rand() * 6, tiles: number[] = [];
+    let ok = true;
+    for (let y = Math.floor(cy - 8); y <= cy + 8 && ok; y++) for (let x = Math.floor(cx - 8); x <= cx + 8; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, u = dx * Math.cos(lean) + dy * Math.sin(lean), v = dy * Math.cos(lean) - dx * Math.sin(lean);
+      const edge = Math.hypot(u / wide, v / deep) - 0.16 * Math.sin(3 * Math.atan2(v, u) + wave);
+      if (edge > 1 + 1.3 / deep) continue;
+      if (!inside(x, y, 3) || far(x, y) < 6 || w.oreMax[at(x, y)] || high[at(x, y)] || !apart(x, y, 7)) { ok = false; break; }
+      if (edge <= 1) tiles.push(at(x, y));
+    }
+    if (!ok || tiles.length < 14) continue;
+    for (const i of tiles) high[i] = 1;
+    k++;
+  }
+
+  // Chasms: long crooked rifts, each with a bridge of solid ground somewhere in the middle.
+  const nearHigh = (x: number, y: number) => [-1, 0, 1].some((dy) => [-1, 0, 1].some((dx) => high[at(x + dx, y + dy)]));
+  for (let k = 0; k < 7; k++) {
+    const a = turn + ((k + rand()) / 7) * Math.PI * 2, r = 18 + rand() * 26, steps = 16 + Math.floor(rand() * 14), bridge = Math.floor(steps * (0.35 + rand() * 0.3));
+    let x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r, way = a + Math.PI / 2 + (rand() - 0.5) * 1.2;
+    for (let s = 0; s < steps; s++) {
+      way += (rand() - 0.5) * 0.7;
+      x += Math.cos(way);
+      y += Math.sin(way);
+      if (Math.abs(s - bridge) <= 2) continue;
+      const wide = 0.8 + Math.sin((s / steps) * Math.PI) * 1.1;
+      for (let ty = Math.floor(y - 3); ty <= y + 3; ty++) for (let tx = Math.floor(x - 3); tx <= x + 3; tx++) {
+        if (!inside(tx, ty, 1) || Math.hypot(tx + 0.5 - x, ty + 0.5 - y) > wide || far(tx, ty) < 10 || !apart(tx, ty, 6)) continue;
+        if (!w.oreMax[at(tx, ty)] && !nearHigh(tx, ty)) w.rocks[at(tx, ty)] = 2;
+      }
+    }
+  }
+
+  // Vents, the first within easy reach.
+  const vents: number[] = w.vents = [];
+  for (let tries = 0; vents.length < 8 && tries < 800; tries++) {
+    const a = rand() * Math.PI * 2, r = vents.length ? 12 + rand() * 40 : 7 + rand() * 4, x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r);
+    let ok = inside(x, y, 4) && apart(x, y, 8) && vents.every((t) => Math.hypot((t % n) - x, Math.floor(t / n) - y) > 9);
+    for (let dy = -2; dy <= 2 && ok; dy++) for (let dx = -2; dx <= 2; dx++) { const i = at(x + dx, y + dy); if (w.oreMax[i] || w.rocks[i] || high[i]) ok = false; }
+    if (ok) vents.push(at(x, y));
+  }
+}
+
+/** Makes sure that every nest can be reached on foot, by breaking a way straight to the Core if need be. */
+function openWays(w: World) {
+  const n = w.size, mid = n / 2;
+  for (const e of w.enemies) {
+    const seen = new Uint8Array(n * n), todo = [Math.floor(mid) * n + Math.floor(mid)];
+    seen[todo[0]] = 1;
+    for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const [j, ok] of [[i + 1, (i + 1) % n], [i - 1, i % n], [i + n, i + n < n * n], [i - n, i >= n]] as [number, unknown][]) {
+      if (ok && !seen[j] && !w.rocks[j]) { seen[j] = 1; todo.push(j); }
+    }
+    if (seen[Math.floor(e.y) * n + Math.floor(e.x)]) continue;
+    for (let t = 0; t <= 1; t += 0.5 / n) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) w.rocks[Math.floor(e.y + (mid - e.y) * t + dy) * n + Math.floor(e.x + (mid - e.x) * t + dx)] = 0;
+  }
+}
+
 /** A map with nothing on it but the Core, given by its top-left tile. */
-export function bareWorld(seed: number, cx = MAP_SIZE / 2 - 1, cy = MAP_SIZE / 2 - 1): World {
-  const size = MAP_SIZE, n = size * size;
+export function bareWorld(seed: number, cx = MAP_SIZE / 2 - 1, cy = MAP_SIZE / 2 - 1, size = MAP_SIZE): World {
+  const n = size * size;
   const w: World = {
     version: WORLD_VERSION, seed, tick: 0, size, nextId: 1,
     rocks: new Array(n).fill(0), ore: new Array(n).fill(0), red: new Array(n).fill(0), oreMax: new Array(n).fill(0),
@@ -425,8 +540,11 @@ export function bareWorld(seed: number, cx = MAP_SIZE / 2 - 1, cy = MAP_SIZE / 2
   return w;
 }
 
-export function createWorld(seed: number, mode?: ModeId): World {
-  const w = bareWorld(seed), size = w.size, rand = rng(seed), c = centre(w.buildings[0]);
+/** Everything but the story and tower defense is played on a wide map. */
+export const createWide = (seed: number, mode?: ModeId) => createWorld(seed, mode, WIDE_MAP);
+/** A random map. The one of 64 tiles is the open kind from before there were wide ones, which tests still build on. */
+export function createWorld(seed: number, mode?: ModeId, across = MAP_SIZE): World {
+  const w = bareWorld(seed, across / 2 - 1, across / 2 - 1, across), size = w.size, rand = rng(seed), c = centre(w.buildings[0]);
   if (mode) w.mode = mode;
 
   const distToCore = (i: number) => Math.hypot((i % size) + 0.5 - c.x, Math.floor(i / size) + 0.5 - c.y);
@@ -445,14 +563,21 @@ export function createWorld(seed: number, mode?: ModeId): World {
   ring(1, 9, 10, 15, 0);
   ring(4, 17, 18, 24, 0.8);
   ring(6, 26, 26, 40, 0.3);
+  if (size === WIDE_MAP) {
+    ring(7, 40, 32, 50, 0.9);
+    ring(5, 54, 36, 70, 0.1);
+    carve(w);
+  }
 
-  for (let k = 0; k < 44; k++) {
+  const crowded = keepClear(w);
+  for (let k = 0; k < (size === WIDE_MAP ? 130 : 44); k++) {
     blob(size, rand, rand() * size, rand() * size, 2 + Math.floor(rand() * 6),
-      (i) => distToCore(i) > 6 && !w.ore[i], (i) => { w.rocks[i] = 1; });
+      (i) => distToCore(i) > 6 && !w.ore[i] && !w.high?.[i] && !w.rocks[i] && !crowded.has(i), (i) => { w.rocks[i] = 1; });
   }
 
   addPatches(w, 1);
   addPatches(w, 2);
+  if (size === WIDE_MAP) openWays(w);
 
   for (let k = 0; k < DRONE.startCount; k++) {
     w.drones.push(makeDrone(w.nextId++, c.x - 1 + k * 2, c.y + 2.4));

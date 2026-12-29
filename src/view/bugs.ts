@@ -65,6 +65,18 @@ class Creature {
 }
 
 const MAKE: Record<EnemyType, (c: Creature) => void> = {
+  // A heap of hardened slime with a glowing mouth, egg sacs around it and ribs that close over the top.
+  nest(c) {
+    c.add(new THREE.SphereGeometry(1, 14, 5, 0, PI * 2, 0, PI / 2).scale(0.6, 0.26, 0.6), '#3a1838', '#8a4a80', SKIN).ball([0.42, 0.26, 0.4], '#5a2450', '#b86aa4', SHELL, [0, 0.18, 0.04], [0.2, 0.4, 0], 11);
+    c.add(new THREE.TorusGeometry(0.17, 0.055, 6, 14).rotateX(PI / 2), '#6a2a5c', '#e09ac8', WET, [0, 0.4, 0]).ball([0.16, 0.05, 0.16], '#ff5ac8', '#ffc0f0', glow(1.5), [0, 0.4, 0]);
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * PI * 2 + 0.3, r = 0.47 + (k % 3) * 0.05, s = 0.09 + (k % 3) * 0.025;
+      c.ball([s, s * 1.25, s], '#a8e02a', '#f4ffb0', glow(0.7), [Math.cos(a) * r, 0.12 + s * 0.5, Math.sin(a) * r], undefined, 8);
+      const b = a + 0.42, x = Math.cos(b), z = Math.sin(b);
+      c.curve([[x * 0.56, 0.02, z * 0.56], [x * 0.52, 0.34, z * 0.52], [x * 0.36, 0.56, z * 0.36], [x * 0.2, 0.6 + (k % 2) * 0.08, z * 0.2]], 0.05, 0.008, '#2a1430', '#d8b0c8', HORN);
+      c.curve([[x * 0.5, 0.05, z * 0.5], [x * 0.7, 0.04, z * 0.68], [x * 0.84, 0.01, z * 0.78]], 0.05, 0.012, '#3a1838', '#7a3c70', SKIN);
+    }
+  },
   // The common soldier: a striped abdomen, a narrow waist, sickle jaws.
   crawler(c) {
     c.ball([0.27, 0.22, 0.34], '#6f9a1c', '#cdfa58', SHELL, [0, 0.33, 0.24]);

@@ -1,13 +1,13 @@
 import { beltAt, destination, merges } from '../sim/belts';
-import { inGoo, origins, waveMix } from '../sim/combat';
-import { UPGRADES, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
+import { attackers, inGoo, origins, waveMix } from '../sim/combat';
+import { UPGRADES, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
+import { LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
+import { billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
@@ -73,6 +73,10 @@ const KEYS = {
     ['Z', 'Special turrets you have researched. Press again for the next one'],
     ['X', 'Remove tool: click something, or drag over an area, to clear it'],
     ['Delete', 'Remove the selected building or belt line'],
+    ['U', 'Upgrade the selected machine, once the next version has been researched'],
+    ['High ground', 'Turrets on it reach farther. The swarm climbs it slowly. Belts and shields need level ground'],
+    ['Heat vents', 'A machine built over one works 50% faster'],
+    ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller'],
     ['O', 'Switch the selected machine or lab off or on. Off, it uses nothing'],
     ['L', 'Show or hide the labels with ammo and stock. What you select keeps its own'],
     ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
@@ -93,6 +97,10 @@ const KEYS = {
     ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger. Two fingers move the map'],
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
     ['Remove', 'Pick Remove below, then tap things. Hold a finger still for a moment, then drag, to clear an area'],
+    ['Upgrade', 'Tap a machine, then Mark 2 or Mark 3, once that has been researched'],
+    ['High ground', 'Turrets on it reach farther. The swarm climbs it slowly. Belts and shields need level ground'],
+    ['Heat vents', 'A machine built over one works 50% faster'],
+    ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller'],
     ['Switch off', 'Tap a machine or lab, then Switch off, to stop it using anything'],
     ['Labels', 'Shows or hides ammo and stock on every building'],
     ['More room', 'Tap the wave timer to shrink it, and tap an open menu tab to fold it away'],
@@ -105,10 +113,11 @@ const some = (n: number, r: Res) => `${per(n)} ${n === 1 ? NOUN[r].replace(/s$/,
 /** Rates at full speed, for planning. */
 function rateText(w: World, b: Building): string {
   const { uses, makes } = rates(w, b);
-  if (!uses.length) return makes ? `Digs up to ${some(makes.perSecond, makes.res)} a second. ` : '';
+  const heat = onVent(w, b) && MARKS.cost[b.type] ? 'On a heat vent: 50% faster. ' : '';
+  if (!uses.length) return heat + (makes ? `Digs up to ${some(makes.perSecond, makes.res)} a second. ` : '');
   const used = uses.map((u) => some(u.perSecond, u.res)).join(' and ');
   if (!makes) return `Firing uses ${used} a second. `;
-  return `Uses ${used} a second, makes ${some(makes.perSecond, makes.res)} a second. `;
+  return `${heat}Uses ${used} a second, makes ${some(makes.perSecond, makes.res)} a second. `;
 }
 
 const handedIn = (w: World, u: Upgrade) => asksFor(u).map((r) => `${given(w, u, r)} of ${u.cost[r]} ${NOUN[r]}`).join(', ');
@@ -165,6 +174,7 @@ export class Hud {
 
   constructor(private r: Renderer, private input: Input) {
     this.price(false);
+    this.steerTree();
     $('aims').append(...(Object.keys(AIMS) as Aim[]).map((aim) => {
       const b = document.createElement('button');
       b.id = `aim-${aim}`;
@@ -344,11 +354,70 @@ export class Hud {
   /** The technology shown below the tree. */
   private tech = '';
   /** Draws the research screen. `pick` puts a technology on the list or takes it off, or with `first` moves it to the front. */
+  /** How far the tree is zoomed, 1 being full size. Not set: all of it fits. */
+  zoom?: number;
+  private treeSize = { w: 1, h: 1 };
+  private fit() {
+    const box = $('tree-box'), s = getComputedStyle(box), pad = parseFloat(s.paddingLeft) * 2 + 2;
+    return Math.min(1, (box.clientWidth - pad) / this.treeSize.w, (box.clientHeight - pad) / this.treeSize.h);
+  }
+  /** Zooms the tree. The point `x`, `y` of its frame stays where it is, normally the middle. */
+  zoomTree(to: number | undefined, x?: number, y?: number) {
+    const box = $('tree-box'), room = $('tree-room'), tree = $('tree'), least = this.fit(), was = this.scale;
+    const z = this.scale = Math.min(1.4, Math.max(least, to ?? least));
+    this.zoom = z <= least + 0.001 ? undefined : z;
+    const cx = x ?? box.clientWidth / 2, cy = y ?? box.clientHeight / 2, left = room.offsetLeft - box.offsetLeft, top = room.offsetTop - box.offsetTop;
+    const px = (box.scrollLeft + cx - left) / was, py = (box.scrollTop + cy - top) / was;
+    room.style.cssText = `width:${this.treeSize.w * z}px;height:${this.treeSize.h * z}px`;
+    tree.style.transform = `scale(${z})`;
+    tree.style.setProperty('--name', `${SMALL.matches ? Math.min(27, 8.5 / z) : Math.min(24, 12 / z)}px`);
+    tree.classList.toggle('far', z < 0.72);
+    tree.classList.toggle('tiny', z < 0.32);
+    box.scrollTo(px * z + left - cx, py * z + top - cy);
+    ($('z-out') as HTMLButtonElement).disabled = !this.zoom;
+    ($('z-in') as HTMLButtonElement).disabled = z >= 1.4;
+    attr($('z-all'), 'aria-pressed', !this.zoom);
+  }
+  private scale = 1;
+  private looked = false;
+  /** Wheel, buttons, two fingers, and dragging with the mouse. */
+  private steerTree() {
+    const box = $('tree-box'), at = (x: number, y: number) => { const r = box.getBoundingClientRect(); return [x - r.left, y - r.top] as const; };
+    $('z-out').onclick = () => this.zoomTree(this.scale / 1.3);
+    $('z-in').onclick = () => this.zoomTree(this.scale * 1.3);
+    $('z-all').onclick = () => this.zoomTree(undefined);
+    box.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomTree(this.scale * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0016)), ...at(e.clientX, e.clientY)); }, { passive: false });
+    let apart = 0;
+    const span = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    box.addEventListener('touchstart', (e) => { if (e.touches.length === 2) apart = span(e.touches); }, { passive: true });
+    box.addEventListener('touchmove', (e) => {
+      if (e.touches.length !== 2 || !apart) return;
+      e.preventDefault();
+      const now = span(e.touches), [a, b] = [e.touches[0], e.touches[1]];
+      this.zoomTree(this.scale * (now / apart), ...at((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2));
+      apart = now;
+    }, { passive: false });
+    let from: { x: number; y: number; left: number; top: number } | null = null, moved = false;
+    box.addEventListener('pointerdown', (e) => { moved = false; if (e.pointerType === 'mouse' && e.button === 0) from = { x: e.clientX, y: e.clientY, left: box.scrollLeft, top: box.scrollTop }; });
+    addEventListener('pointermove', (e) => {
+      if (!from) return;
+      if (!e.buttons) { from = null; box.classList.remove('pulled'); return; }
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 5) { moved = true; box.classList.add('pulled'); }
+      if (moved) box.scrollTo(from.left + from.x - e.clientX, from.top + from.y - e.clientY);
+    });
+    addEventListener('pointerup', () => { from = null; box.classList.remove('pulled'); });
+    // Letting go after a drag doesn't choose what is under the pointer.
+    box.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); moved = false; } }, true);
+    addEventListener('resize', () => { if ($<HTMLDialogElement>('research').open) this.zoomTree(this.zoom); });
+  }
+
   research(w: World, pick: (id: string, first?: boolean) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
     const d = $<HTMLDialogElement>('research'), box = $('tree-box'), tree = $('tree'), small = SMALL.matches || innerWidth < 700, fresh = !d.open;
     if (fresh || !upgrade(this.tech)) this.tech = (current(w) ?? UPGRADES.find((u) => stateOf(w, u) === 'open') ?? UPGRADES[0]).id;
-    const now = current(w), shown = upgrade(this.tech)!, W = small ? 138 : 186, H = small ? 58 : 62, dx = W + (small ? 26 : 40), dy = small ? 68 : 74;
+    const now = current(w), shown = upgrade(this.tech)!;
+    // An upright phone gets taller boxes, so that names still fit in them with the whole tree in view.
+    const tall = small && innerHeight > innerWidth, W = tall ? 150 : small ? 138 : 186, H = tall ? 104 : small ? 58 : 62, dx = W + (tall ? 16 : small ? 26 : 40), dy = tall ? 142 : small ? 68 : 74;
     const at = (u: Upgrade) => ({ x: stepOf(u) * dx + 4, y: u.row * dy + 4 });
     text('r-now', now ? `Working on ${now.name}${w.queue.length > 1 ? `, then ${w.queue.length - 1} more` : ''}` : 'Nothing chosen');
     // Lines from everything that comes first. Those of the technology that is shown stand out.
@@ -361,7 +430,9 @@ export class Hud {
       if (cls === 'lit') lines.push(path); else lines.unshift(path);
     }
     const wide = 4 + Math.max(...UPGRADES.map(stepOf)) * dx + W + 4, high = Math.max(...UPGRADES.map((u) => u.row)) * dy + H + 8;
-    tree.style.cssText = `width:${wide}px;height:${high}px`;
+    tree.style.width = `${wide}px`;
+    tree.style.height = `${high}px`;
+    this.treeSize = { w: wide, h: high };
     tree.innerHTML = `<svg width="${wide}" height="${high}" aria-hidden="true">${lines.join('')}</svg>`;
     for (const u of UPGRADES) {
       const s = stateOf(w, u), p = at(u), share = shareOf(w, u), e = el('button', `up ${s}`) as HTMLButtonElement;
@@ -385,7 +456,11 @@ export class Hud {
     if (s === 'queued') act('Do it first', true, () => pick(shown.id, true));
     if (s === 'now' || s === 'queued') act('Take it off the list', false, () => pick(shown.id));
     $('r-info').replaceChildren(about, acts);
-    if (fresh) { d.showModal(); const p = at(shown); box.scrollTo(p.x + W / 2 - box.clientWidth / 2, p.y + H / 2 - box.clientHeight / 2); tree.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true }); }
+    if (fresh) { d.showModal(); const p = at(shown);
+      // A big screen starts with everything in view, a small one close to what is being worked on.
+      if (!this.looked) { this.looked = true; if (this.fit() < 0.32) this.zoom = 1; }
+      this.zoomTree(this.zoom);
+      box.scrollTo((p.x + W / 2) * this.scale - box.clientWidth / 2, (p.y + H / 2) * this.scale - box.clientHeight / 2); tree.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true }); }
   }
 
   /** Choices about how much to show. Kept between visits. */
@@ -487,10 +562,10 @@ export class Hud {
     attr($('wave'), 'aria-expanded', !this.tight);
     // On a phone, messages appear under the goal, however tall it is.
     $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
-    const last = lastStand(w), done = !!w.siege?.maze && w.cleared >= wavesOf(w), busy = !last && locked(w), left = w.enemies.length + (w.siege?.queue.length ?? 0);
+    const near = attackers(w).length, last = lastStand(w), done = !!w.siege?.maze && w.cleared >= wavesOf(w), busy = !last && locked(w), left = near + (w.siege?.queue.length ?? 0);
     text('w-next', last ? (this.tight ? 'Last' : 'Last wave') : done ? 'Done' : busy ? `Wave ${w.wave}${w.siege?.maze && !(this.tight && small) ? ` of ${wavesOf(w)}` : ''}` : `${this.tight ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
     text('w-mix', done ? 'All waves are through.' : last ? (w.siege?.maze ? `The last wave. ${left} still running.` : `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.`) : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
-    text('w-now', w.enemies.length ? `${w.enemies.length}${this.tight && small ? '' : (w.siege?.maze ? ' running' : ' attacking')}` : '');
+    text('w-now', near ? `${near}${this.tight && small ? '' : (w.siege?.maze ? ' running' : ' attacking')}` : '');
 
     $('w-call').hidden = last || busy || done;
     text('w-call', w.siege && earlyPay(w) ? `Call it now: +${earlyPay(w)}` : 'Call it now');
@@ -575,6 +650,13 @@ export class Hud {
     const machine = !tool && !ghost && b?.done && switchable(b);
     $('switch').hidden = !machine;
     if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
+    const rise = machine && !w.siege ? nextMark(w, b!) : undefined, going = machine && !!b!.raise, same = rise ? w.buildings.filter((o) => o.type === b!.type && nextMark(w, o)).length : 0;
+    $('raise').hidden = !rise && !going;
+    $('raise').classList.toggle('main', !going);
+    if (rise) text('raise-text', `${small ? '' : 'Upgrade to '}Mark ${(b!.mark ?? 1) + 1}: ${RESOURCES.filter((r) => rise[r]).map((r) => `${rise[r]} ${NOUN[r]}`).join(', ')}`);
+    else if (going) text('raise-text', 'Stop the upgrade');
+    $('raise-all').hidden = same < 2;
+    if (same > 1) text('raise-all', `Upgrade all ${same}`);
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
     text('demolish', w.siege && b && wareOf(b.type) ? `Sell${small ? '' : ' for'} ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
@@ -615,11 +697,11 @@ export class Hud {
       text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
-      text('p-text', ghost.ok ? `${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : 'Blocked here. Find clear ground.');
+      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
-      text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? d.name : `${d.name} site`);
-      text('p-text', b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
+      text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);
+      text('p-text', b.raise ? `On its way to Mark ${(b.mark ?? 1) + 1}, and still working. Brought: ${RESOURCES.filter((r) => billOf(b)[r]).map((r) => `${broughtTo(b)[r]} of ${billOf(b)[r]} ${NOUN[r]}`).join(', ')}. ${crewOf(w, b.id) ? `Drones on it: ${crewOf(w, b.id)}` : 'Drones come once the parts have been made.'}` : b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
         ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
@@ -630,7 +712,7 @@ export class Hud {
       text('p-text', d ? `Carries up to ${per(beltRate(w))} items a second. Delivers to: ${d.type === 'depot' ? `${RES_NAMES[d.holds].toLowerCase()} depot` : BUILDINGS[d.type].name}` : 'Leads nowhere. Extend it into a building.');
     } else if (foe) {
       text('p-title', ENEMIES[foe.type ?? 'crawler'].name);
-      text('p-text', '');
+      text('p-text', foe.type === 'nest' ? ENEMIES.nest.text : '');
     } else if (selected.size) {
       const n = new Map<string, number>();
       for (const d of w.drones) if (selected.has(d.id)) n.set(STATUS[d.status], (n.get(STATUS[d.status]) ?? 0) + 1);
@@ -678,6 +760,9 @@ export class Hud {
     return { x: p.x + w.size / 2, y: p.y + w.size / 2 };
   }
 
+  private landPic = document.createElement('canvas');
+  private landOf?: number[];
+  private landAt = 0;
   private minimap(w: World) {
     const cv = $<HTMLCanvasElement>('mini'), g = cv.getContext('2d')!, k = this.miniScale(w, cv.width), n = w.size;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -688,11 +773,20 @@ export class Hud {
     g.translate(-n / 2, -n / 2);
     g.fillStyle = '#7a4f73';
     g.fillRect(0, 0, n, n);
-    for (let i = 0; i < w.ore.length; i++) {
-      if (!w.rocks[i] && w.ore[i] <= 0) continue;
-      g.fillStyle = w.rocks[i] ? '#523558' : ['#5cb8ff', '#ff5468', '#2ff08a'][w.red[i]];
-      g.fillRect(i % n, Math.floor(i / n), 1.05, 1.05);
+    // The land hardly changes, so a small picture of it is kept and only drawn again once in a while.
+    if (this.landOf !== w.rocks || Math.abs(w.tick - this.landAt) >= 40) {
+      this.landOf = w.rocks;
+      this.landAt = w.tick;
+      const c = this.landPic, p = c.getContext('2d')!;
+      c.width = c.height = n;
+      for (let i = 0; i < w.ore.length; i++) {
+        const color = w.rocks[i] ? (w.rocks[i] === 2 ? '#1c0c22' : '#523558') : w.ore[i] > 0 ? ['#5cb8ff', '#ff5468', '#2ff08a'][w.red[i]] : w.high?.[i] ? '#b08fab' : '';
+        if (!color) continue;
+        p.fillStyle = color;
+        p.fillRect(i % n, Math.floor(i / n), 1, 1);
+      }
     }
+    g.drawImage(this.landPic, 0, 0);
     g.fillStyle = '#7fe9ff';
     for (const sh of shields(w)) for (const t of sh.tiles) g.fillRect(t % n, Math.floor(t / n), 1, 1);
     g.fillStyle = '#e6d9ea';
@@ -706,7 +800,8 @@ export class Hud {
       g.lineWidth = 2.6;
       for (const l of lanes) { g.beginPath(); for (const p of l) g.lineTo(p.x, p.y); g.stroke(); }
     }
-    const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
+    // Marks keep their size on a bigger map.
+    const up = n / 64, dot = (x: number, y: number, r: number, c: string) => { r *= up; g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
     (w.siege?.maze?.portals ?? []).forEach((pair, k) => pair.forEach((cell) => { const c = middleOf(cell); g.strokeStyle = PORTALS[k]; g.lineWidth = 1.3; g.beginPath(); g.arc(c.x, c.y, 2, 0, 7); g.stroke(); }));
     if (w.siege?.maze) for (const o of w.siege.maze.spots) { const c = middleOf(o.cell); g.fillStyle = { range: '#4fdcff', power: '#ff6a5a', rate: '#ffc93c', learn: '#a8f05a' }[o.kind]; g.fillRect(c.x - 1, c.y - 1, 2, 2); }
     for (const b of w.buildings) {
@@ -715,19 +810,20 @@ export class Hud {
       g.fillStyle = b.done ? '#ffffff' : '#ffffff88';
       g.fillRect(b.x, b.y, d.w, d.h);
     }
+    for (const t of w.vents ?? []) dot((t % n) + 0.5, Math.floor(t / n) + 0.5, 0.7, '#ff8a2a');
     for (const d of w.drones) dot(d.x, d.y, 0.6, '#ffc93c');
-    for (const e of w.enemies) if (!e.under) dot(e.x, e.y, 0.7 * Math.max(0.8, ENEMIES[e.type ?? 'crawler'].size), '#c2f04a');
+    for (const e of w.enemies) if (e.type === 'nest') { dot(e.x, e.y, 2, '#2a0f28'); dot(e.x, e.y, 1.5, '#ff7ad9'); } else if (!e.under) dot(e.x, e.y, 0.7 * Math.max(0.8, ENEMIES[e.type ?? 'crawler'].size), '#c2f04a');
     for (const i of w.mission?.items ?? []) dot(i.x, i.y, 1.1, '#4fdcff');
     const at = this.goalAt(w);
     if (at) { g.strokeStyle = '#4fdcff'; g.lineWidth = 1; g.beginPath(); g.arc(at.x, at.y, 3.2, 0, 7); g.stroke(); }
     if (!lastStand(w)) for (const p of origins(w, w.wave + 1)) {
       g.fillStyle = '#ffc93c';
       g.beginPath();
-      g.arc(p.x, p.y, 2.4, 0, 7);
-      g.fill();
+      g.arc(p.x, p.y, w.nests ? 4.6 : 2.4 * up, 0, 7);
+      if (w.nests) { g.strokeStyle = '#ffc93c'; g.lineWidth = 1.8; g.stroke(); } else g.fill();
     }
     g.strokeStyle = '#ffffff';
-    g.lineWidth = 0.7;
+    g.lineWidth = 0.7 * up;
     g.beginPath();
     for (const [x, y] of [[0, 0], [innerWidth, 0], [innerWidth, innerHeight], [0, innerHeight]]) {
       const p = this.r.groundAt(x, y);

@@ -1,10 +1,10 @@
-import { CRAFTS_HELD,
+import { MARKS, CRAFTS_HELD,
   AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
-  amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
+  amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { sendGroup, stepCombat } from './combat';
-import { LAB, allowed, askLabs, asksFor, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
+import { nextMark, LAB, allowed, askLabs, asksFor, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
 import { fillsPad } from './maze';
@@ -42,6 +42,8 @@ export type Command =
   | { type: 'use-enemy'; enemy: EnemyType; on: boolean }
   /** Sends a few of one kind at once, to try them out. */
   | { type: 'send-enemy'; enemy: EnemyType }
+  /** Has a machine upgraded, with `all` every one of its kind that can be. Asked again while under way, it is called off. */
+  | { type: 'raise'; id: number; all?: boolean }
   | { type: 'research'; id: string; first?: boolean }
   /** Brings the next wave at once. */
   | { type: 'call-wave' }
@@ -55,6 +57,8 @@ export type Command =
 export type GameEvent =
   | { type: 'notice'; text: string }
   | { type: 'built'; id: number }
+  /** A machine has reached its next version. */
+  | { type: 'raised'; id: number }
   | { type: 'drone-built'; id: number }
   | { type: 'objective'; index: number }
   | { type: 'wave'; wave: number }
@@ -143,7 +147,7 @@ export function craftProgress(w: World, b: Building): number | undefined {
   if (makes && b.done) return b.timer ? Math.max(0, 1 - b.timer / craftTicks(w, b)) : 0;
   // A lab shows how far the whole technology is.
   if (lab && b.done) { const u = current(w); return u ? shareOf(w, u) : 0; }
-  if (b.type === 'rig' && b.done) return b.timer ? 1 - b.timer / digTicks(w) : 0;
+  if (b.type === 'rig' && b.done) return b.timer ? 1 - b.timer / digTicks(w, b) : 0;
   if (b.type === 'workshop' && b.done && b.part) {
     const { needs, seconds } = PARTS[b.part], all = needs.reduce((n, [, k]) => n + k, 0);
     return b.timer ? 1 - b.timer / (seconds * TICKS_PER_SECOND) : needs.reduce((n, [r, k]) => n + Math.min(k, b.ore[r]), 0) / all;
@@ -175,15 +179,24 @@ export const passesUnder = (type: BuildingType) => {
   return !RESOURCES.some((r) => d.storage[r]);
 };
 
+/** Sites, and machines that wait for the parts of their next version. */
+const isOpen = (b: Building) => !b.done || !!b.raise;
+/** What drones have to bring to a site, or to a machine that is being upgraded, and what is there already. */
+export const billOf = (b: Building): Partial<Amounts> => (b.raise ? MARKS.cost[b.type]![(b.mark ?? 1) - 1] : BUILDINGS[b.type].cost);
+export const broughtTo = (b: Building): Amounts => b.raise ?? b.delivered;
+
 export function canPlace(w: World, type: BuildingType, x: number, y: number): boolean {
   if (w.siege) return canBuildTower(w, type, x, y);
   const d = BUILDINGS[type];
   if (type === 'workshop' && w.buildings.some((b) => b.type === 'workshop')) return false;
   if (!d.buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
+  // Never half on high ground, and shields need level ground all the way.
+  const high = w.high?.[y * w.size + x];
+  if (high && type === 'pylon') return false;
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
+      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
     }
   }
   return type !== 'rig' || !!underRig(w, x, y);
@@ -204,14 +217,14 @@ export function underRig(w: World, x: number, y: number): { res: Res; left: numb
 }
 
 /** How much of one ore a site still needs, not counting what other drones are already carrying to it. */
-function unclaimed(w: World, site: Building, me: Drone, r: Res): number {
-  let need = BUILDINGS[site.type].cost[r] - site.delivered[r];
+function unclaimed(w: World, site: Building, me: Drone | null, r: Res): number {
+  let need = (billOf(site)[r] ?? 0) - broughtTo(site)[r];
   for (const d of w.drones) {
     if (d !== me && d.cargoType === r && d.job?.kind === 'build' && d.job.site === site.id) need -= d.cargo;
   }
   return need;
 }
-const needs = (w: World, site: Building, me: Drone) => RESOURCES.filter((r) => unclaimed(w, site, me, r) > 0);
+const needs = (w: World, site: Building, me: Drone | null) => RESOURCES.filter((r) => unclaimed(w, site, me, r) > 0);
 
 /** The kind of ore patch closest to a new depot. */
 export function nearestPatch(w: World, x: number, y: number): Res {
@@ -362,6 +375,15 @@ export function command(w: World, c: Command): GameEvent[] {
       if (b?.done && switchable(b)) b.paused = !c.on;
       break;
     }
+    case 'raise': {
+      const b = getBuilding(w, c.id);
+      if (b?.raise) { giveBack(w, b); delete b.raise; break; }
+      if (!b || !nextMark(w, b)) break;
+      for (const o of c.all ? w.buildings.filter((k) => k.type === b.type) : [b]) if (nextMark(w, o)) o.raise = amounts();
+      const cost = billOf(b), short = RESOURCES.filter((r) => cost[r] && !totalOre(w, r));
+      if (short.length) notice(`Drones bring the parts once there are any: ${short.map((r) => NOUN[r]).join(' and ')}`);
+      break;
+    }
     case 'demolish': {
       const b = getBuilding(w, c.id);
       if (!b || !BUILDINGS[b.type].buildable) break;
@@ -375,7 +397,8 @@ export function command(w: World, c: Command): GameEvent[] {
       unlink(w, b.id);
       const def = BUILDINGS[b.type];
       for (const r of RESOURCES) {
-        let back = b.ore[r] + (b.done ? Math.floor(def.cost[r] * DEMOLISH_REFUND) : b.delivered[r]);
+        const marks = (MARKS.cost[b.type] ?? []).slice(0, (b.mark ?? 1) - 1).reduce((n, m) => n + (m[r] ?? 0), 0);
+        let back = b.ore[r] + (b.raise?.[r] ?? 0) + (b.done ? Math.floor((def.cost[r] + marks) * DEMOLISH_REFUND) : b.delivered[r]);
         const gun = def.turret?.kind === 'gun';
         if (def.turret && r === (gun ? 'blue' : def.turret.feeds[0])) back += Math.floor((b.ammo - b.good) / def.turret.shotsPerOre);
         if (def.turret && gun && r === 'ammo') back += Math.floor(b.good / def.turret.shotsPerOre);
@@ -422,7 +445,7 @@ export function command(w: World, c: Command): GameEvent[] {
     case 'lay-belt': {
       if (!allowed(w, 'belt')) break;
       const ok = c.belts.length > 0 && c.belts.every(({ tile: t }) => {
-        if (t < 0 || t >= w.size * w.size || w.rocks[t] || reserved(w, t)) return false;
+        if (t < 0 || t >= w.size * w.size || w.rocks[t] || w.high?.[t] || reserved(w, t)) return false;
         const b = buildingAt(w, t % w.size, Math.floor(t / w.size));
         return !b || passesUnder(b.type);
       });
@@ -593,11 +616,11 @@ function pickUp(d: Drone, from: Building, r: Res, most: number) {
 
 function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
   const site = getBuilding(w, siteId);
-  const want = site && !site.done ? needs(w, site, d) : [];
+  const want = site && isOpen(site) ? needs(w, site, d) : [];
   const stocked = (r: Res) => w.buildings.some((b) => canTake(b, r));
   if (!site || !want.length) {
     // This site is covered: help the nearest other one, or go back to the earlier job.
-    const next = nearest(w, d.x, d.y, (b) => !b.done && b !== site && needs(w, b, d).length > 0);
+    const next = nearest(w, d.x, d.y, (b) => isOpen(b) && b !== site && needs(w, b, d).some((r) => !b.done || stocked(r)));
     d.gathering = false;
     d.timer = 0;
     if (next) d.job = { kind: 'build', site: next.id };
@@ -616,10 +639,16 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
     if (!want.includes(r)) { unload(w, d, undefined, want.some(stocked)); return; }
     d.status = 'building';
     if (!flyToBuilding(w, d, site)) return;
-    const cost = BUILDINGS[site.type].cost, n = Math.min(d.cargo, cost[r] - site.delivered[r]);
-    site.delivered[r] += n;
+    const cost = billOf(site), here = broughtTo(site), n = Math.min(d.cargo, cost[r]! - here[r]);
+    here[r] += n;
     d.cargo -= n;
-    if (RESOURCES.every((k) => site.delivered[k] >= cost[k])) {
+    if (RESOURCES.every((k) => here[k] >= (cost[k] ?? 0))) {
+      if (site.raise) {
+        site.mark = (site.mark ?? 1) + 1;
+        delete site.raise;
+        ev.push({ type: 'raised', id: site.id });
+        return;
+      }
       site.done = true;
       site.hp = BUILDINGS[site.type].hp;
       ev.push({ type: 'built', id: site.id });
@@ -628,9 +657,11 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
   }
   const r = want.find(stocked);
   if (!r) {
-    const other = nearest(w, d.x, d.y, (b) => !b.done && b !== site && needs(w, b, d).some(stocked));
+    const other = nearest(w, d.x, d.y, (b) => isOpen(b) && b !== site && needs(w, b, d).some(stocked));
     d.status = 'no-ore';
     if (other) d.job = { kind: 'build', site: other.id };
+    // An upgrade can wait. Drones are sent again once its parts have been made.
+    else if (site.done) { d.job = d.prev; d.prev = null; }
     else if (d.prev?.kind === 'mine') d.gathering = true;
     return;
   }
@@ -821,6 +852,32 @@ function dispatchRefills(w: World) {
       pick.job = { kind: 'refill', turret: t.id };
       pick.unloading = false;
       room -= carry(w);
+      busy++;
+    }
+  }
+}
+
+/** Puts what was brought for an upgrade into the Core. */
+function giveBack(w: World, b: Building) {
+  for (const r of RESOURCES) getCore(w).ore[r] += b.raise![r];
+}
+/** Sends drones to machines that are being upgraded, once there are parts for them. Idle ones first, then some miners. */
+function dispatchRaises(w: World) {
+  if (w.tick % 5) return;
+  let busy = w.drones.filter((d) => d.job?.kind === 'build').length;
+  for (const b of w.buildings) {
+    if (!b.raise) continue;
+    const ready = needs(w, b, null).filter((r) => w.buildings.some((o) => canTake(o, r))), c = centre(b);
+    // One drone for each kind of part at a time is plenty.
+    for (let crew = crewOf(w, b.id); crew < ready.length; crew++) {
+      let pick: Drone | undefined, best = Infinity;
+      for (const d of w.drones) {
+        if (d.job && !((d.job.kind === 'mine' || d.job.kind === 'ferry') && busy < w.drones.length * DRONE_REPAIR.maxShareOfDrones)) continue;
+        const dist = Math.hypot(d.x - c.x, d.y - c.y) + (d.job ? 1000 : 0);
+        if (dist < best) { best = dist; pick = d; }
+      }
+      if (!pick) return;
+      assignBuild(pick, b.id);
       busy++;
     }
   }
@@ -1045,7 +1102,7 @@ function stepMachine(w: World, b: Building, ev: GameEvent[]) {
     if (!under) return;
     // One kind at a time: whatever there is most of, until that runs out.
     if (!rigTiles(w, b.x, b.y).some((t) => oreType(w, t) === b.holds)) b.holds = under.res;
-    if (b.ore[b.holds] < def.storage[b.holds]) b.timer = digTicks(w);
+    if (b.ore[b.holds] < def.storage[b.holds]) b.timer = digTicks(w, b);
     return;
   }
   if (!recipe || !b.done) return;
@@ -1092,6 +1149,7 @@ export function step(w: World): GameEvent[] {
   dispatchRefills(w);
   dispatchClearing(w, ev);
   dispatchRepairs(w);
+  dispatchRaises(w);
   for (const d of w.drones) stepDrone(w, d, ev);
   stepItems(w, ev);
   stepBelts(w);

@@ -1,4 +1,4 @@
-import { BASIN, MEDALS, SIEGE, WAVES } from './data';
+import { MARKS, BASIN, MEDALS, SIEGE, WAVES } from './data';
 import { UPGRADES } from './research';
 import { missionOf } from './missions';
 import { scoreOf, wavesOf, type SiegeId } from './siege';
@@ -44,8 +44,10 @@ export const OBJECTIVES: Objective[] = [
     hint: 'Build a research lab, open Research and pick something. Then send drones or a belt to the lab with what it asks for.' },
   { title: 'Build a special turret', goal: 1, progress: (w) => UPGRADES.reduce((n, u) => n + (u.unlocks ? built(w, u.unlocks) : 0), 0),
     hint: 'Research unlocks them. Each needs its own supplies, made in assemblers from two items at once.' },
+  { title: 'Upgrade a machine', goal: 1, progress: (w) => w.buildings.filter((b) => (b.mark ?? 1) > 1).length,
+    hint: `Research Mark 2 machines, then click a smelter and press Upgrade. It works ${MARKS.speed[1]} times as fast, on the same spot.` },
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,
-    hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once.` },
+    hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once. Turrets built close to a nest can destroy it, and every wave gets smaller.` },
 ];
 
 /** Games that count for a best score have one plain goal instead of the lessons. */

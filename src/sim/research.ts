@@ -1,4 +1,4 @@
-import { COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res } from './data';
+import { LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
@@ -11,13 +11,13 @@ export const LAB = { secondsPerItem: 1, room: 12 };
 /** Everything an upgrade can change. Multipliers are 1 and additions 0 until something is researched. */
 export interface Bonus {
   mining: number; capacity: number; flying: number;
-  belt: number; craft: number;
+  belt: number; /** The best version machines can be upgraded to. */ mark: number;
   shots: number; rate: number; damage: number; range: number;
   shield: number; repair: number; mend: number;
   blast: number; toxic: number;
   drones: number;
 }
-const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, craft: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0 };
+const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0 };
 
 export interface Upgrade {
   id: string; name: string; text: string;
@@ -38,14 +38,14 @@ export interface Upgrade {
  */
 export const UPGRADES: Upgrade[] = [
   // Raw cyrium, to get started.
-  { id: 'drills', name: 'Sharper drills', text: 'Drones and rigs dig 50% faster', after: [], cost: { blue: 40 }, gives: { mining: 1.5 }, row: 0.5 },
+  { id: 'drills', name: 'Sharper drills', text: 'Drones dig 50% faster', after: [], cost: { blue: 40 }, gives: { mining: 1.5 }, row: 0.5 },
   { id: 'belts1', name: 'Fast belts', text: 'Belts carry 50% more', after: [], cost: { blue: 40 }, gives: { belt: 1.5 }, row: 2 },
   { id: 'shield', name: 'Hardened shields', text: 'Shield pylons take a third less damage', after: [], cost: { blue: 40 }, gives: { shield: 2 / 3 }, row: 3.5 },
   { id: 'magazines', name: 'Bigger magazines', text: 'Turrets hold 50% more shots', after: [], cost: { blue: 40 }, gives: { shots: 1.5 }, row: 5 },
   { id: 'damage1', name: 'Heavy rounds', text: 'Every shot does 25% more damage', after: [], cost: { blue: 40 }, gives: { damage: 1.25 }, row: 6.5 },
   // Smelters, and a first assembler.
   { id: 'holds', name: 'Bigger holds', text: 'Drones carry 6 instead of 4', after: ['drills'], cost: { plate: 20, screw: 20 }, gives: { capacity: 2 }, row: 0.5 },
-  { id: 'furnaces', name: 'Hot furnaces', text: 'Every machine runs 50% faster', after: ['belts1'], cost: { plate: 40, screw: 40 }, gives: { craft: 1.5 }, row: 2 },
+  { id: 'furnaces', name: 'Mark 2 machines', text: 'Machines and rigs can be upgraded to work twice as fast', after: ['belts1'], cost: { plate: 40, screw: 40 }, gives: { mark: 2 }, row: 2 },
   { id: 'frost', name: 'Cryo turret', text: 'New turret: slows everything around it', after: ['shield'], cost: { screw: 20, flux: 30 }, unlocks: 'frost', row: 3.5 },
   { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire 50% faster', after: ['magazines'], cost: { plate: 15, ammo: 30 }, gives: { rate: 1.5 }, row: 5 },
   { id: 'mortar', name: 'Mortar', text: 'New turret: shells that hit a whole area', after: ['damage1'], cost: { plate: 20, sprocket: 10 }, unlocks: 'mortar', row: 6 },
@@ -73,7 +73,7 @@ export const UPGRADES: Upgrade[] = [
   // Frames and processors.
   { id: 'network', name: 'Drone network', text: 'You can have 6 more drones', after: ['engines', 'fabricator'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
   { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'fabricator'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
-  { id: 'plasma', name: 'Plasma furnaces', text: 'Every machine runs 100% faster', after: ['fabricator', 'laser'], cost: { frame: 30, processor: 30 }, gives: { craft: 2 }, row: 3.1 },
+  { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['fabricator', 'laser'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
   { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['fabricator', 'damage2', 'laser'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
 ];
 const BY_ID = new Map(UPGRADES.map((u) => [u.id, u]));
@@ -175,7 +175,18 @@ export function bonus(w: World): Bonus {
 // ---- Figures that research changes. Crafting takes a whole number of ticks, so these are what really happens. ----
 
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
-export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / bonus(w).craft));
+export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / paceOf(w, b)));
+/** Whether any of a building stands on a heat vent. */
+export const onVent = (w: World, b: { type: BuildingType; x: number; y: number }) => {
+  const d = BUILDINGS[b.type];
+  return !!w.vents?.some((t) => { const x = (t % w.size) - b.x, y = Math.floor(t / w.size) - b.y; return x >= 0 && y >= 0 && x < d.w && y < d.h; });
+};
+/** How fast a machine works, compared with a new one on ordinary ground. */
+export const paceOf = (w: World, b: Building) => MARKS.speed[(b.mark ?? 1) - 1] * (MARKS.cost[b.type] && onVent(w, b) ? LAND.vent : 1);
+/** What the next version of a machine takes, if there is one and it has been researched. */
+export const nextMark = (w: World, b: Building): Partial<Amounts> | undefined => (b.done && !b.raise && bonus(w).mark > (b.mark ?? 1) ? MARKS.cost[b.type]?.[(b.mark ?? 1) - 1] : undefined);
+/** Whether a building stands on the high ground of a wide map. */
+export const onHigh = (w: World, b: { x?: number; y?: number }) => !!w.high && b.x !== undefined && b.y !== undefined && !!w.high[b.y * w.size + b.x];
 /** Not always whole: turrets carry the rest over to the next shot. */
 export const shotTicks = (w: World, b: { type: BuildingType; ups?: Upgrade3[]; spot?: SpotKind }) => TICKS_PER_SECOND / ((w.siege && b.type === 'frost' ? 1 / COLD.every : BUILDINGS[b.type].turret!.shotsPerSecond) * bonus(w).rate * ranked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
 /** Tower defense: how much stronger or weaker the shop makes all damage. */
@@ -190,11 +201,11 @@ export const ranked = (b: { ups?: Upgrade3[]; spot?: SpotKind }, what: Upgrade3,
 /** The share of its speed that a cryo turret takes from a creature in tower defense. */
 export const chillOf = (b: { ups?: Upgrade3[]; spot?: SpotKind }) => 1 - EFFECTS.chill.pace + (b.ups ?? []).reduce((n, u, k) => n + (u === 'power' ? RANKS.cold[k] : 0), b.spot === 'power' ? 0.05 : 0);
 export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * bonus(w).shots);
-export const reach = (w: World, b: { type: BuildingType; ups?: Upgrade3[]; spot?: SpotKind }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * ranked(b, 'range', RANKS.half)
+export const reach = (w: World, b: { type: BuildingType; x?: number; y?: number; ups?: Upgrade3[]; spot?: SpotKind }) => (BUILDINGS[b.type].turret!.range + bonus(w).range + (onHigh(w, b) ? LAND.view : 0)) * ranked(b, 'range', RANKS.half)
   * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);
 
 /** How long a rig takes to dig up one ore. */
-export const digTicks = (w: World) => Math.max(1, Math.round((RIG.seconds * TICKS_PER_SECOND) / bonus(w).mining));
+export const digTicks = (w: World, b: Building) => Math.max(1, Math.round((RIG.seconds * TICKS_PER_SECOND) / paceOf(w, b)));
 
 export interface Rates { uses: { res: Res; perSecond: number }[]; makes: { res: Res; perSecond: number } | null }
 /** What a building uses and makes per second when it never has to wait. For planning. */
@@ -204,7 +215,7 @@ export function rates(w: World, b: Building): Rates {
     const per = TICKS_PER_SECOND / craftTicks(w, b);
     return { uses: recipe.needs.map(([res, n]) => ({ res, perSecond: n * per })), makes: { res: recipe.to, perSecond: recipe.toCount * per } };
   }
-  if (b.type === 'rig') return { uses: [], makes: { res: b.holds, perSecond: TICKS_PER_SECOND / digTicks(w) } };
+  if (b.type === 'rig') return { uses: [], makes: { res: b.holds, perSecond: TICKS_PER_SECOND / digTicks(w, b) } };
   if (turret) return { uses: [{ res: turret.kind === 'gun' && b.ammo && !b.good ? 'blue' : turret.feeds[0], perSecond: TICKS_PER_SECOND / shotTicks(w, b) / turret.shotsPerOre }], makes: null };
   return { uses: [], makes: null };
 }
