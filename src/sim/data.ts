@@ -350,8 +350,8 @@ export const SPOTS: Record<SpotKind, { name: string; gain: number; short: string
   learn: { name: 'Proving ground', gain: 1, short: 'KILLS x2', text: 'every kill counts twice towards upgrades' },
 };
 export const SPOT_KINDS = Object.keys(SPOTS) as SpotKind[];
-/** How waves differ in the basin: more time to build before the first, and how much tougher creatures get with each. */
-export const BASIN = { cash: 220, firstSeconds: 90, growth: 1.16 };
+/** How waves differ in the basin: more time to build before the first, a pause to build once each is dead, and how much tougher creatures get. */
+export const BASIN = { cash: 220, firstSeconds: 90, pause: 25, growth: 1.18 };
 /** Tower defense: which of the creatures in range a turret goes for. The first is the default. */
 export type Aim = 'first' | 'last' | 'strong' | 'weak' | 'fast' | 'slow';
 export const AIMS: Record<Aim, string> = { first: 'Most progressed', last: 'Least progressed', strong: 'Highest health', weak: 'Lowest health', fast: 'Fastest', slow: 'Slowest' };

@@ -3,7 +3,7 @@ import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
 import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
-import { middleOf, whyNot } from '../sim/maze';
+import { locked, middleOf, whyNot } from '../sim/maze';
 import { lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
@@ -402,12 +402,12 @@ export class Hud {
     attr($('wave'), 'aria-expanded', !this.folded);
     // On a phone, messages appear under the goal, however tall it is.
     $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
-    const last = lastStand(w), left = w.enemies.length + (w.siege?.queue.length ?? 0);
-    text('w-next', last ? (this.folded ? 'Last' : 'Last wave') : `${this.folded ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-    text('w-mix', last ? `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.` : inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
+    const last = lastStand(w), busy = !last && locked(w), left = w.enemies.length + (w.siege?.queue.length ?? 0);
+    text('w-next', last ? (this.folded ? 'Last' : 'Last wave') : busy ? `Wave ${w.wave}` : `${this.folded ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+    text('w-mix', last ? `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.` : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
     text('w-now', w.enemies.length ? `${w.enemies.length}${this.folded && small ? '' : ' attacking'}` : '');
 
-    $('w-call').hidden = last;
+    $('w-call').hidden = last || busy;
     text('w-call', w.siege && earlyPay(w) ? `Call it now: +${earlyPay(w)}` : 'Call it now');
 
     // Markers at the edge of the screen: where the next wave will come from.

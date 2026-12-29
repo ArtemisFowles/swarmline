@@ -108,6 +108,8 @@ export function route(w: World, also = -1): number[] {
 /** How long that way is, in tiles. */
 export const routeLength = (w: World, also = -1) => (also >= 0 ? spread(w.siege!.maze!.end, shutIn(w, also)) : ways(w).dist)[w.siege!.maze!.start] / 5 * MAZE.cell;
 
+/** While creatures are out the maze stays as it is, so that nobody can open and close a gap to walk them back and forth. */
+export const locked = (w: World) => !!w.siege?.maze && (w.enemies.length > 0 || w.siege.queue.length > 0);
 /** Why something cannot be built on a square, or null if it can. */
 export function whyNot(w: World, type: BuildingType, x: number, y: number): string | null {
   const m = w.siege!.maze!, c = centre({ type, x, y }), cell = cellAt(c.x, c.y), at = cell < 0 ? undefined : middleOf(cell);
@@ -118,6 +120,7 @@ export function whyNot(w: World, type: BuildingType, x: number, y: number): stri
   const old = wallAt(w, cell);
   // A turret can take the place of a wall. The way stays the same.
   if (old) return old.type === 'block' && type !== 'block' ? null : 'Something already stands here';
+  if (locked(w)) return 'The maze is locked until this wave is gone. Turrets can still go on top of walls';
   if (w.enemies.some((e) => Math.abs(e.x - at.x) < MAZE.cell / 2 + 0.2 && Math.abs(e.y - at.y) < MAZE.cell / 2 + 0.2)) return 'A creature is in the way';
   const dist = spread(m.end, shutIn(w, cell));
   if (dist[m.start] === Infinity) return 'That would close the last way to the Core';

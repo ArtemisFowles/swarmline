@@ -1,7 +1,7 @@
 import { makeEnemy, stepEffects, stepTurret } from './combat';
 import { BASIN, canAim, SPOTS, WALL, wareOf, type SpotKind, HARM_NAMES, QUAKE, TOWER_TYPES, OFFER, RELIC, RELICS, type RelicId, COLD, FOES, MATCH, type Upgrade3, GOODS, SHOP, BUILDINGS, ENEMIES, ENEMY, EFFECTS, RANKS, SIEGE, TICKS_PER_SECOND, TOWERS, upgradesFor, type BuildingType, type EnemyType, type GoodId } from './data';
 import { chillOf, force, maxShots, ranked, reach, shotDamage, shotTicks } from './research';
-import { beside, cellAt, changed, createMaze, leftToGo, middleOf, rimOf, spotAt, walk, wallAt, whyNot } from './maze';
+import { locked, beside, cellAt, changed, createMaze, leftToGo, middleOf, rimOf, spotAt, walk, wallAt, whyNot } from './maze';
 import type { Command, GameEvent } from './sim';
 import { bareWorld, blob, centre, makeBuilding, rng, type Building, type Enemy, type ModeId, type World } from './world';
 
@@ -316,6 +316,7 @@ export const earlyPay = (w: World) => Math.floor(Math.max(0, Math.min(w.nextWave
 export function siegeCommand(w: World, c: Command): GameEvent[] {
   const s = w.siege!, ev: GameEvent[] = [], notice = (text: string) => ev.push({ type: 'notice', text });
   const sell = (ids: number[]) => {
+    if (ids.length && locked(w)) { notice('Nothing can be sold until this wave is gone'); return; }
     for (const id of ids) {
       const b = w.buildings.find((o) => o.id === id);
       if (!b || !wareOf(b.type)) continue;
@@ -358,7 +359,7 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
   }
   if (c.type === 'demolish') sell([c.id]);
   if (c.type === 'remove-area') sell(w.buildings.filter((b) => { const m = centre(b), r = PAD / 2; return m.x - r < c.x1 + 1 && m.x + r > c.x0 && m.y - r < c.y1 + 1 && m.y + r > c.y0; }).map((b) => b.id));
-  if (c.type === 'call-wave' && !lastStand(w)) { s.cash += earlyPay(w); w.nextWave = w.tick; }
+  if (c.type === 'call-wave' && !lastStand(w) && !locked(w)) { s.cash += earlyPay(w); w.nextWave = w.tick; }
   return ev;
 }
 
@@ -393,6 +394,8 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   // Games from before the warden may have had their heart already.
   if (s.hearts || s.relic) s.given = true;
   if (lastStand(w)) w.nextWave = w.tick + SIEGE.everySeconds * TICKS_PER_SECOND;
+  // In the basin each wave has to be gone before the time to the next one starts to run.
+  else if (locked(w)) w.nextWave = w.tick + BASIN.pause * TICKS_PER_SECOND;
   else if (w.tick >= w.nextWave) launch(w, ev);
   if (s.queue.length) {
     for (const q of s.queue) if (q.at <= w.tick) {

@@ -1,6 +1,6 @@
 import { BUILDINGS, SIEGE, TICKS_PER_SECOND, TOWERS, upgradesFor, type BuildingType, type GoodId, type RelicId } from '../src/sim/data';
 import { canBuildTower, canRank, goodPrice, createSiege, groundOf, onPad, siegeLanes, siegeMap, type SiegeId } from '../src/sim/siege';
-import { MAZE, middleOf, route } from '../src/sim/maze';
+import { locked, MAZE, middleOf, route } from '../src/sim/maze';
 import { command, step } from '../src/sim/sim';
 import { centre, type World } from '../src/sim/world';
 
@@ -63,13 +63,13 @@ export function playMaze(seed: number, plan: BuildingType[], { waves = SIEGE.wav
   const along = across ? x : y, from = Math.min(along(m.start), along(m.end)), to = Math.max(along(m.start), along(m.end)), walls: number[] = [];
   if (rows) for (let k = from + 1, n = 0; k < to; k += rows, n++) for (let j = 0; j < N - 1; j++) { const i = n % 2 ? j : N - 1 - j; walls.push(across ? i * N + k : k * N + i); }
   let next = 0, wall = 0, seen = 0;
-  while (!w.lost && w.cleared < waves && w.tick < 60 * 60 * TICKS_PER_SECOND) {
+  while (!w.lost && w.cleared < waves && w.tick < 180 * 60 * TICKS_PER_SECOND) {
     if (w.tick % 20 === 0) {
       for (const o of w.buildings) if (canRank(o)) { const list = upgradesFor(o.type); command(w, { type: 'upgrade', id: o.id, pick: list[(o.ups?.length ?? 0) % list.length].id }); }
       if (relic && s.hearts) command(w, { type: 'relic', relic });
       if (goods && next > 9) for (const g of ['damage', 'rate', 'range'] as GoodId[]) if (s.goods[g] < Math.floor((next - 6) / 4) && s.cash >= goodPrice(w, g)) command(w, { type: 'buy', good: g });
       // Most of the first credits go into the maze, but two turrets have to stand before the first wave.
-      while (wall < walls.length && s.cash >= (next < 2 ? 102 : 2)) put('block', walls[wall++]);
+      while (!locked(w) && wall < walls.length && s.cash >= (next < 2 ? 102 : 2)) put('block', walls[wall++]);
       const type = plan[next < plan.length ? next : Math.floor(plan.length / 2) + ((next - plan.length) % Math.ceil(plan.length / 2))];
       if (s.cash >= TOWERS[type]!.cost) {
         const way = route(w).map(middleOf), on = new Set(route(w)), r = BUILDINGS[type].turret!.range;

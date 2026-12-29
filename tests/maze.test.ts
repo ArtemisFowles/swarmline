@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BASIN, SIEGE, SPOTS, WALL, type Aim, type BuildingType } from '../src/sim/data';
-import { MAZE, cellAt, middleOf, route, routeLength, wallAt, whyNot } from '../src/sim/maze';
+import { locked, MAZE, cellAt, middleOf, route, routeLength, wallAt, whyNot } from '../src/sim/maze';
 import { reach, shotDamage, shotTicks } from '../src/sim/research';
 import { canBuildTower, createSiege, onPad } from '../src/sim/siege';
 import { makeEnemy } from '../src/sim/combat';
@@ -81,20 +81,44 @@ describe('the basin', () => {
     expect([w.kills, on.learn.kills]).toEqual([1, 2]);
   });
 
-  it('keeps creatures out of walls and rocks, even when the way changes under them', () => {
-    const w = basin(33), m = w.siege!.maze!;
+  it('keeps creatures out of walls and rocks', () => {
+    const { w } = playMaze(33, MIX, { waves: 3 }), m = w.siege!.maze!;
     w.siege!.lives = 1e6;
-    w.nextWave = 1;
-    let built = 0;
-    for (let k = 0; k < 6000; k++) {
+    w.buildings = w.buildings.filter((b) => b.type === 'core' || b.type === 'block');
+    m.rev++;
+    w.nextWave = w.tick;
+    for (let k = 0; k < 5000; k++) {
       step(w);
-      // Every so often something is built in the way, or sold.
-      if (k < 2000 && k % 20 === 0) for (const c of route(w).slice(2)) if (canBuildTower(w, 'block', onPad('block', middleOf(c)).x, onPad('block', middleOf(c)).y)) { build(w, 'block', c); built++; break; }
-      if (k % 170 === 0) { const b = w.buildings.find((o) => o.type === 'block'); if (b) command(w, { type: 'demolish', id: b.id }); }
       for (const e of w.enemies) { const c = cellAt(e.x, e.y); expect(m.rocks.includes(c) || !!wallAt(w, c), `tick ${k}`).toBe(false); }
     }
-    expect(built).toBeGreaterThan(50);
     expect(1e6 - w.siege!.lives).toBeGreaterThan(5);
+  });
+
+  it('locks the maze while a wave is out, and only then counts down to the next', () => {
+    const w = basin(), cells = free(w), on = cells[40], open = cells[60];
+    build(w, 'block', on);
+    w.nextWave = w.tick;
+    step(w); step(w);
+    expect([w.wave, locked(w)]).toEqual([1, true]);
+    expect(build(w, 'block', open).b).toBeUndefined();
+    expect(build(w, 'turret', open).b).toBeUndefined();
+    const cash = w.siege!.cash;
+    command(w, { type: 'demolish', id: wallAt(w, on)!.id });
+    command(w, { type: 'call-wave' });
+    expect([wallAt(w, on)!.type, w.siege!.cash]).toEqual(['block', cash]);
+    // A turret in place of a wall changes nothing about the way.
+    expect(build(w, 'heavy', on).b!.type).toBe('heavy');
+    // One that never dies keeps the next wave away.
+    w.siege!.queue = [];
+    w.enemies = [Object.assign(makeEnemy(w, 'crawler', middleOf(w.siege!.maze!.start).x, middleOf(w.siege!.maze!.start).y), { hp: 1e9, max: 1e9, wave: 1, side: 0 })];
+    for (let k = 0; k < 300; k++) step(w);
+    expect(w.wave).toBe(1);
+    w.enemies = [];
+    for (let k = 0; k < BASIN.pause * 20 - 3; k++) step(w);
+    expect([w.wave, locked(w)]).toEqual([1, false]);
+    expect(build(w, 'block', open).b!.type).toBe('block');
+    for (let k = 0; k < 6; k++) step(w);
+    expect(w.wave).toBe(2);
   });
 
   it('survives being saved and loaded', () => {
