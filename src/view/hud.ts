@@ -162,6 +162,7 @@ function lineText(w: World, id: number): string {
   const l = linesOf(w).find((o) => o.id === id)!, here = endOf(w, l, l.way < 0), there = endOf(w, l, l.way > 0);
   if (!here?.done || !there?.done) return 'A station is missing. Build one where the track ends, and the train goes on.';
   const load = cargoText(l);
+  if (!l.wait && !l.speed) return 'Waiting for another train to clear the crossing.';
   if (!l.wait) return load ? `On its way with ${load}.` : 'On its way, empty, to fetch something.';
   if (load) return `Unloading ${load}. The station is full of it.`;
   return freight(here, there) + freight(there, here) ? `At a station. It leaves with ${TRAIN.worth} items or more, or after a short wait.` : 'Nothing to carry. Choose at each station what it sends.';
@@ -745,7 +746,7 @@ export class Hud {
       const plan = this.input.rail(), have = totalOre(w, 'plate');
       text('p-title', 'Track');
       text('p-text', !plan ? 'Click a train station to start from.' : plan.why && plan.tiles.length ? `${plan.why}.` : plan.tiles.length < 2 || !plan.cost ? 'Now click another station, or any place the track should pass.'
-        : `${plan.cost} ${NOUN.plate}${plan.cost > have ? ` needed, you have ${have}` : plan.ok ? ', train included. Click to lay it' : '. Go on to another station, or click to bend it here'}.`);
+        : `${plan.cost} ${NOUN.plate}${plan.cost > have ? ` needed, you have ${have}` : plan.ok ? `, train included${plan.crosses ? '. It crosses another line, so trains will wait for each other' : ''}. Click to lay it` : '. Go on to another station, or click to bend it here'}.`);
     } else if (tool === 'remove') {
       const a = this.input.area();
       const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;

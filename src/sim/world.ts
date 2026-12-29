@@ -127,6 +127,8 @@ export interface Line {
   /** Ticks until it is ready to leave a station, at least 1 for as long as it stands there, and how long it has been ready. */
   wait: number;
   idle?: number;
+  /** Crossings it has to itself until it is through, as tiles. */
+  claims?: number[];
   load: Partial<Amounts>;
 }
 

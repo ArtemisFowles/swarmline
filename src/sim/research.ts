@@ -60,6 +60,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'kits', name: 'Repair kits', text: 'Drones repair twice as fast, for half the ore', after: ['holds'], cost: { plate: 30, sprocket: 20 }, gives: { repair: 2 }, row: 0 },
   { id: 'rig', name: 'Mining rig', text: 'New building: digs up ore by itself, straight onto a belt', after: ['holds', 'furnaces'], cost: { screw: 40, sprocket: 30 }, unlocks: 'rig', row: 1.25 },
   { id: 'arc', name: 'Tesla coil', text: 'New turret: chain lightning', after: ['furnaces', 'frost'], cost: { plate: 50, sprocket: 40, coil: 30 }, unlocks: 'arc', row: 2.75 },
+  { id: 'train', name: 'Trains', text: 'New building: stations, with a train between them', after: ['furnaces'], cost: { plate: 40, sprocket: 20 }, unlocks: 'stop', where: 'wide', row: 3.85 },
   { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', after: ['rapid', 'mortar'], cost: { ammo: 40, sprocket: 30 }, gives: { range: 2 }, row: 4.95 },
   { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', after: ['mortar', 'flame'], cost: { sprocket: 10, chem: 40 }, unlocks: 'venom', row: 6.5 },
   // Several assemblers side by side, and verdanite.
@@ -73,7 +74,6 @@ export const UPGRADES: Upgrade[] = [
   // Alloy and circuits.
   { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { cell: 40, circuit: 100 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
   { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 60, cell: 40 }, gives: { damage: 1.6 }, row: 4 },
-  { id: 'train', name: 'Trains', text: 'New building: stations, with a train between them', after: ['engines', 'belts2'], cost: { sprocket: 60, coil: 80, cell: 40 }, unlocks: 'stop', where: 'wide', row: 1 },
   { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 60, circuit: 80 }, unlocks: 'laser', row: 5 },
   { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', after: ['circuit', 'drums'], cost: { cell: 60, circuit: 60 }, unlocks: 'beacon', row: 6 },
   { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', after: ['blast'], cost: { shell: 60, chem: 160 }, gives: { toxic: 1.5 }, row: 7 },
@@ -82,7 +82,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'spoils', name: 'Break a nest', text: 'Shows what else verdanite is good for, and frees what grew beside the nest', after: ['fabricator'], cost: {}, task: 'nest', where: 'nests', row: 3 },
   // Frames and processors.
   { id: 'network', name: 'More drones', text: 'You can have 6 more drones', after: ['engines', 'spoils'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
-  { id: 'signal', name: 'Stronger signal', text: 'Network masts reach 5 tiles farther', after: ['train', 'spoils'], cost: { frame: 20, processor: 20 }, gives: { signal: 5 }, where: 'wide', row: 1 },
+  { id: 'signal', name: 'Stronger signal', text: 'Network masts reach 5 tiles farther', after: ['engines', 'spoils'], cost: { frame: 20, processor: 20 }, gives: { signal: 5 }, where: 'wide', row: 1 },
   { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'spoils'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
   { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['laser', 'spoils'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
   { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['damage2', 'laser', 'spoils'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },

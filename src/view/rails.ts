@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { beltAt } from '../sim/belts';
-import { RESOURCES } from '../sim/data';
-import { CARS, INSIDE, linesOf, pointOn } from '../sim/trains';
+import { RESOURCES, TRAIN } from '../sim/data';
+import { DOCK, INSIDE, linesOf, pointOn } from '../sim/trains';
 import type { Line, World } from '../sim/world';
 import { box, solid } from './kit';
-import { M, carModel, trackPieces } from './models';
+import { M, carriageModel, engineModel, trackPieces } from './models';
 
 // Track and trains. The rules keep a line as a row of tiles. Here it becomes a smooth curve that climbs over
 // belts and high ground, with trestles wherever it leaves the ground, and the cars follow the same curve.
 
-const PIECE = 0.5, HALF = 1.1, OVER_BELT = 0.62, SLOPE = 0.34, DEEP = 5, MOST = 8192;
+/** Over how many tiles a locomotive folds up. */
+const FOLDS = 3;
+const PIECE = 0.5, HALF = 1.4, OVER_BELT = 0.62, SLOPE = 0.34, DEEP = 5, MOST = 8192;
 type Way = { tiles: number[]; high: number[] };
 interface Pose { x: number; y: number; z: number }
 
@@ -18,7 +20,7 @@ export class Rails {
   private pieces: THREE.InstancedMesh;
   private posts: THREE.InstancedMesh;
   private plan: THREE.InstancedMesh;
-  private trains = new Map<number, { cars: THREE.Group[]; heaps: THREE.Mesh[]; was: number }>();
+  private trains = new Map<number, { cars: THREE.Group[]; slides: THREE.Object3D[][]; heaps: THREE.Object3D[]; was: number }>();
   private ways = new Map<number, Way>();
   private key = '';
   private planned: { tiles: number[] | null; way: Way | null } = { tiles: null, way: null };
@@ -129,26 +131,33 @@ export class Rails {
   private train(w: World, l: Line, alpha: number, glow: (x: number, y: number, z: number) => void) {
     let t = this.trains.get(l.id);
     if (!t) {
-      const cars = CARS.map((_, k) => carModel(k === 0 || k === CARS.length - 1));
-      // The one at the start faces the other way.
-      const heaps = cars.flatMap((c) => { const h = c.getObjectByName('load'); return h ? [h as THREE.Mesh] : []; });
+      const box = carriageModel(), engines = [engineModel(), engineModel()], cars = [engines[0], box, engines[1]];
       this.group.add(...cars);
-      this.trains.set(l.id, t = { cars, heaps, was: l.at });
+      this.trains.set(l.id, t = { cars, slides: engines.map((e) => ['sleeve', 'nose'].map((n) => e.getObjectByName(n)!)), heaps: box.children.filter((o) => o.name === 'load'), was: l.at });
     }
-    const way = this.ways.get(l.id)!, at = t.was + (l.at - t.was) * alpha;
-    CARS.forEach((c, k) => {
-      const car = t.cars[k], m = this.pose(w, way, at + c, 0.36);
-      m.decompose(car.position, car.quaternion, car.scale);
-      if (k === 0) car.rotateY(Math.PI);
-    });
-    const front = t.cars[l.way > 0 ? CARS.length - 1 : 0];
-    if (!l.wait) { const p = new THREE.Vector3(0, 0.05, -1.1).applyQuaternion(front.quaternion).add(front.position); glow(p.x, p.y + 0.06, p.z); }
-    // Each wagon shows one of the things on board, piled as high as the train is full.
+    const way = this.ways.get(l.id)!, at = t.was + (l.at - t.was) * alpha, end = way.tiles.length - 1, back = TRAIN.carriage / 2 + TRAIN.gap;
+    this.pose(w, way, at, TRAIN.carriage * 0.36).decompose(t.cars[1].position, t.cars[1].quaternion, t.cars[1].scale);
+    for (const [k, side] of [[0, -1], [1, 1]] as const) {
+      // Coming into a station, the locomotive in front slides into itself. It stretches again on the way out.
+      const near = Math.max(0, Math.min(1, ((side < 0 ? at : end - at) - DOCK) / FOLDS)), long = TRAIN.folded + (TRAIN.engine - TRAIN.folded) * near * near * (3 - 2 * near);
+      const e = t.cars[k * 2], a = this.at(w, way, at + side * back), b = this.at(w, way, at + side * (back + Math.max(1.2, long * 0.85)));
+      e.position.set(a.x, a.y, a.z);
+      this.look.lookAt(new THREE.Vector3(a.x, a.y, a.z), new THREE.Vector3(b.x, b.y, b.z), Rails.UP);
+      e.quaternion.setFromRotationMatrix(this.look);
+      const out = long - TRAIN.folded;
+      t.slides[k][0].position.z = -out / 2;
+      t.slides[k][1].position.z = -out;
+    }
+    if (!l.wait) {
+      const front = t.cars[l.way > 0 ? 2 : 0], p = new THREE.Vector3(0, 0.05, -2.7).applyQuaternion(front.quaternion).add(front.position);
+      glow(p.x, p.y + 0.06, p.z);
+    }
+    // Each bay of the carriage shows one of the things on board, piled as high as the train is full.
     const what = RESOURCES.filter((r) => l.load[r]), all = what.reduce((n, r) => n + l.load[r]!, 0);
     t.heaps.forEach((h, k) => {
       const r = what[k % Math.max(1, what.length)];
       h.visible = !!r && all > k * 50;
-      if (r) h.material = M[r];
+      if (r) (h as THREE.Mesh).material = M[r];
       h.scale.y = Math.max(0.25, Math.min(1, (all - k * 50) / 50));
     });
   }

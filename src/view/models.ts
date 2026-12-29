@@ -812,38 +812,71 @@ export function housing(w: number, h: number, open: (x: number, y: number, side:
 /** A short piece of track along z, and a trestle one tile tall. */
 export function trackPieces() {
   const k = new Kit(), p = new Kit();
-  k.add(block(0.72, 0.07, 0.2, 0.02, 0.02), 'slate', 0, 0.01, 0, flat3, false);
-  for (const s of [-1, 1]) k.add(box(0.05, 0.07, 0.54), 'steel', s * 0.21, 0.11, 0, flat3, false);
+  k.add(block(0.9, 0.07, 0.2, 0.02, 0.02), 'slate', 0, 0.01, 0, flat3, false);
+  for (const s of [-1, 1]) k.add(box(0.06, 0.07, 0.54), 'steel', s * 0.28, 0.11, 0, flat3, false);
   k.add(box(0.1, 0.02, 0.5), 'amber', 0, 0.075, 0, flat3, false);
-  for (const s of [-1, 1]) p.add(box(0.1, 1, 0.12).translate(0, 0.5, 0), 'steel', s * 0.24, 0, 0, flat3, false);
-  p.add(box(0.5, 0.06, 0.08), 'slate', 0, 0.8, 0, flat3, false).add(box(0.5, 0.05, 0.08), 'slate', 0, 0.4, 0, flat3, false);
+  for (const s of [-1, 1]) p.add(box(0.11, 1, 0.13).translate(0, 0.5, 0), 'steel', s * 0.3, 0, 0, flat3, false);
+  p.add(box(0.62, 0.06, 0.08), 'slate', 0, 0.8, 0, flat3, false).add(box(0.62, 0.05, 0.08), 'slate', 0, 0.4, 0, flat3, false);
   return { piece: k.merged(), post: p.merged() };
 }
-/** A car of a train. Engines are armoured, have nobody inside, and point along -z. */
-export function carModel(engine: boolean): THREE.Group {
-  const k = new Kit(), y = 0.16;
-  k.add(block(0.5, 0.1, 0.92, 0.05, 0.02), 'dark', 0, y, 0);
-  for (const s of [-1, 1]) for (const z of [-0.3, 0.3]) k.add(cyl(0.09, 0.09, 0.07, 12).rotateZ(PI / 2), 'steel', s * 0.21, y + 0.02, z, flat3, false);
-  k.add(box(0.12, 0.06, 0.16), 'steel', 0, y + 0.05, 0.5, flat3, false);
-  if (engine) {
-    k.add(block(0.62, 0.36, 0.72, 0.1, 0.09, 0.03), 'white', 0, y + 0.09, 0.08).add(block(0.64, 0.09, 0.74, 0.1, 0.02), 'amber', 0, y + 0.13, 0.08);
-    k.add(block(0.5, 0.24, 0.34, 0.1, 0.08, 0.05), 'slate', 0, y + 0.08, -0.36).add(box(0.34, 0.09, 0.03), 'glass', 0, y + 0.37, -0.29, [-0.25, 0, 0], false);
-    // A blade in front, to clear the track.
-    k.add(block(0.66, 0.2, 0.1, 0.03, 0.03, 0.03), 'steel', 0, y - 0.06, -0.55).add(box(0.6, 0.04, 0.03), 'amber', 0, y + 0.02, -0.61, flat3, false);
-    for (const s of [-1, 1]) k.light(box(0.1, 0.06, 0.03), 'amber', s * 0.17, y + 0.2, -0.53).light(box(0.03, 0.05, 0.4), 'cyan', s * 0.31, y + 0.28, 0.1);
-    vent(k, 0, y + 0.45, 0.2, 0.34, 0.26);
-    return k.done();
-  }
-  k.add(block(0.64, 0.12, 0.94, 0.05, 0.03), 'slate', 0, y + 0.08, 0);
+/** Where a train rests on its rails. */
+const DECK = 0.17;
+const wheels = (k: Kit, ...at: number[]) => { for (const z of at) { for (const s of [-1, 1]) k.add(cyl(0.12, 0.12, 0.08, 14).rotateZ(PI / 2), 'steel', s * 0.29, DECK + 0.1, z, flat3, false); k.add(box(0.56, 0.05, 0.05), 'dark', 0, DECK + 0.1, z, flat3, false); } };
+/**
+ * A locomotive that points along -z, from its coupling at the origin. Folded up it is one tile long: the sleeve and the
+ * nose slide out of the body, and the wheels under the nose go with it.
+ */
+export function engineModel(): THREE.Group {
+  const k = new Kit(), sleeve = new Kit(), nose = new Kit(), y = DECK + 0.12;
+  // The body, open in front as far as anybody can see.
+  wheels(k, -0.24, -0.72);
+  k.add(block(0.7, 0.14, 0.98, 0.05, 0.03), 'dark', 0, y - 0.05, -0.5);
+  k.add(block(0.88, 0.72, 0.96, 0.13, 0.12, 0.04), 'white', 0, y + 0.06, -0.5).add(block(0.9, 0.12, 0.98, 0.12, 0.03), 'amber', 0, y + 0.12, -0.5);
+  k.add(block(0.8, 0.1, 0.1, 0.06, 0.03), 'slate', 0, y + 0.72, -0.9);
   for (const s of [-1, 1]) {
-    k.add(block(0.07, 0.24, 0.92, 0.02, 0.03), 'white', s * 0.29, y + 0.16, 0).add(block(0.6, 0.24, 0.07, 0.02, 0.03), 'white', 0, y + 0.16, s * 0.43);
-    k.add(box(0.03, 0.05, 0.8), 'amber', s * 0.33, y + 0.3, 0, flat3, false);
+    k.light(box(0.03, 0.06, 0.6), 'cyan', s * 0.435, y + 0.42, -0.5);
+    k.add(box(0.03, 0.12, 0.5), 'slate', s * 0.43, y + 0.56, -0.5, flat3, false);
   }
-  const g = k.done(), heap = new THREE.Mesh(mergeGeometries([[-0.13, -0.26], [0.12, -0.12], [-0.1, 0.06], [0.13, 0.22], [-0.12, 0.32]].map(([x, z], i) => new THREE.DodecahedronGeometry(0.17).rotateY(i).scale(1, 0.95, 1).translate(x, 0.1, z)))!, M.blue);
-  heap.name = 'load';
-  heap.position.y = y + 0.2;
-  heap.castShadow = true;
-  return g.add(heap);
+  vent(k, 0, y + 0.76, -0.36, 0.5, 0.36);
+  fan(k, 0, y + 0.77, -0.7, 0.13);
+  k.add(box(0.14, 0.08, 0.2), 'steel', 0, y - 0.02, 0.04, flat3, false);
+  // The sleeve, with the ribs of a telescope.
+  sleeve.add(block(0.76, 0.6, 0.62, 0.12, 0.1, 0.03), 'slate', 0, y + 0.06, -0.68);
+  for (const z of [-0.48, -0.66, -0.84]) sleeve.add(block(0.79, 0.63, 0.05, 0.12, 0.1, 0.03), 'steel', 0, y + 0.06, z, flat3, false);
+  sleeve.light(box(0.3, 0.02, 0.4), 'amber', 0, y + 0.665, -0.66);
+  // The nose: a sloping armoured front, a visor where a cab would be, and a blade to clear the track.
+  wheels(nose, -0.72);
+  nose.add(block(0.68, 0.5, 0.6, 0.14, 0.12, 0.06), 'white', 0, y + 0.06, -0.68).add(block(0.7, 0.1, 0.62, 0.14, 0.02), 'amber', 0, y + 0.1, -0.68);
+  nose.add(box(0.48, 0.14, 0.05), 'glass', 0, y + 0.42, -0.95, [-0.35, 0, 0]);
+  nose.add(block(0.78, 0.2, 0.12, 0.04, 0.04, 0.04), 'steel', 0, y - 0.1, -1.0).add(box(0.7, 0.05, 0.03), 'amber', 0, y - 0.01, -1.06, flat3, false);
+  for (const s of [-1, 1]) nose.light(box(0.13, 0.09, 0.04), 'amber', s * 0.2, y + 0.22, -0.985);
+  const g = k.done(), a = sleeve.done(), b = nose.done();
+  a.name = 'sleeve';
+  b.name = 'nose';
+  return g.add(a, b);
+}
+/** The carriage: one long armoured hold in three bays, open above so that the load shows. */
+export function carriageModel(): THREE.Group {
+  const k = new Kit(), y = DECK + 0.12, L = 2.4;
+  wheels(k, -0.95, -0.6, 0.6, 0.95);
+  k.add(block(0.74, 0.16, L - 0.1, 0.05, 0.03), 'dark', 0, y - 0.05, 0).add(box(0.62, 0.05, L - 0.2), 'slate', 0, y + 0.12, 0, flat3, false);
+  for (const s of [-1, 1]) {
+    k.add(block(0.1, 0.56, L, 0.03, 0.04), 'white', s * 0.39, y + 0.06, 0).add(box(0.03, 0.1, L - 0.1), 'amber', s * 0.45, y + 0.2, 0, flat3, false);
+    k.add(block(0.86, 0.6, 0.12, 0.04, 0.05), 'white', 0, y + 0.06, s * (L / 2 - 0.06)).add(box(0.1, 0.08, 0.12), 'steel', 0, y - 0.02, s * (L / 2 + 0.03), flat3, false);
+    for (const z of [-0.8, 0, 0.8]) k.light(box(0.03, 0.05, 0.42), 'cyan', s * 0.45, y + 0.42, z);
+    // Ribs outside, and the walls between the bays.
+    for (const z of [-0.4, 0.4]) k.add(block(0.14, 0.64, 0.12, 0.03, 0.04), 'slate', s * 0.4, y + 0.04, z);
+    k.add(block(0.74, 0.5, 0.07, 0.02, 0.03), 'slate', 0, y + 0.06, s * 0.4);
+  }
+  const g = k.done();
+  for (const z of [-0.78, 0, 0.78]) {
+    const heap = new THREE.Mesh(mergeGeometries([[-0.17, -0.2], [0.15, -0.16], [0, 0.02], [-0.16, 0.2], [0.17, 0.18]].map(([x, d], i) => new THREE.DodecahedronGeometry(0.2).rotateY(i).translate(x, 0.24 + (i === 2 ? 0.08 : 0), d)))!, M.blue);
+    heap.name = 'load';
+    heap.position.set(0, y + 0.12, z);
+    heap.castShadow = true;
+    g.add(heap);
+  }
+  return g;
 }
 
 export const BED = 0.15, ON_BELT = 0.31;

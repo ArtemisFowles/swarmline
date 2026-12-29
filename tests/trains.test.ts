@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TRAIN, amounts, type BuildingType, type Res } from '../src/sim/data';
 import { command, getCore, step, totalOre, type GameEvent } from '../src/sim/sim';
 import { INSIDE, linesOf, planRail } from '../src/sim/trains';
-import { createWide, createWorld, makeBuilding, migrate, type Building, type World } from '../src/sim/world';
+import { createWide, createWorld, makeBuilding, migrate, type Building, type Line, type World } from '../src/sim/world';
 
 /** A bare, wide field with a Core and no swarm. */
 function field(): World {
@@ -40,15 +40,15 @@ describe('track', () => {
   it('joins two stations, costs plates, and comes with a train', () => {
     const w = field(), { d } = pair(w), l = linesOf(w)[0];
     expect(linesOf(w)).toHaveLength(1);
-    expect(d.ore.plate).toBe(100 - (l.tiles.length - 2 * INSIDE) * TRAIN.track);
+    expect(d.ore.plate).toBe(100 - Math.ceil((l.tiles.length - 2 * INSIDE) * TRAIN.track));
     for (let i = 1; i < l.tiles.length; i++) expect([1, w.size]).toContain(Math.abs(l.tiles[i] - l.tiles[i - 1]));
   });
   it('costs more over a chasm, and goes around rocks', () => {
     const w = field(), { p, q } = pair(w);
     w.lines = [];
-    const plain = planRail(w, [middle(w, p), middle(w, q)]).cost;
     for (let y = 0; y < w.size; y++) w.rocks[tile(w, 25, y)] = 2;
-    expect(planRail(w, [middle(w, p), middle(w, q)]).cost).toBe(plain + TRAIN.bridge - TRAIN.track);
+    const over = planRail(w, [middle(w, p), middle(w, q)]);
+    expect(over.cost).toBe(Math.ceil((over.tiles.length - 2 * INSIDE - 1) * TRAIN.track + TRAIN.bridge));
     for (let y = 0; y < w.size; y++) w.rocks[tile(w, 25, y)] = y === 50 ? 0 : 1;
     expect(planRail(w, [middle(w, p), middle(w, q)]).tiles).toContain(tile(w, 25, 50));
     w.rocks[tile(w, 25, 50)] = 1;
@@ -191,6 +191,52 @@ describe('trains', () => {
     const w = field(), { q } = pair(w);
     command(w, { type: 'demolish', id: q.id });
     expect(linesOf(w)).toHaveLength(0);
+  });
+});
+
+describe('crossings', () => {
+  /** Whether part of a train of 6.5 tiles is on a tile. */
+  const on = (l: Line, t: number) => l.tiles.includes(t) && Math.abs(l.tiles.indexOf(t) - l.at) < 3.25;
+  const line = (w: World, a: Building, z: Building, ...via: number[]) => { const plates = put(w, 'depot', 100, 100); plates.holds = 'plate'; plates.ore.plate = 100; command(w, { type: 'lay-rail', points: [middle(w, a), ...via, middle(w, z)] }); return linesOf(w)[linesOf(w).length - 1]; };
+  function check(w: World, seconds: number, waits = true) {
+    let waited = 0;
+    for (let i = 0; i < seconds * 20; i++) {
+      step(w);
+      const lines = linesOf(w), shared = new Set(lines.flatMap((l) => l.tiles.filter((t) => lines.some((o) => o !== l && o.tiles.includes(t)))));
+      for (const t of shared) expect(lines.filter((l) => on(l, t)).length).toBeLessThan(2);
+      waited += lines.filter((l) => !l.wait && !l.speed).length;
+    }
+    if (waits) expect(waited).toBeGreaterThan(0);
+  }
+  it('one train waits while another goes through, and both arrive', () => {
+    const w = field(), a = put(w, 'stop', 10, 40, ['blue']), b = put(w, 'stop', 50, 40), c = put(w, 'stop', 30, 20, ['red']), d = put(w, 'stop', 30, 60);
+    line(w, a, b); line(w, c, d);
+    // Both start equally far from where they meet.
+    for (const l of linesOf(w)) { const o = linesOf(w).find((k) => k !== l)!; l.at = l.tiles.findIndex((t) => o.tiles.includes(t)) - 9; l.wait = 0; l.load = { [l === linesOf(w)[0] ? 'blue' : 'red']: 50 }; }
+    expect(linesOf(w)).toHaveLength(2);
+    check(w, 30);
+    expect(b.ore.blue).toBe(50);
+    expect(d.ore.red).toBe(50);
+  });
+  it('lines that cross again and again never jam', () => {
+    const w = field(), goods: Res[] = ['blue', 'red', 'ammo', 'plate'], from: Building[] = [], to: Building[] = [];
+    // Two lines across and two down, close together, so that every train blocks two others.
+    for (const [k, [x, y, x2, y2]] of [[10, 38, 52, 38], [10, 42, 52, 42], [28, 18, 28, 62], [32, 18, 32, 62]].entries()) { from.push(put(w, 'stop', x, y, [goods[k]])); to.push(put(w, 'stop', x2, y2)); line(w, from[k], to[k]); }
+    expect(linesOf(w)).toHaveLength(4);
+    for (let round = 0; round < 4; round++) {
+      from.forEach((b, k) => { b.ore[goods[k]] = 200; });
+      to.forEach((b) => { b.ore = amounts(); });
+      check(w, 90, false);
+      to.forEach((b, k) => expect(b.ore[goods[k]]).toBeGreaterThan(150));
+    }
+  });
+  it('are kept away from the ends of a line, where trains stand', () => {
+    const w = field(), a = put(w, 'stop', 10, 40), b = put(w, 'stop', 50, 40);
+    line(w, a, b);
+    const c = put(w, 'stop', 13, 20), d = put(w, 'stop', 13, 60), plan = planRail(w, [middle(w, c), middle(w, d)]);
+    const i = linesOf(w)[0].tiles.findIndex((t) => plan.tiles.includes(t));
+    if (plan.ok) expect(i === -1 || (i >= 7 && i < linesOf(w)[0].tiles.length - 7)).toBe(true);
+    expect(plan.ok).toBe(true);
   });
 });
 
