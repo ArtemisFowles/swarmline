@@ -1,20 +1,12 @@
-import { COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, type SpecialTurret } from './data';
+import { COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
-// Research. Labs eat items and turn them into points, which are not a physical thing: they are simply
-// spent on upgrades. Higher tiers open once the labs have studied enough of a better item.
+// Research. Every technology asks for its own items. Labs collect them, one technology at a time, and what has
+// been handed in stays with it, even if something else goes first for a while.
 
-/** What one item is worth. A plate is two blue ore, and makes two ammo. */
-export const LAB = { secondsPerItem: 1, points: { blue: 1, red: 5, plate: 4, ammo: 4, screw: 1, flux: 4, sprocket: 7, coil: 8, shell: 6, chem: 3, cell: 12 } satisfies Amounts };
-
-export type Tier = 1 | 2 | 3;
-/** What has to be studied to open a tier. */
-export const TIERS: Record<Tier, { cost: number; opens?: { res: Res; count: number } }> = {
-  1: { cost: 40 },
-  2: { cost: 120, opens: { res: 'plate', count: 20 } },
-  3: { cost: 250, opens: { res: 'ammo', count: 40 } },
-};
+/** `room`: how many items a lab holds. */
+export const LAB = { secondsPerItem: 1, room: 12 };
 
 /** Everything an upgrade can change. Multipliers are 1 and additions 0 until something is researched. */
 export interface Bonus {
@@ -23,54 +15,127 @@ export interface Bonus {
   shots: number; rate: number; damage: number; range: number;
   shield: number; repair: number; mend: number;
   blast: number; toxic: number;
+  drones: number;
 }
-const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, craft: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1 };
+const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, craft: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0 };
 
-export interface Upgrade { id: string; name: string; text: string; tier: Tier; gives: Partial<Bonus>; unlocks?: SpecialTurret }
-/** Each branch is worked through from left to right. A later upgrade replaces an earlier one of the same kind. */
-export const BRANCHES: { name: string; upgrades: Upgrade[] }[] = [
-  { name: 'Drones', upgrades: [
-    { id: 'drills', name: 'Sharper drills', text: 'Drones dig 50% faster', tier: 1, gives: { mining: 1.5 } },
-    { id: 'holds', name: 'Bigger holds', text: 'Drones carry 6 instead of 4', tier: 2, gives: { capacity: 2 } },
-    { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster', tier: 3, gives: { flying: 1.5 } },
-  ] },
-  { name: 'Industry', upgrades: [
-    { id: 'belts1', name: 'Fast belts', text: 'Belts carry 50% more', tier: 1, gives: { belt: 1.5 } },
-    { id: 'furnaces', name: 'Hot furnaces', text: 'Every machine runs 50% faster', tier: 2, gives: { craft: 1.5 } },
-    { id: 'belts2', name: 'Express belts', text: 'Belts carry 100% more', tier: 3, gives: { belt: 2 } },
-  ] },
-  { name: 'Loading', upgrades: [
-    { id: 'magazines', name: 'Bigger magazines', text: 'Turrets hold 50% more shots', tier: 1, gives: { shots: 1.5 } },
-    { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire 50% faster', tier: 2, gives: { rate: 1.5 } },
-    { id: 'drums', name: 'Drum magazines', text: 'Turrets hold 100% more shots', tier: 3, gives: { shots: 2 } },
-  ] },
-  { name: 'Firepower', upgrades: [
-    { id: 'damage1', name: 'Heavy rounds', text: 'Every shot does 25% more damage', tier: 1, gives: { damage: 1.25 } },
-    { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', tier: 2, gives: { range: 2 } },
-    { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', tier: 3, gives: { damage: 1.6 } },
-  ] },
-  { name: 'Siege', upgrades: [
-    { id: 'mortar', name: 'Mortar', text: 'New turret: shells that hit a whole area', tier: 1, gives: {}, unlocks: 'mortar' },
-    { id: 'blast', name: 'Bigger blasts', text: 'Shells hit a 40% wider area', tier: 2, gives: { blast: 1.4 } },
-    { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', tier: 3, gives: {}, unlocks: 'beacon' },
-  ] },
-  { name: 'Chemistry', upgrades: [
-    { id: 'flame', name: 'Flamethrower', text: 'New turret: sets the swarm and the ground on fire', tier: 1, gives: {}, unlocks: 'flame' },
-    { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', tier: 2, gives: {}, unlocks: 'venom' },
-    { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', tier: 3, gives: { toxic: 1.5 } },
-  ] },
-  { name: 'Energy', upgrades: [
-    { id: 'frost', name: 'Cryo turret', text: 'New turret: slows everything around it', tier: 1, gives: {}, unlocks: 'frost' },
-    { id: 'arc', name: 'Tesla coil', text: 'New turret: chain lightning', tier: 2, gives: {}, unlocks: 'arc' },
-    { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', tier: 3, gives: {}, unlocks: 'laser' },
-  ] },
-  { name: 'Shields and repair', upgrades: [
-    { id: 'shield', name: 'Hardened shields', text: 'Shield pylons take a third less damage', tier: 1, gives: { shield: 2 / 3 } },
-    { id: 'kits', name: 'Repair kits', text: 'Drones repair twice as fast, for half the ore', tier: 2, gives: { repair: 2 } },
-    { id: 'mend', name: 'Living shields', text: 'Pylons mend by themselves even while under attack', tier: 3, gives: { mend: 6 } },
-  ] },
+export interface Upgrade {
+  id: string; name: string; text: string;
+  /** What has to be researched first: all of these. */
+  after: string[];
+  /** What the labs need. */
+  cost: Partial<Amounts>;
+  gives?: Partial<Bonus>;
+  unlocks?: BuildingType;
+  /** Items that machines can make from then on. */
+  teaches?: Res[];
+  /** How far down it is drawn. How far right follows from what comes before it. */
+  row: number;
+}
+/**
+ * The research tree. A later upgrade replaces an earlier one of the same kind.
+ * Whatever a technology costs has to be possible to make once everything before it is done.
+ */
+export const UPGRADES: Upgrade[] = [
+  // Raw cyrium, to get started.
+  { id: 'drills', name: 'Sharper drills', text: 'Drones and rigs dig 50% faster', after: [], cost: { blue: 40 }, gives: { mining: 1.5 }, row: 0.5 },
+  { id: 'belts1', name: 'Fast belts', text: 'Belts carry 50% more', after: [], cost: { blue: 40 }, gives: { belt: 1.5 }, row: 2 },
+  { id: 'shield', name: 'Hardened shields', text: 'Shield pylons take a third less damage', after: [], cost: { blue: 40 }, gives: { shield: 2 / 3 }, row: 3.5 },
+  { id: 'magazines', name: 'Bigger magazines', text: 'Turrets hold 50% more shots', after: [], cost: { blue: 40 }, gives: { shots: 1.5 }, row: 5 },
+  { id: 'damage1', name: 'Heavy rounds', text: 'Every shot does 25% more damage', after: [], cost: { blue: 40 }, gives: { damage: 1.25 }, row: 6.5 },
+  // Smelters, and a first assembler.
+  { id: 'holds', name: 'Bigger holds', text: 'Drones carry 6 instead of 4', after: ['drills'], cost: { plate: 20, screw: 20 }, gives: { capacity: 2 }, row: 0.5 },
+  { id: 'furnaces', name: 'Hot furnaces', text: 'Every machine runs 50% faster', after: ['belts1'], cost: { plate: 40, screw: 40 }, gives: { craft: 1.5 }, row: 2 },
+  { id: 'frost', name: 'Cryo turret', text: 'New turret: slows everything around it', after: ['shield'], cost: { screw: 20, flux: 30 }, unlocks: 'frost', row: 3.5 },
+  { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire 50% faster', after: ['magazines'], cost: { plate: 15, ammo: 30 }, gives: { rate: 1.5 }, row: 5 },
+  { id: 'mortar', name: 'Mortar', text: 'New turret: shells that hit a whole area', after: ['damage1'], cost: { plate: 20, sprocket: 10 }, unlocks: 'mortar', row: 6 },
+  { id: 'flame', name: 'Flamethrower', text: 'New turret: sets the swarm and the ground on fire', after: ['damage1'], cost: { plate: 10, flux: 20 }, unlocks: 'flame', row: 7 },
+  // Assemblers.
+  { id: 'kits', name: 'Repair kits', text: 'Drones repair twice as fast, for half the ore', after: ['holds'], cost: { plate: 30, sprocket: 20 }, gives: { repair: 2 }, row: 0 },
+  { id: 'rig', name: 'Mining rig', text: 'New building: digs up ore by itself, straight onto a belt', after: ['holds', 'furnaces'], cost: { screw: 40, sprocket: 30 }, unlocks: 'rig', row: 1.25 },
+  { id: 'arc', name: 'Tesla coil', text: 'New turret: chain lightning', after: ['furnaces', 'frost'], cost: { plate: 50, sprocket: 40, coil: 30 }, unlocks: 'arc', row: 2.75 },
+  { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', after: ['rapid', 'mortar'], cost: { ammo: 40, sprocket: 30 }, gives: { range: 2 }, row: 4.95 },
+  { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', after: ['mortar', 'flame'], cost: { sprocket: 10, chem: 40 }, unlocks: 'venom', row: 6.5 },
+  // Several assemblers side by side, and verdanite.
+  { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster', after: ['kits', 'rig'], cost: { sprocket: 40, cell: 20 }, gives: { flying: 1.5 }, row: 0 },
+  { id: 'alloy', name: 'Alloy', text: 'Assemblers can make alloy, from verdanite and plates', after: ['rig'], cost: { green: 30, sprocket: 40 }, teaches: ['alloy'], row: 1 },
+  { id: 'mend', name: 'Living shields', text: 'Pylons mend by themselves even while under attack', after: ['kits', 'arc'], cost: { coil: 40, cell: 20 }, gives: { mend: 6 }, row: 2 },
+  { id: 'belts2', name: 'Express belts', text: 'Belts carry 100% more', after: ['rig', 'arc'], cost: { sprocket: 50, coil: 40 }, gives: { belt: 2 }, row: 3 },
+  { id: 'circuit', name: 'Circuits', text: 'Assemblers can make circuits, from coils and plates', after: ['arc'], cost: { coil: 50, cell: 20 }, teaches: ['circuit'], row: 4 },
+  { id: 'drums', name: 'Drum magazines', text: 'Turrets hold 100% more shots', after: ['range'], cost: { ammo: 80, shell: 30 }, gives: { shots: 2 }, row: 5.9 },
+  { id: 'blast', name: 'Bigger blasts', text: 'Mortar shells hit a 40% wider area', after: ['range', 'venom'], cost: { shell: 40, chem: 40 }, gives: { blast: 1.4 }, row: 6.9 },
+  // Alloy and circuits.
+  { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { alloy: 60, circuit: 60 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
+  { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 40, alloy: 40 }, gives: { damage: 1.6 }, row: 4 },
+  { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 40, circuit: 40 }, unlocks: 'laser', row: 5 },
+  { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', after: ['circuit', 'drums'], cost: { cell: 40, circuit: 30 }, unlocks: 'beacon', row: 6 },
+  { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', after: ['blast'], cost: { shell: 60, chem: 80 }, gives: { toxic: 1.5 }, row: 7 },
+  // Frames and processors.
+  { id: 'network', name: 'Drone network', text: 'You can have 6 more drones', after: ['engines', 'fabricator'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
+  { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'fabricator'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
+  { id: 'plasma', name: 'Plasma furnaces', text: 'Every machine runs 100% faster', after: ['fabricator', 'laser'], cost: { frame: 30, processor: 30 }, gives: { craft: 2 }, row: 3.1 },
+  { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['fabricator', 'damage2', 'laser'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
 ];
-export const UPGRADES = BRANCHES.flatMap((b) => b.upgrades);
+const BY_ID = new Map(UPGRADES.map((u) => [u.id, u]));
+export const upgrade = (id: string) => BY_ID.get(id);
+/** How far right a technology is drawn, from 0. */
+export const stepOf = (u: Upgrade): number => (u.after.length ? 1 + Math.max(...u.after.map((id) => stepOf(BY_ID.get(id)!))) : 0);
+
+// ---- What the labs are working on ----
+
+export const asksFor = (u: Upgrade) => RESOURCES.filter((r) => u.cost[r]);
+/** Handed in so far. */
+export const given = (w: World, u: Upgrade, r: Res) => Math.min(u.cost[r] ?? 0, w.given[u.id]?.[r] ?? 0);
+/** How much of a technology has been handed in, 0 to 1. */
+export function shareOf(w: World, u: Upgrade): number {
+  if (w.research.includes(u.id)) return 1;
+  const all = asksFor(u);
+  return all.reduce((n, r) => n + given(w, u, r), 0) / all.reduce((n, r) => n + u.cost[r]!, 0);
+}
+export const current = (w: World): Upgrade | undefined => BY_ID.get(w.queue[0]);
+export type State = 'done' | 'now' | 'queued' | 'open' | 'later' | 'never';
+/** Some maps have no verdanite, so whatever needs it is out of reach there. */
+export const hasGreen = (w: World) => w.red.includes(2);
+const reachable = (w: World, u: Upgrade): boolean => hasGreen(w) || !(u.cost.green || u.after.some((id) => !w.research.includes(id) && !reachable(w, BY_ID.get(id)!)));
+export function stateOf(w: World, u: Upgrade): State {
+  if (w.research.includes(u.id)) return 'done';
+  const at = w.queue.indexOf(u.id);
+  return at === 0 ? 'now' : at > 0 ? 'queued' : !reachable(w, u) ? 'never' : u.after.every((id) => w.research.includes(id)) ? 'open' : 'later';
+}
+/** Everything that still has to be done for a technology, in order, itself included. */
+export function pathTo(w: World, id: string, path: string[] = []): string[] {
+  if (w.research.includes(id) || path.includes(id)) return path;
+  for (const a of BY_ID.get(id)!.after) pathTo(w, a, path);
+  path.push(id);
+  return path;
+}
+/** Puts a technology at the end of the list, after whatever it needs first. If it is on the list, it comes off, with all that depends on it.
+ * With `first`, it goes to the front instead. */
+export function choose(w: World, id: string, first = false) {
+  const u = BY_ID.get(id);
+  if (!u) return;
+  const state = stateOf(w, u);
+  if (state === 'done' || state === 'never') return;
+  if (first) { const path = pathTo(w, id); w.queue = [...path, ...w.queue.filter((q) => !path.includes(q))]; }
+  else if (w.queue.includes(id)) w.queue = w.queue.filter((q) => !pathTo(w, q).includes(id));
+  else w.queue.push(...pathTo(w, id).filter((p) => !w.queue.includes(p)));
+  askLabs(w);
+}
+/** A technology is finished, whether or not everything was handed in. */
+export function learn(w: World, u: Upgrade) {
+  w.research.push(u.id);
+  w.queue = w.queue.filter((q) => q !== u.id);
+  delete w.given[u.id];
+  askLabs(w);
+}
+/** Tells every lab what is still missing, not counting what is inside one already. */
+export function askLabs(w: World) {
+  const labs = w.buildings.filter((b) => BUILDINGS[b.type].lab && b.done), u = current(w);
+  if (!labs.length) return;
+  const asks: Partial<Amounts> = {};
+  if (u) for (const r of asksFor(u)) { const n = u.cost[r]! - given(w, u, r) - labs.reduce((k, b) => k + b.ore[r], 0); if (n > 0) asks[r] = n; }
+  for (const b of labs) b.asks = asks;
+}
 
 /** Early missions keep some buildings, belts and research for later. */
 export function allowed(w: World, what: BuildingType | 'belt'): boolean {
@@ -87,35 +152,24 @@ export function recipeOf(b: { type: BuildingType; holds: Res }): Recipe | undefi
   const makes = BUILDINGS[b.type].makes;
   return makes && RECIPES[makes.includes(b.holds) ? b.holds : makes[0]];
 }
-/** What a depot, lab or machine can be set to. Only the basic items are offered until something else is being made. */
+/** Whether an item can be had yet: some have to be researched, and not every map has verdanite. */
+export const known = (w: World, r: Res) => (r === 'green' ? hasGreen(w) : UPGRADES.every((u) => !u.teaches?.includes(r) || w.research.includes(u.id)));
+/** What a depot or machine can be set to. Only the basic items are offered until something else is being made. */
 export function options(w: World, type: BuildingType): Res[] {
-  const { makes, lab } = BUILDINGS[type];
-  if (makes) return makes.length > 1 ? makes : [];
-  if (type !== 'depot' && !lab) return [];
-  return w.buildings.some((b) => b.type === 'assembler' || !BASIC.includes(recipeOf(b)?.to ?? 'blue')) ? RESOURCES : BASIC;
+  const { makes } = BUILDINGS[type];
+  if (makes) return makes.length > 1 ? makes.filter((r) => known(w, r)) : [];
+  if (type !== 'depot') return [];
+  return w.buildings.some((b) => b.type === 'assembler' || b.type === 'rig' || !BASIC.includes(recipeOf(b)?.to ?? 'blue')) ? RESOURCES.filter((r) => known(w, r)) : BASIC;
 }
 
-const known = new WeakMap<string[], { count: number; bonus: Bonus }>();
+const sums = new WeakMap<string[], { count: number; bonus: Bonus }>();
 /** What all finished research adds up to. */
 export function bonus(w: World): Bonus {
-  const old = known.get(w.research);
+  const old = sums.get(w.research);
   if (old?.count === w.research.length) return old.bonus;
   const b: Bonus = Object.assign({}, BASE, ...UPGRADES.filter((u) => w.research.includes(u.id)).map((u) => u.gives));
-  known.set(w.research, { count: w.research.length, bonus: b });
+  sums.set(w.research, { count: w.research.length, bonus: b });
   return b;
-}
-
-export function tierOpen(w: World, tier: Tier): boolean {
-  const o = TIERS[tier].opens;
-  return !o || w.studied[o.res] >= o.count;
-}
-/** Why an upgrade cannot be bought now, or null if it can. */
-export function blocked(w: World, u: Upgrade): 'done' | 'tier' | 'earlier' | 'points' | null {
-  if (w.research.includes(u.id)) return 'done';
-  if (!tierOpen(w, u.tier)) return 'tier';
-  const line = BRANCHES.find((b) => b.upgrades.includes(u))!.upgrades, before = line[line.indexOf(u) - 1];
-  if (before && !w.research.includes(before.id)) return 'earlier';
-  return w.points < TIERS[u.tier].cost ? 'points' : null;
 }
 
 // ---- Figures that research changes. Crafting takes a whole number of ticks, so these are what really happens. ----
@@ -139,15 +193,18 @@ export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].
 export const reach = (w: World, b: { type: BuildingType; ups?: Upgrade3[]; spot?: SpotKind }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * ranked(b, 'range', RANKS.half)
   * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);
 
-export interface Rates { uses: { res: Res; perSecond: number }[]; makes: { res: Res | 'points'; perSecond: number } | null }
+/** How long a rig takes to dig up one ore. */
+export const digTicks = (w: World) => Math.max(1, Math.round((RIG.seconds * TICKS_PER_SECOND) / bonus(w).mining));
+
+export interface Rates { uses: { res: Res; perSecond: number }[]; makes: { res: Res; perSecond: number } | null }
 /** What a building uses and makes per second when it never has to wait. For planning. */
 export function rates(w: World, b: Building): Rates {
-  const { turret, lab } = BUILDINGS[b.type], recipe = recipeOf(b);
+  const { turret } = BUILDINGS[b.type], recipe = recipeOf(b);
   if (recipe) {
     const per = TICKS_PER_SECOND / craftTicks(w, b);
     return { uses: recipe.needs.map(([res, n]) => ({ res, perSecond: n * per })), makes: { res: recipe.to, perSecond: recipe.toCount * per } };
   }
-  if (lab) return { uses: [{ res: b.holds, perSecond: 1 / LAB.secondsPerItem }], makes: { res: 'points', perSecond: LAB.points[b.holds] / LAB.secondsPerItem } };
+  if (b.type === 'rig') return { uses: [], makes: { res: b.holds, perSecond: TICKS_PER_SECOND / digTicks(w) } };
   if (turret) return { uses: [{ res: turret.kind === 'gun' && b.ammo && !b.good ? 'blue' : turret.feeds[0], perSecond: TICKS_PER_SECOND / shotTicks(w, b) / turret.shotsPerOre }], makes: null };
   return { uses: [], makes: null };
 }

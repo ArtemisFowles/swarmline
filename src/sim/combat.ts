@@ -581,11 +581,12 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
       }
       break;
     }
+    case 'rail':
     case 'laser': {
       const d = far(target) || 1, dx = (target.x - c.x) / d, dy = (target.y - c.y) / d;
       for (const e of around(w, c, range)) {
         const along = (e.x - c.x) * dx + (e.y - c.y) * dy, off = Math.abs((e.x - c.x) * dy - (e.y - c.y) * dx);
-        if (along > 0 && off <= EFFECTS.laser.width + size(e) * 0.2) harm(w, e, damage, ev, true, by);
+        if (along > 0 && off <= EFFECTS[t.kind as 'laser' | 'rail'].width + size(e) * 0.2) harm(w, e, damage, ev, true, by);
       }
       shot.x = c.x + dx * range;
       shot.y = c.y + dy * range;

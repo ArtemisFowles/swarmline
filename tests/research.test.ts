@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, DRONE_REPAIR, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
-import { BRANCHES, LAB, TIERS, UPGRADES, beltRate, blocked, bonus, maxShots, rates, unlocked } from '../src/sim/research';
+import { BUILDINGS, DRONE_REPAIR, RECIPES, RESOURCES, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
+import { UPGRADES, asksFor, beltRate, bonus, known, maxShots, pathTo, rates, stateOf, stepOf, unlocked, upgrade } from '../src/sim/research';
 import { command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
@@ -27,58 +27,128 @@ function lay(w: World, ...points: [number, number][]) {
   command(w, { type: 'lay-belt', belts: t.belts() });
 }
 
+const pick = (w: World, id: string, first?: boolean) => command(w, { type: 'research', id, first });
+/** What can be made or dug up once these are done. */
+const canMake = (done: string[]) => {
+  const w = createWorld(1);
+  w.research = done;
+  const have = new Set<Res>(['blue', 'red', 'green']);
+  for (let k = 0; k < 8; k++) for (const [type, d] of Object.entries(BUILDINGS)) if (d.makes && unlocked(w, type as BuildingType)) {
+    for (const r of d.makes) if (known(w, r) && RECIPES[r]!.needs.every(([n]) => have.has(n))) have.add(r);
+  }
+  return have;
+};
+
+describe('the research tree', () => {
+  it('is a tree: known names, nothing before itself, no two on one spot, and lines that only skip what they must', () => {
+    expect(new Set(UPGRADES.map((u) => u.id)).size).toBe(UPGRADES.length);
+    for (const u of UPGRADES) for (const id of u.after) expect(upgrade(id), `${u.id} after ${id}`).toBeDefined();
+    const spots = UPGRADES.map((u) => [stepOf(u), u.row]);
+    spots.forEach(([c, r], i) => spots.slice(i + 1).forEach(([c2, r2]) => expect(c !== c2 || Math.abs(r - r2) >= 0.95, `${c} ${r} ${r2}`).toBe(true)));
+    // Nobody has to look for a line that says nothing new.
+    for (const u of UPGRADES) for (const id of u.after) expect(u.after.some((o) => o !== id && pathTo(createWorld(1), o).includes(id)), `${u.id} after ${id}`).toBe(false);
+  });
+  it('never draws a line behind something it does not lead to', () => {
+    for (const u of UPGRADES) for (const id of u.after) {
+      const from = upgrade(id)!;
+      for (const o of UPGRADES) if (stepOf(o) > stepOf(from) && stepOf(o) < stepOf(u)) expect(Math.abs(o.row - from.row), `${id} to ${u.id} behind ${o.id}`).toBeGreaterThan(0.47);
+    }
+  });
+  it('brings branches together on the way up', () => {
+    for (const u of UPGRADES.filter((o) => stepOf(o) >= 5)) expect(u.after.length, u.id).toBeGreaterThan(1);
+  });
+  it('only asks for what can be made by then, and for better things the further it goes', () => {
+    for (const u of UPGRADES) {
+      const have = canMake(pathTo(createWorld(1), u.id).slice(0, -1));
+      for (const r of asksFor(u)) expect(have.has(r), `${u.id} needs ${r}`).toBe(true);
+      if (stepOf(u)) expect(u.cost.blue ?? u.cost.red, u.id).toBeUndefined();
+      if (stepOf(u) === 5) expect(asksFor(u), u.id).toEqual(['frame', 'processor']);
+    }
+  });
+  it('unlocks every item and building that is held back', () => {
+    const all = canMake(UPGRADES.map((u) => u.id));
+    expect(RESOURCES.filter((r) => !all.has(r))).toEqual([]);
+  });
+});
+
 describe('labs', () => {
-  it('eat what a belt brings, but only the item they are set to', () => {
+  const set = (id: string, stock: Partial<Amounts>) => { const w = empty(), l = add(w, 'lab', 40, 31); getCore(w).ore = amounts(stock); pick(w, id); return { w, l }; };
+  it('do nothing until something is chosen', () => {
     const w = empty(), l = add(w, 'lab', 40, 31);
-    getCore(w).ore = amounts({ blue: 60, red: 20, plate: 20 });
+    getCore(w).ore.blue = 100;
     lay(w, [33, 32], [40, 32]);
-    getCore(w).ore.blue = 60;
+    const had = getCore(w).ore.blue;
+    run(w, 20);
+    expect([getCore(w).ore.blue, l.ore.blue]).toEqual([had, 0]);
+  });
+  it('take exactly what a technology asks for from a mixed store, and finish it', () => {
+    const { w } = set('drills', { blue: 100, red: 20, plate: 50, screw: 50 });
+    lay(w, [33, 32], [40, 32]);
+    getCore(w).ore.blue = 100;
+    pick(w, 'holds');
+    run(w, 130);
+    expect(w.research).toEqual(['drills', 'holds']);
+    expect(w.studied).toEqual(amounts({ blue: 40, plate: 20, screw: 20 }));
+    // Whatever came too many goes back.
+    const left = getCore(w).ore, onBelt = (r: Res) => w.belts.reduce((n, b) => n + b.items.filter((i) => i.res === r).length, 0);
+    for (const [r, n] of [['blue', 60], ['red', 20], ['plate', 30], ['screw', 30]] as const) expect(left[r] + onBelt(r), r).toBe(n);
+  });
+  it('can be fed by drones, and by several labs at once without taking too much', () => {
+    const { w } = set('drills', { blue: 100 });
+    add(w, 'lab', 40, 35); add(w, 'lab', 36, 36);
+    command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'building', id: w.buildings[1].id } });
+    command(w, { type: 'order', drones: [w.drones[1].id], target: { kind: 'building', id: w.buildings[2].id } });
     run(w, 90);
-    expect(w.studied).toEqual(amounts({ blue: 60 }));
-    expect(w.points).toBe(60);
-    command(w, { type: 'assign-depot', id: l.id, holds: 'plate' });
-    run(w, 40);
-    expect(w.studied).toEqual(amounts({ blue: 60, plate: 20 }));
-    expect(w.points).toBe(60 + 20 * LAB.points.plate);
-    expect(getCore(w).ore.red).toBe(20);
+    expect(w.research).toEqual(['drills']);
+    expect(getCore(w).ore.blue + w.drones.reduce((n, d) => n + d.cargo, 0) + w.buildings.slice(1).reduce((n, b) => n + b.ore.blue, 0)).toBe(60);
   });
-  it('do not jam the belt when switched while it is full', () => {
-    const w = empty(), l = add(w, 'lab', 45, 31);
-    getCore(w).ore = amounts({ blue: 140, plate: 30 });
-    lay(w, [33, 32], [45, 32]);
+  it('keep what was handed in when something else goes first', () => {
+    const { w, l } = set('drills', { blue: 100 });
+    l.ore.blue = 10;
+    run(w, 12);
+    expect(w.given.drills).toEqual({ blue: 10 });
+    pick(w, 'belts1', true);
+    expect(w.queue).toEqual(['belts1', 'drills']);
+    l.ore.blue = 5;
+    run(w, 7);
+    expect(w.given).toEqual({ drills: { blue: 10 }, belts1: { blue: 5 } });
+  });
+  it('do not jam a belt when they switch while it is full', () => {
+    const { w } = set('drills', { blue: 145, plate: 30, ammo: 30 });
+    lay(w, [33, 32], [40, 32]);
     run(w, 25);
-    command(w, { type: 'assign-depot', id: l.id, holds: 'plate' });
-    run(w, 100);
-    expect(w.studied.plate).toBe(30);
+    w.research.push('magazines');
+    pick(w, 'rapid', true);
+    run(w, 90);
+    expect(w.research).toContain('rapid');
   });
-  it('can be fed by a drone', () => {
-    const w = empty(), l = add(w, 'lab', 38, 31);
-    command(w, { type: 'order', drones: [w.drones[0].id], target: { kind: 'building', id: l.id } });
-    run(w, 60);
-    expect(w.points).toBeGreaterThan(25);
+});
+
+describe('the list of what comes next', () => {
+  it('takes everything needed first along, and drops what depends on something taken off', () => {
+    const w = empty();
+    pick(w, 'arc');
+    expect(w.queue).toEqual(['belts1', 'furnaces', 'shield', 'frost', 'arc']);
+    pick(w, 'rapid');
+    pick(w, 'shield');
+    expect(w.queue).toEqual(['belts1', 'furnaces', 'magazines', 'rapid']);
+    pick(w, 'rapid', true);
+    expect(w.queue).toEqual(['magazines', 'rapid', 'belts1', 'furnaces']);
+    expect(stateOf(w, upgrade('magazines')!)).toBe('now');
+  });
+  it('refuses what is done, and what needs verdanite where there is none', () => {
+    const w = empty();
+    w.research = ['drills'];
+    pick(w, 'drills'); pick(w, 'rail');
+    expect(w.queue).toEqual([]);
+    expect(stateOf(w, upgrade('rail')!)).toBe('never');
   });
 });
 
 describe('upgrades', () => {
-  const buy = (w: World, id: string) => command(w, { type: 'research', id });
-  it('cost points, go in order, and open by tier', () => {
+  it('every one changes something', () => {
     const w = empty();
-    expect(buy(w, 'drills')).toEqual([]);
-    w.points = 1000;
-    buy(w, 'holds');
-    expect(w.research).toEqual([]);
-    buy(w, 'drills'); buy(w, 'drills');
-    expect([w.research, w.points]).toEqual([['drills'], 1000 - TIERS[1].cost]);
-    expect(blocked(w, UPGRADES.find((u) => u.id === 'holds')!)).toBe('tier');
-    w.studied.plate = 20;
-    buy(w, 'rapid'); // its first step is missing
-    buy(w, 'holds');
-    expect(w.research).toEqual(['drills', 'holds']);
-  });
-  it('every one changes something, and names are unique', () => {
-    expect(new Set(UPGRADES.map((u) => u.id)).size).toBe(BRANCHES.length * 3);
-    const w = empty();
-    for (const u of UPGRADES) { const now = () => JSON.stringify([bonus(w), u.unlocks && unlocked(w, u.unlocks)]), old = now(); w.research.push(u.id); expect(now(), u.id).not.toBe(old); }
+    for (const u of UPGRADES) { const now = () => JSON.stringify([bonus(w), u.unlocks && unlocked(w, u.unlocks), u.teaches?.map((r) => known(w, r))]), old = now(); w.research.push(u.id); expect(now(), u.id).not.toBe(old); }
   });
   it('take effect in the game', () => {
     const test = (research: string[], f: (w: World) => number) => { const w = empty(); w.research = research; return f(w); };
@@ -178,5 +248,18 @@ it('a version 5 save gets research and repairs', () => {
   Object.assign(old, { version: 5, objective: 11 });
   const m = migrate(old)!;
   run(m, 2);
-  expect(m).toMatchObject({ version: WORLD_VERSION, points: 0, research: [], autoRepair: true, objective: 13 });
+  expect(m).toMatchObject({ version: WORLD_VERSION, queue: [], given: {}, research: [], autoRepair: true, objective: 13 });
+});
+
+it('a version 8 save swaps its points for the new tree, and gets verdanite', () => {
+  const old: any = JSON.parse(JSON.stringify(createWorld(4))), five = ['green', 'alloy', 'circuit', 'frame', 'processor'];
+  old.red.forEach((r: number, i: number) => { if (r === 2) old.red[i] = old.ore[i] = old.oreMax[i] = 0; });
+  for (const o of [old.mined, old.studied, old.tally, old.buildings[0].ore, old.buildings[0].delivered]) for (const r of five) delete o[r];
+  delete old.queue; delete old.given;
+  Object.assign(old, { version: 8, points: 90, research: ['damage1', 'laser'] });
+  const m = migrate(old)!;
+  run(m, 2);
+  expect(m).toMatchObject({ version: WORLD_VERSION, queue: [], given: {}, research: ['damage1', 'laser'] });
+  expect('points' in m).toBe(false);
+  expect([m.red.filter((r) => r === 2).length, getCore(m).ore.frame]).toEqual([42, 0]);
 });

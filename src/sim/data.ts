@@ -4,20 +4,23 @@ export const TICKS_PER_SECOND = 20;
 export const MAP_SIZE = 64;
 
 /**
- * In the game, blue ore is called cyrium and red ore emberite.
+ * In the game, blue ore is called cyrium, red ore emberite and green ore verdanite.
  * Blue ore is common and pays for everything. Red ore is rare and goes into higher-level buildings.
+ * Green ore lies far from the Core and goes into alloy, which everything advanced is built from.
  * Everything else is made by machines. See RECIPES.
  */
-export type Res = 'blue' | 'red' | 'plate' | 'ammo' | 'screw' | 'flux' | 'sprocket' | 'coil' | 'shell' | 'chem' | 'cell';
-export const RESOURCES: Res[] = ['blue', 'red', 'plate', 'ammo', 'screw', 'flux', 'sprocket', 'coil', 'shell', 'chem', 'cell'];
+export type Res = 'blue' | 'red' | 'green' | 'plate' | 'ammo' | 'screw' | 'flux' | 'sprocket' | 'coil' | 'shell' | 'chem' | 'cell' | 'alloy' | 'circuit' | 'frame' | 'processor';
+export const RESOURCES: Res[] = ['blue', 'red', 'green', 'plate', 'ammo', 'screw', 'flux', 'sprocket', 'coil', 'shell', 'chem', 'cell', 'alloy', 'circuit', 'frame', 'processor'];
+/** What comes out of the ground. `red` in the world holds the place in this list of the ore on each tile. */
+export const ORES: Res[] = ['blue', 'red', 'green'];
 /** Shown from the start. The others appear once there is a use for them. */
 export const BASIC: Res[] = ['blue', 'red', 'plate', 'ammo'];
 /** What to call a number of something. */
 export const NOUN: Record<Res, string> = {
-  blue: 'cyrium', red: 'emberite', plate: 'plates', ammo: 'ammo', screw: 'screws', flux: 'flux', sprocket: 'sprockets', coil: 'coils', shell: 'shells', chem: 'chemicals', cell: 'power cells',
+  blue: 'cyrium', red: 'emberite', green: 'verdanite', plate: 'plates', ammo: 'ammo', screw: 'screws', flux: 'flux', sprocket: 'sprockets', coil: 'coils', shell: 'shells', chem: 'chemicals', cell: 'power cells', alloy: 'alloy', circuit: 'circuits', frame: 'frames', processor: 'processors',
 };
 export const RES_NAMES: Record<Res, string> = {
-  blue: 'Cyrium', red: 'Emberite', plate: 'Plate', ammo: 'Ammo', screw: 'Screw', flux: 'Flux', sprocket: 'Sprocket', coil: 'Coil', shell: 'Shell', chem: 'Chemical', cell: 'Power cell',
+  blue: 'Cyrium', red: 'Emberite', green: 'Verdanite', plate: 'Plate', ammo: 'Ammo', screw: 'Screw', flux: 'Flux', sprocket: 'Sprocket', coil: 'Coil', shell: 'Shell', chem: 'Chemical', cell: 'Power cell', alloy: 'Alloy', circuit: 'Circuit', frame: 'Frame', processor: 'Processor',
 };
 export type Amounts = Record<Res, number>;
 const each = (n: number) => Object.fromEntries(RESOURCES.map((r) => [r, n])) as Amounts;
@@ -33,7 +36,7 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | SpecialTurret
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | 'fabricator' | 'rig' | SpecialTurret
   /** Only in the story. */
   | 'workshop' | PartType | 'station' | 'crystal'
   /** Only in the tower defense basin: a wall that fills one square. */
@@ -41,7 +44,7 @@ export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylo
 /** One-off machines, put together in a workshop and then carried into place. */
 export type PartType = 'drill' | 'resonator' | 'mast' | 'lens' | 'heart';
 /** Turrets that have to be researched. */
-export type SpecialTurret = 'mortar' | 'flame' | 'venom' | 'frost' | 'arc' | 'laser' | 'beacon';
+export type SpecialTurret = 'mortar' | 'flame' | 'venom' | 'frost' | 'arc' | 'laser' | 'beacon' | 'rail';
 
 export interface TurretDef {
   /** What it does when it fires. See stepTurret. */
@@ -72,6 +75,11 @@ export const RECIPES: Partial<Record<Res, Recipe>> = {
   shell: { needs: [['plate', 1], ['sprocket', 1]], to: 'shell', toCount: 2, seconds: 2 },
   chem: { needs: [['flux', 1], ['blue', 1]], to: 'chem', toCount: 3, seconds: 2 },
   cell: { needs: [['coil', 1], ['sprocket', 1]], to: 'cell', toCount: 2, seconds: 2 },
+  // The advanced ones have to be researched. They take longer, so it pays to run several machines side by side.
+  alloy: { needs: [['green', 1], ['plate', 2]], to: 'alloy', toCount: 1, seconds: 4 },
+  circuit: { needs: [['coil', 2], ['plate', 1]], to: 'circuit', toCount: 1, seconds: 4 },
+  frame: { needs: [['alloy', 2], ['sprocket', 2], ['screw', 4]], to: 'frame', toCount: 1, seconds: 8 },
+  processor: { needs: [['circuit', 2], ['cell', 1], ['chem', 2]], to: 'processor', toCount: 1, seconds: 8 },
 };
 
 export interface BuildingDef {
@@ -89,7 +97,7 @@ export interface BuildingDef {
   turret?: TurretDef;
   /** A machine: what it can be set to make. The first is what it starts with. */
   makes?: Res[];
-  /** Eats items for research points. */
+  /** Collects the items that the current research asks for. */
   lab?: boolean;
   /** A story machine. It breaks down instead of being destroyed, and runs again once it is half repaired. */
   device?: boolean;
@@ -135,9 +143,13 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   factory: { name: 'Ammo factory', w: 3, h: 2, cost: amounts({ blue: 50, red: 20 }), storage: BUFFER, droneCap: 0, hp: 240, buildable: true,
     blurb: 'Turns a plate into 2 ammo. Ammo hits twice as hard as raw ore.', makes: ['ammo'] },
   lab: { name: 'Research lab', w: 2, h: 2, cost: amounts({ blue: 40, red: 5 }), storage: BUFFER, droneCap: 0, hp: 200, buildable: true,
-    blurb: 'Eats items and turns them into research points. Choose what to feed it.', lab: true },
+    blurb: 'Collects the items your research needs. More labs work faster.', lab: true },
   assembler: { name: 'Assembler', w: 3, h: 3, cost: amounts({ blue: 50, plate: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
-    blurb: 'Combines two items into a better one. Bring both in on one belt or two.', makes: ['sprocket', 'coil', 'shell', 'chem', 'cell'] },
+    blurb: 'Combines two items into a better one. Bring both in on one belt or two.', makes: ['sprocket', 'coil', 'shell', 'chem', 'cell', 'alloy', 'circuit'] },
+  fabricator: { name: 'Fabricator', w: 4, h: 3, cost: amounts({ blue: 80, alloy: 10, circuit: 10 }), storage: BUFFER, droneCap: 0, hp: 360, buildable: true,
+    blurb: 'Builds frames and processors out of three items each. Slow, so build several.', makes: ['frame', 'processor'] },
+  rig: { name: 'Mining rig', w: 3, h: 3, cost: amounts({ blue: 60, plate: 20, sprocket: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
+    blurb: 'Stands on ore and digs up everything under and right beside it. Lead a belt out of it.' },
   mortar: { name: 'Mortar', w: 2, h: 2, cost: amounts({ blue: 50, plate: 15 }), storage: NONE, droneCap: 0, hp: 240, buildable: true,
     blurb: 'Lobs shells that hurt everything where they land. Cannot hit anything close.',
     turret: { kind: 'mortar', feeds: ['shell'], range: 14, damage: 20, shotsPerSecond: 0.5, shotsPerOre: 2, maxShots: 12 } },
@@ -159,6 +171,9 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   beacon: { name: 'Marking beacon', w: 1, h: 1, cost: amounts({ blue: 40, red: 10, plate: 10 }), storage: NONE, droneCap: 0, hp: 160, buildable: true,
     blurb: 'Marks everything around it. Marked creatures take 50% more damage from everything.',
     turret: { kind: 'beacon', feeds: ['cell'], range: 8, damage: 0, shotsPerSecond: 0.5, shotsPerOre: 10, maxShots: 20 } },
+  rail: { name: 'Railgun', w: 2, h: 2, cost: amounts({ blue: 80, alloy: 20, frame: 5, processor: 5 }), storage: NONE, droneCap: 0, hp: 320, buildable: true,
+    blurb: 'Fires a slug of alloy through everything in a very long line. Nothing hits harder.',
+    turret: { kind: 'rail', feeds: ['alloy'], range: 17, damage: 150, shotsPerSecond: 0.5, shotsPerOre: 4, maxShots: 20 } },
   workshop: { name: 'Workshop', w: 3, h: 3, cost: amounts({ blue: 60, plate: 10 }), storage: BUFFER, droneCap: 0, hp: 400, buildable: true,
     blurb: 'Puts together the special part for this mission. Bring the items by belt, or send drones to it.' },
   drill: { name: 'Drill', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'Cuts through bedrock, very loudly.' },
@@ -192,6 +207,7 @@ export const EFFECTS = {
   arc: { jumps: 5, reach: 3, keeps: 0.85, chilled: 2 },
   mark: { seconds: 3, damage: 1.5 },
   laser: { width: 0.45 },
+  rail: { width: 0.6 },
   /** Fire on a poisoned creature uses up the poison in one blast. */
   toxicBlast: { damage: 20, reach: 1.5 },
 };
@@ -207,6 +223,9 @@ export const SUPPLY_RADIUS = 8;
 
 /** Automatic loading: drones top up any turret below this share, and leave mining for ones below the second. */
 export const AUTO_LOAD = { topUpBelow: 0.8, borrowMinersBelow: 0.6, maxShareOfDrones: 0.5 };
+
+/** A mining rig reaches this many tiles past its edges, and digs one ore in this many seconds. */
+export const RIG = { reach: 1, seconds: 1 };
 
 export const BELT = {
   speed: 2, // tiles per second
@@ -303,7 +322,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, smelter: 6, factory: 6, assembler: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
+  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, rail: 0, smelter: 6, factory: 6, assembler: 6, fabricator: 6, rig: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,
@@ -390,7 +409,7 @@ export const FOES: Partial<Record<EnemyType, { weak?: HarmKind; resists?: HarmKi
   bloater: { weak: 'flame', resists: 'venom' },
   brood: { weak: 'venom', resists: 'laser' },
 };
-export const HARM_NAMES: Record<HarmKind, string> = { gun: 'bullets', mortar: 'shells', flame: 'fire', venom: 'poison', frost: 'cold', arc: 'lightning', laser: 'lasers', beacon: 'marks' };
+export const HARM_NAMES: Record<HarmKind, string> = { gun: 'bullets', mortar: 'shells', flame: 'fire', venom: 'poison', frost: 'cold', arc: 'lightning', laser: 'lasers', rail: 'slugs', beacon: 'marks' };
 
 /** Cryo turrets in tower defense: seconds between pulses, how long each slows, and how long a creature then cannot be slowed again, so that a row of them never stops a lane for good. */
 export const COLD = { every: 6, seconds: 4, rest: 2 };

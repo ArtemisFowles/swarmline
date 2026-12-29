@@ -15,15 +15,15 @@ const FILES = import.meta.glob<string>('../../assets/sound/*.{mp3,ogg,wav,m4a}',
 
 /** How loud each sound is, and how many seconds must pass before the same one starts again. */
 const MIX: Partial<Record<SoundName, [loud: number, gap: number]>> = {
-  gun: [0.42, 0.05], heavy: [0.55, 0.08], hit: [0.2, 0.05], mortar: [0.6, 0.1], shell: [0.6, 0.12], flame: [0.4, 0.14], venom: [0.45, 0.12], frost: [0.4, 0.4], ping: [0.35, 0.8], arc: [0.42, 0.1], laser: [0.35, 0.12],
+  rail: [0.7, 0.1], gun: [0.42, 0.05], heavy: [0.55, 0.08], hit: [0.2, 0.05], mortar: [0.6, 0.1], shell: [0.6, 0.12], flame: [0.4, 0.14], venom: [0.45, 0.12], frost: [0.4, 0.4], ping: [0.35, 0.8], arc: [0.42, 0.1], laser: [0.35, 0.12],
   bite: [0.42, 0.09], shield: [0.5, 0.13], splat: [0.2, 0.09], spit: [0.35, 0.15], snap: [0.5, 0.3], destroyed: [0.85, 0.15], broken: [0.7, 0.5],
   warn: [0.6, 3], wave: [0.6, 2], drone: [0.55, 0.4], built: [0.5, 0.25], goal: [0.6, 0.5], won: [0.8, 1], lost: [0.9, 1], click: [0.8, 0.04], powerOff: [0.5, 0.1], powerOn: [0.5, 0.1],
 };
-const KIND: Record<string, SoundName> = { gun: 'gun', mortar: 'mortar', flame: 'flame', venom: 'venom', frost: 'frost', beacon: 'ping', arc: 'arc', laser: 'laser' };
+const KIND: Record<string, SoundName> = { gun: 'gun', mortar: 'mortar', flame: 'flame', venom: 'venom', frost: 'frost', beacon: 'ping', arc: 'arc', laser: 'laser', rail: 'rail' };
 /** The sound of a building at work, and how loud it is next to the others. */
 export const WORK: Partial<Record<BuildingType, [SoundName, number]>> = {
   smelter: ['smeltLoop', 0.34], factory: ['pressLoop', 0.3], assembler: ['assembleLoop', 0.3], workshop: ['workshopLoop', 0.45], core: ['coreLoop', 0.22], lab: ['labLoop', 0.3],
-  drill: ['drillLoop', 0.6], resonator: ['humLoop', 0.6], mast: ['mastLoop', 0.28], lens: ['lensLoop', 0.28], heart: ['heartLoop', 0.4],
+  fabricator: ['fabLoop', 0.32], rig: ['rigLoop', 0.32], drill: ['drillLoop', 0.6], resonator: ['humLoop', 0.6], mast: ['mastLoop', 0.28], lens: ['lensLoop', 0.28], heart: ['heartLoop', 0.4],
 };
 const RAPID: SoundName[] = ['gun', 'heavy', 'hit', 'laser'];
 const LOOPS: SoundName[] = ['droneLoop', ...Object.values(WORK).map(([n]) => n)];

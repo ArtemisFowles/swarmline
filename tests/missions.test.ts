@@ -3,7 +3,7 @@ import { loadProgress, onClock, record, starsOf, weekSeed } from '../src/progres
 import { PARTS } from '../src/sim/data';
 import { MISSIONS, missionOf, startMission } from '../src/sim/missions';
 import { ORDER, goalsOf } from '../src/sim/objectives';
-import { tierOpen, unlocked } from '../src/sim/research';
+import { UPGRADES, stateOf, unlocked } from '../src/sim/research';
 import { canPlace, command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, type World } from '../src/sim/world';
 import { playMission } from './robot';
@@ -14,7 +14,7 @@ const calm = (w: World) => { w.nextWave = 1e9; return w; };
 
 describe('story missions', () => {
   // Minutes the robot may take. A person reading along will need a little longer.
-  const span = { touchdown: [6, 12], seam: [9, 15], fire: [8, 18], trail: [11, 20], quiet: [12, 24], landing: [18, 33] };
+  const span = { touchdown: [6, 12], seam: [9, 15], fire: [8, 18], trail: [11, 20], quiet: [12, 24], landing: [18, 38] };
   for (const m of MISSIONS) {
     it(`${m.name}: can be won, in about the planned time`, () => {
       // The robot plays the last missions on a knife's edge, where a tick more or less decides it. Winnable means that one of a few tries wins.
@@ -86,10 +86,24 @@ describe('story missions', () => {
     run(w, 10);
     expect(w.mission!.ran).toBeGreaterThan(195);
   });
-  it('all start with no upgrades or points, and only the first tier of research open', () => {
+  it('all start with the same tree, with nothing done and the first column open', () => {
     for (const w of [...MISSIONS.map((m) => startMission(m.id)), createWorld(1), createWorld(1, 'weekly')]) {
-      expect([w.points, w.research, tierOpen(w, 1), tierOpen(w, 2), tierOpen(w, 3)]).toEqual([0, [], true, false, false]);
+      expect([w.queue, w.research]).toEqual([[], []]);
+      expect(UPGRADES.filter((u) => stateOf(w, u) === 'open').map((u) => u.id)).toEqual(['drills', 'belts1', 'shield', 'magazines', 'damage1']);
     }
+  });
+  it('have verdanite for the whole tree in the last one, and in every other game', () => {
+    const shut = (w: World) => UPGRADES.filter((u) => stateOf(w, u) === 'never').length;
+    expect([shut(startMission('landing')), shut(createWorld(1)), shut(createWorld(1, 'endless'))]).toEqual([0, 0, 0]);
+    expect(shut(startMission('trail'))).toBeGreaterThan(3);
+  });
+  it('give a finished technology for each survey station', () => {
+    const w = calm(startMission('trail'));
+    add(w, 'lab', 34, 50);
+    command(w, { type: 'research', id: 'rapid' });
+    add(w, 'depot', 12, 28); add(w, 'turret', 12, 25);
+    run(w, 1);
+    expect([w.research, w.queue]).toEqual([['magazines'], ['rapid']]);
   });
   it('open up buildings step by step', () => {
     expect(unlocked(startMission('touchdown'), 'smelter')).toBe(false);

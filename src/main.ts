@@ -1,6 +1,6 @@
 import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
-import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType, type SpecialTurret } from './sim/data';
+import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
 import { UPGRADES } from './sim/research';
 import { goalsOf } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
@@ -110,7 +110,7 @@ const toggleLabels = () => { hud.showLabels = !hud.showLabels; keepShown(); };
 /** The game waits while the research or swarm screen is open. */
 let before = 1;
 const show = (draw: () => void) => { before = speed; setSpeed(0); draw(); };
-const drawTree = () => hud.research(world, (id) => { send({ type: 'research', id }); drawTree(); });
+const drawTree = () => hud.research(world, (id, first) => { send({ type: 'research', id, first }); drawTree(); });
 const drawShop = () => hud.shop(world, (good) => { send({ type: 'buy', good }); drawShop(); }, (relic) => { send({ type: 'relic', relic }); drawShop(); });
 const drawSwarm = () => hud.swarm(world, (enemy, on) => { send({ type: 'use-enemy', enemy, on }); drawSwarm(); }, (enemy) => {
   // Close the screen, and make sure the game runs, so they can be watched.
@@ -151,8 +151,8 @@ function onKey(k: string) {
   if (k === '9') input.startPlacing('lab');
   if (k === '0') input.startPlacing('assembler');
   if (k === 'z') {
-    const have = UPGRADES.flatMap((u) => (u.unlocks && world.research.includes(u.id) ? [u.unlocks] : []));
-    if (have.length) input.startPlacing(have[(have.indexOf(input.ghost?.type as SpecialTurret) + 1) % have.length]);
+    const have = UPGRADES.flatMap((u) => (u.unlocks && BUILDINGS[u.unlocks].turret && world.research.includes(u.id) ? [u.unlocks] : []));
+    if (have.length) input.startPlacing(have[(have.indexOf(input.ghost?.type as BuildingType) + 1) % have.length]);
     else hud.toast('Research unlocks special turrets');
   }
   if (k === 't') show(drawTree);

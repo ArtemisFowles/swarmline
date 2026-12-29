@@ -9,7 +9,7 @@ import { Kit, glossy, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, va
 
 /** How far a turret rises to let a belt pass underneath. */
 export const LIFT = 0.66;
-export const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', screw: '#9fb2c4', flux: '#ff5ac0', sprocket: '#c9a16a', coil: '#d58cff', shell: '#ff6b4a', chem: '#4fd67a', cell: '#5ff0d8', shield: '#7fe9ff', bad: '#ff3f55' };
+export const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', screw: '#9fb2c4', flux: '#ff5ac0', sprocket: '#c9a16a', coil: '#d58cff', shell: '#ff6b4a', chem: '#4fd67a', cell: '#5ff0d8', green: '#14d873', alloy: '#9fe0c4', circuit: '#f2ee7a', frame: '#e08a4a', processor: '#a9a0ff', shield: '#7fe9ff', bad: '#ff3f55' };
 export const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
 export const M = {
@@ -24,6 +24,11 @@ export const M = {
   shell: mat(C.shell, { roughness: 0.4, emissive: '#7a1e08', emissiveIntensity: 0.4 }),
   chem: mat(C.chem, { roughness: 0.3, emissive: '#0c5a26', emissiveIntensity: 0.6 }),
   cell: mat(C.cell, { roughness: 0.3, emissive: '#0c6a60', emissiveIntensity: 0.8 }),
+  green: mat(C.green, { roughness: 0.3, emissive: '#04592e', emissiveIntensity: 0.7 }),
+  alloy: mat(C.alloy, { roughness: 0.25, metalness: 0.5, emissive: '#0d4a34', emissiveIntensity: 0.3 }),
+  circuit: mat(C.circuit, { roughness: 0.4, emissive: '#5a5608', emissiveIntensity: 0.5 }),
+  frame: mat(C.frame, { roughness: 0.35, metalness: 0.4 }),
+  processor: mat(C.processor, { roughness: 0.3, emissive: '#3a2fa8', emissiveIntensity: 0.7 }),
   glow: new THREE.MeshBasicMaterial({ color: '#ffa640' }),
   study: new THREE.MeshBasicMaterial({ color: '#c99aff' }),
   bug: glossy(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), true),
@@ -317,12 +322,76 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const s of [-1, 1]) k.add(pipe(0.03, [s * 0.3, 0.12, -0.2], [s * 0.34, 0.16, -0.5], [s * 0.2, 0.08, -0.86]), 'steel').add(tube(0.09, 0.09, 0.4, 10), 'teal', s * 0.24, -0.24, 0.84).add(tube(0.1, 0.1, 0.05, 10), 'slate', s * 0.24, 0.16, 0.84);
     k.add(barrel(0.17, 0.25, 0.22), 'white', 0, 0, -1.08).light(cyl(0.12, 0.12, 0.01, 14).rotateX(PI / 2), 'teal', 0, 0, -1.305);
   }),
+  /** Two long rails with coils round them, and the slug's glow in between. */
+  rail: () => turret(2, 'green', 0.95, (k) => {
+    k.add(block(0.9, 0.6, 0.95, 0.18, 0.13, 0.04), 'white', 0, -0.32, 0.4).add(block(0.5, 0.1, 0.6, 0.1, 0.04), 'green', 0, 0.26, 0.42).light(box(0.2, 0.03, 0.34), 'green', 0, 0.36, 0.42);
+    for (const s of [-1, 1]) {
+      k.add(block(0.13, 0.24, 2.0, 0.04, 0.04), 'slate', s * 0.17, -0.12, -0.72).add(box(0.03, 0.05, 1.9), 'steel', s * 0.09, 0, -0.72, [0, 0, 0], false).light(box(0.02, 0.05, 1.5), 'green', s * 0.245, 0, -0.75);
+      k.add(block(0.2, 0.62, 0.62, 0.06, 0.05), 'slate', s * 0.52, -0.38, 0.35).add(box(0.21, 0.08, 0.3), 'amber', s * 0.52, 0.22, 0.35, [0, 0, 0], false);
+      k.add(tube(0.1, 0.1, 0.34, 10), 'green', s * 0.28, -0.2, 0.98).add(tube(0.11, 0.11, 0.05, 10), 'slate', s * 0.28, 0.14, 0.98);
+      k.add(pipe(0.03, [s * 0.3, 0.2, 0.1], [s * 0.36, 0.26, -0.2], [s * 0.24, 0.14, -0.4]), 'steel');
+    }
+    for (const z of [-0.35, -0.8, -1.25]) k.add(block(0.58, 0.36, 0.14, 0.1, 0.04), 'white', 0, -0.18, z).add(box(0.59, 0.06, 0.15), 'amber', 0, 0, z, [0, 0, 0], false);
+    k.light(box(0.08, 0.06, 1.7), 'green', 0, 0, -0.7);
+  }),
   beacon() {
     const k = new Kit();
     foot(k, 1, 'pink');
     k.add(block(0.2, 0.8, 0.2, 0.05, 0.03, 0.03), 'white', 0, 0.44).add(box(0.21, 0.06, 0.21), 'amber', 0, 0.7);
     k.light(hoop(0.36, 0.045), 'pink', 0, 1.12).add(new THREE.OctahedronGeometry(0.23).scale(0.85, 1.2, 0.85), 'pink', 0, 1.5);
     for (const a of SIDES) k.add(box(0.26, 0.04, 0.05), 'slate', Math.cos(a) * 0.2, 1.12, -Math.sin(a) * 0.2, [0, a, 0]);
+    return k.done();
+  },
+  /** A long hall: a crane over an open pit where the work is done, with a tower of glowing tanks at one end. */
+  fabricator() {
+    const k = new Kit();
+    pad(k, 4, 3);
+    k.add(block(3.6, 0.14, 2.6, 0.22, 0.03), 'slate', 0, 0.08).add(block(3.3, 0.6, 2.2, 0.24, 0.12, 0.04), 'white', 0, 0.18, -0.1);
+    // The pit, with something half finished in it.
+    k.add(block(1.7, 0.12, 1.25, 0.12, 0.03), 'slate', -0.55, 0.76, -0.1).add(box(1.4, 0.05, 0.95), 'dark', -0.55, 0.88, -0.1, [0, 0, 0], false).name('glow', box(1.2, 0.03, 0.75), M.glow, -0.55, 0.905, -0.1);
+    k.name('sign', block(0.6, 0.2, 0.42, 0.08, 0.04), M.frame, -0.55, 0.92, -0.1);
+    for (const x of [-1.38, 0.28]) k.add(block(0.14, 1.0, 0.2, 0.04, 0.04), 'slate', x, 0.76, -0.68).add(block(0.14, 1.0, 0.2, 0.04, 0.04), 'slate', x, 0.76, 0.48).add(block(0.18, 0.12, 1.4, 0.05, 0.03), 'amber', x, 1.7, -0.1);
+    k.move({ how: 'slide', rate: 0.5, far: 0.42 }, -0.55, 1.62, -0.1, (o) => o.add(block(0.34, 0.22, 0.32, 0.07, 0.04), 'slate', 0, -0.1, 0).add(tube(0.035, 0.035, 0.3, 6), 'steel', 0, -0.36, 0).light(new THREE.OctahedronGeometry(0.07), 'fire', 0, -0.4, 0));
+    k.add(block(1.62, 0.14, 0.2, 0.05, 0.03), 'white', -0.55, 1.62, -0.1);
+    // Tanks.
+    k.add(block(0.95, 0.24, 1.9, 0.16, 0.06), 'slate', 1.12, 0.76, -0.1);
+    for (const [z, h] of [[-0.72, 0.95], [-0.1, 0.75], [0.52, 0.55]]) {
+      k.add(tube(0.27, 0.27, h, 16), 'glass', 1.12, 1.0, z).light(tube(0.12, 0.12, h * 0.9, 10), 'violet', 1.12, 1.02, z).add(tube(0.31, 0.31, 0.1, 16), 'amber', 1.12, 1.0 + h, z).add(dome(0.27, 0.5, 14), 'white', 1.12, 1.1 + h, z);
+    }
+    k.add(pipe(0.05, [1.12, 2.1, -0.72], [0.8, 2.0, -0.85], [0.5, 1.4, -0.9], [0.35, 0.85, -0.9]), 'steel');
+    stack(k, -1.35, 0.76, -0.98, 0.9, 0.15);
+    stack(k, -0.95, 0.76, -0.98, 0.9, 0.15);
+    k.put(-0.55, 0.1, 1.05, 0, () => { gate(k, 0.95, 0.6); });
+    product(k, -0.55, 1.1, 0.34);
+    windows(k, 0.95, 0.5, 1.02, 4, 0.2, 0.15);
+    windows(k, 0, 0.5, -1.22, 9, 0.24, 0.15, PI);
+    stripes(k, -0.55, 0.1, 1.42, 0.95, 0.07);
+    for (const s of [-1, 1]) { vent(k, s * 1.0, 0.77, 0.78, 0.26, 0.2); lamp(k, s * 1.84, 1.36); lamp(k, s * 1.84, -1.36); }
+    antenna(k, 1.5, 0.78, 0.8, 0.6);
+    return k.done();
+  },
+  /** A tower on four legs over the ground it digs up. */
+  rig() {
+    const k = new Kit();
+    pad(k, 3, 3);
+    k.add(block(2.3, 0.12, 2.3, 0.3, 0.03), 'dark', 0, 0.08);
+    for (const [x, z] of CORNERS) {
+      k.add(block(0.52, 0.3, 0.52, 0.12, 0.06), 'white', x * 1.02, 0.08, z * 1.02).add(block(0.36, 0.08, 0.36, 0.08, 0.02), 'amber', x * 1.02, 0.38, z * 1.02);
+      k.add(pipe(0.07, [x * 1.02, 0.42, z * 1.02], [x * 0.7, 1.15, z * 0.7], [x * 0.42, 1.9, z * 0.42]), 'slate');
+      lamp(k, x * 1.36, z * 1.36);
+    }
+    for (const a of SIDES) k.put(0, 0, 0, a, () => { k.add(box(1.36, 0.06, 0.06), 'steel', 0, 1.1, 0.73, [0, 0, 0], false).add(box(1.04, 0.06, 0.06), 'steel', 0, 1.55, 0.55, [0, 0, 0], false); stripes(k, 0, 0.21, 0.98, 1.1, 0.08); });
+    k.add(block(1.05, 0.34, 1.05, 0.18, 0.07), 'white', 0, 1.85).add(block(0.6, 0.12, 0.6, 0.14, 0.04), 'amber', 0, 2.18).add(tube(0.2, 0.24, 0.14), 'slate', 0, 2.29);
+    antenna(k, 0.36, 2.19, -0.36, 0.4);
+    // The drill turns and works its way down.
+    k.move({ how: 'pump', rate: 0.6, far: 0.24 }, 0, 0.5, 0, (c) => c.move({ how: 'spin', rate: 7 }, 0, 0, 0, (o) => {
+      o.add(tube(0.09, 0.09, 1.3, 10), 'steel').add(cyl(0.3, 0.03, 0.42, 6), 'slate', 0, -0.1, 0);
+      for (const y of [0.24, 0.44, 0.64]) o.add(block(0.5, 0.05, 0.16, 0.03, 0.02), 'amber', 0, y, 0, [0, y * 6, 0.25]);
+    }));
+    k.name('glow', hoop(0.5, 0.045), M.glow, 0, 0.23, 0);
+    // The box that belts take from.
+    k.add(block(0.62, 0.34, 0.42, 0.08, 0.05), 'slate', 0, 0.16, 1.12);
+    k.name('sign', block(0.44, 0.16, 0.28, 0.06, 0.04), M.blue, 0, 0.46, 1.12);
     return k.done();
   },
   /** The big processing plant: gates, a glass roof, silos, a domed tower and two chimneys. */
@@ -616,7 +685,7 @@ export function model(type: BuildingType): THREE.Group {
 }
 /** Where smoke comes out while a building works. */
 export const SMOKE: Partial<Record<BuildingType, [number, number, number][]>> = {
-  assembler: [[0.5, 1.85, -0.72], [1.02, 1.85, -0.72]], smelter: [[-0.45, 1.7, -0.55], [0.45, 1.7, -0.55]], factory: [[0.85, 1.65, -0.35]], drill: [[0.4, 0.3, 0.5], [-0.5, 0.3, 0.4]], workshop: [[0.8, 1.3, -0.95]],
+  assembler: [[0.5, 1.85, -0.72], [1.02, 1.85, -0.72]], smelter: [[-0.45, 1.7, -0.55], [0.45, 1.7, -0.55]], factory: [[0.85, 1.65, -0.35]], drill: [[0.4, 0.3, 0.5], [-0.5, 0.3, 0.4]], fabricator: [[-1.35, 1.75, -0.98], [-0.95, 1.75, -0.98]], rig: [[0.4, 0.3, 0.3], [-0.4, 0.3, 0.2]], workshop: [[0.8, 1.3, -0.95]],
 };
 
 /**
@@ -709,6 +778,12 @@ export const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
   shell: () => mergeGeometries([cyl(0.12, 0.12, 0.18, 8).translate(0, -0.05, 0), cyl(0, 0.12, 0.18, 8).translate(0, 0.13, 0)])!,
   chem: () => mergeGeometries([cyl(0.13, 0.13, 0.24, 10), cyl(0.05, 0.05, 0.08, 6).translate(0, 0.16, 0)])!,
   cell: () => box(0.18, 0.28, 0.18),
+  green: () => new THREE.IcosahedronGeometry(0.17),
+  // An ingot, a board with chips on it, a hollow square, and a chip with legs.
+  alloy: () => cyl(0.13, 0.19, 0.13, 4).rotateY(PI / 4).scale(1.3, 1, 0.75),
+  circuit: () => mergeGeometries([box(0.34, 0.04, 0.26), box(0.1, 0.07, 0.1).translate(-0.07, 0.05, 0.03), box(0.07, 0.05, 0.14).translate(0.09, 0.04, 0)])!,
+  frame: () => mergeGeometries([-1, 1].flatMap((s) => [box(0.38, 0.1, 0.08).translate(0, 0, s * 0.15), box(0.08, 0.1, 0.38).translate(s * 0.15, 0, 0)]))!,
+  processor: () => mergeGeometries([box(0.26, 0.1, 0.26), ...[-0.08, 0, 0.08].flatMap((a) => [box(0.4, 0.03, 0.03).translate(0, -0.03, a), box(0.03, 0.03, 0.4).translate(a, -0.03, 0)])])!,
 };
 
 /** A cargo flyer: glass canopy, a fan pod on each side, and a crate on a cable. Flies toward -z. */

@@ -41,7 +41,7 @@ export const OBJECTIVES: Objective[] = [
   { title: 'Make 20 ammo', goal: 20, progress: (w) => w.made,
     hint: 'Belt cyrium into a smelter, plates into an ammo factory, and ammo to a depot near your turrets.' },
   { title: 'Research an upgrade', goal: 1, progress: (w) => w.research.length,
-    hint: 'Build a research lab, feed it cyrium, then open Research to spend the points.' },
+    hint: 'Build a research lab, open Research and pick something. Then send drones or a belt to the lab with what it asks for.' },
   { title: 'Build a special turret', goal: 1, progress: (w) => UPGRADES.reduce((n, u) => n + (u.unlocks ? built(w, u.unlocks) : 0), 0),
     hint: 'Research unlocks them. Each needs its own supplies, made in assemblers from two items at once.' },
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,

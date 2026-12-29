@@ -1,13 +1,13 @@
 import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, origins, waveMix } from '../sim/combat';
-import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
+import { UPGRADES, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
 import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
-import { hardOf, missionOf, type Goal } from '../sim/missions';
+import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
-import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre } from '../sim/sim';
+import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
@@ -105,10 +105,16 @@ const some = (n: number, r: Res) => `${per(n)} ${n === 1 ? NOUN[r].replace(/s$/,
 /** Rates at full speed, for planning. */
 function rateText(w: World, b: Building): string {
   const { uses, makes } = rates(w, b);
-  if (!uses.length) return '';
+  if (!uses.length) return makes ? `Digs up to ${some(makes.perSecond, makes.res)} a second. ` : '';
   const used = uses.map((u) => some(u.perSecond, u.res)).join(' and ');
   if (!makes) return `Firing uses ${used} a second. `;
-  return `Uses ${used} a second, makes ${makes.res === 'points' ? `${per(makes.perSecond)} research ${makes.perSecond === 1 ? 'point' : 'points'}` : some(makes.perSecond, makes.res)} a second. `;
+  return `Uses ${used} a second, makes ${some(makes.perSecond, makes.res)} a second. `;
+}
+
+const handedIn = (w: World, u: Upgrade) => asksFor(u).map((r) => `${given(w, u, r)} of ${u.cost[r]} ${NOUN[r]}`).join(', ');
+function rigText(w: World, b: Building): string {
+  const under = underRig(w, b.x, b.y);
+  return `${b.ore[b.holds]} ${NOUN[b.holds]} ready for a belt or drones. ${under ? `${under.left} ${NOUN[under.res]} left in the ground here.` : 'The ground here is empty.'}`;
 }
 
 /** What is in a depot, and what changing its type would cost. */
@@ -335,31 +341,51 @@ export class Hud {
     if (!d.open) d.showModal();
   }
 
-  /** Draws the research screen. */
-  research(w: World, buy: (id: string) => void) {
+  /** The technology shown below the tree. */
+  private tech = '';
+  /** Draws the research screen. `pick` puts a technology on the list or takes it off, or with `first` moves it to the front. */
+  research(w: World, pick: (id: string, first?: boolean) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
-    text('r-points', `${w.points} research ${w.points === 1 ? 'point' : 'points'}`);
-    const cells: HTMLElement[] = [el('span', 'corner')];
-    for (const t of [1, 2, 3] as Tier[]) {
-      const { cost, opens } = TIERS[t], open = tierOpen(w, t), h = el('div', 'tier');
-      h.append(el('b', '', `Tier ${t}`), el('span', '', open ? `${cost} points each` : `Opens after labs study ${opens!.count} ${NOUN[opens!.res]} (${w.studied[opens!.res]} so far)`));
-      cells.push(h);
+    const d = $<HTMLDialogElement>('research'), box = $('tree-box'), tree = $('tree'), small = SMALL.matches || innerWidth < 700, fresh = !d.open;
+    if (fresh || !upgrade(this.tech)) this.tech = (current(w) ?? UPGRADES.find((u) => stateOf(w, u) === 'open') ?? UPGRADES[0]).id;
+    const now = current(w), shown = upgrade(this.tech)!, W = small ? 138 : 186, H = small ? 58 : 62, dx = W + (small ? 26 : 40), dy = small ? 68 : 74;
+    const at = (u: Upgrade) => ({ x: stepOf(u) * dx + 4, y: u.row * dy + 4 });
+    text('r-now', now ? `Working on ${now.name}${w.queue.length > 1 ? `, then ${w.queue.length - 1} more` : ''}` : 'Nothing chosen');
+    // Lines from everything that comes first. Those of the technology that is shown stand out.
+    const before = new Set(pathTo({ ...w, research: [] }, shown.id));
+    const lines: string[] = [];
+    for (const u of UPGRADES) for (const id of u.after) {
+      const o = upgrade(id)!, a = at(o), b = at(u), x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, bend = Math.max(18, (dx - W) * 0.6), start = Math.max(x1, x2 - (dx - W));
+      const cls = before.has(u.id) ? 'lit' : w.research.includes(id) ? 'done' : '';
+      const path = `<path class="${cls}" d="M${x1} ${y1}H${start}C${start + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}"/>`;
+      if (cls === 'lit') lines.push(path); else lines.unshift(path);
     }
-    for (const b of BRANCHES) {
-      if (missionOf(w) && !b.upgrades.some((u) => !u.unlocks || allowed(w, u.unlocks))) continue;
-      cells.push(el('h2', '', b.name));
-      for (const u of b.upgrades) {
-        const why = blocked(w, u), e = el('button', `up ${why ?? 'ready'}`) as HTMLButtonElement;
-        e.append(el('b', '', u.name), el('span', '', u.text), el('i', '', why === 'done' ? 'Researched' : why === 'tier' ? `Tier ${u.tier} is not open yet`
-          : why === 'earlier' ? 'Needs the one before' : why === 'points' ? `${TIERS[u.tier].cost - w.points} more points` : `Research for ${TIERS[u.tier].cost}`));
-        e.disabled = why !== null;
-        e.onclick = () => buy(u.id);
-        cells.push(e);
-      }
+    const wide = 4 + Math.max(...UPGRADES.map(stepOf)) * dx + W + 4, high = Math.max(...UPGRADES.map((u) => u.row)) * dy + H + 8;
+    tree.style.cssText = `width:${wide}px;height:${high}px`;
+    tree.innerHTML = `<svg width="${wide}" height="${high}" aria-hidden="true">${lines.join('')}</svg>`;
+    for (const u of UPGRADES) {
+      const s = stateOf(w, u), p = at(u), share = shareOf(w, u), e = el('button', `up ${s}`) as HTMLButtonElement;
+      e.style.cssText = `left:${p.x}px;top:${p.y}px;width:${W}px;height:${H}px;--share:${share * 100}%`;
+      e.dataset.tech = u.id;
+      e.setAttribute('aria-pressed', `${u === shown}`);
+      e.append(el('b', '', u.name), el('span', '', s === 'done' ? 'Done' : s === 'never' ? 'Not on this map' : asksFor(u).map((r) => `${u.cost[r]} ${NOUN[r]}`).join(', ')));
+      if (s === 'now' || s === 'queued') e.append(el('i', '', `${w.queue.indexOf(u.id) + 1}`));
+      e.onclick = () => { this.tech = u.id; this.research(w, pick); $('tree').querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true }); };
+      tree.append(e);
     }
-    $('tree').replaceChildren(...cells);
-    const d = $<HTMLDialogElement>('research');
-    if (!d.open) d.showModal();
+    // About the one that is chosen.
+    const s = stateOf(w, shown), about = el('div', 'about'), acts = el('div', 'acts'), todo = pathTo(w, shown.id).filter((id) => id !== shown.id && !w.queue.includes(id));
+    about.append(el('b', '', shown.name), el('p', '', `${shown.text}.`));
+    if (s !== 'done') about.append(el('p', 'needs', `Labs need ${asksFor(shown).map((r) => (given(w, shown, r) ? `${shown.cost[r]} ${NOUN[r]} (${given(w, shown, r)} handed in)` : `${shown.cost[r]} ${NOUN[r]}`)).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`));
+    if (shown.after.length && s !== 'done') { const p = el('p', '', 'Comes after '); shown.after.forEach((id, k) => { if (k) p.append(k === shown.after.length - 1 ? ' and ' : ', '); p.append(el('span', w.research.includes(id) ? 'got' : 'need', `${upgrade(id)!.name}${w.research.includes(id) ? ' (done)' : ''}`)); }); p.append('.'); about.append(p); }
+    if (s === 'never') about.append(el('p', '', 'It takes verdanite, and there is none on this map.'));
+    const act = (label: string, main: boolean, f: () => void) => { const b = el('button', main ? 'main' : '', label) as HTMLButtonElement; b.onclick = f; acts.append(b); };
+    const more = todo.length ? ` and ${todo.length} before it` : '';
+    if (s === 'open' || s === 'later') { act(w.queue.length ? `Add to the list${more}` : `Research this${more}`, true, () => pick(shown.id)); if (w.queue.length) act('Do it first', false, () => pick(shown.id, true)); }
+    if (s === 'queued') act('Do it first', true, () => pick(shown.id, true));
+    if (s === 'now' || s === 'queued') act('Take it off the list', false, () => pick(shown.id));
+    $('r-info').replaceChildren(about, acts);
+    if (fresh) { d.showModal(); const p = at(shown); box.scrollTo(p.x + W / 2 - box.clientWidth / 2, p.y + H / 2 - box.clientHeight / 2); tree.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true }); }
   }
 
   /** Choices about how much to show. Kept between visits. */
@@ -395,7 +421,8 @@ export class Hud {
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
     // Buildings can be paid for from any storage, so the total is what counts.
     for (const r of ['blue', 'red'] as const) text(`s-${r}`, String(totalOre(w, r)));
-    text('s-points', String(w.points));
+    const tech = current(w);
+    text('s-points', tech ? `${Math.floor(shareOf(w, tech) * 100)}%` : '–');
     text('s-drones', `${w.drones.length}/${cap}`);
     for (const b of document.querySelectorAll<HTMLElement>('[data-speed]')) attr(b, 'aria-pressed', +b.dataset.speed! === speed);
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) attr(b, 'aria-pressed', this.input.ghost?.type === b.dataset.build);
@@ -405,8 +432,9 @@ export class Hud {
     text('auto-n', w.autoLoad ? 'on' : 'off');
     attr($('mend'), 'aria-pressed', w.autoRepair);
     text('mend-n', w.autoRepair ? 'on' : 'off');
-    const ready = BRANCHES.flatMap((b) => b.upgrades).filter((u) => !blocked(w, u)).length;
-    text('tree-n', small || innerWidth <= 900 ? (ready ? `${ready}` : '') : ready ? `${ready} to choose` : `${w.points} points`);
+    // Labs with nothing to do are worth pointing out.
+    const ready = !tech && w.buildings.some((b) => b.type === 'lab' && b.done) && UPGRADES.some((u) => stateOf(w, u) === 'open') ? 1 : 0;
+    text('tree-n', small || innerWidth <= 900 ? (ready ? '!' : '') : tech ? tech.name : ready ? 'pick something' : '');
     text('idle-n', small || innerWidth <= 900 ? (idle ? `${idle}` : '') : `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
     const secs = Math.ceil(core.timer / TICKS_PER_SECOND);
@@ -594,7 +622,7 @@ export class Hud {
       text('p-text', b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
         ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
-          : d.lab ? `${RESOURCES.reduce((n, r) => n + b.ore[r], 0)} items waiting. Points each: ${options(w, 'lab').map((r) => `${NOUN[r]} ${LAB.points[r]}`).join(', ')}.` : d.blurb)
+          : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);
@@ -662,7 +690,7 @@ export class Hud {
     g.fillRect(0, 0, n, n);
     for (let i = 0; i < w.ore.length; i++) {
       if (!w.rocks[i] && w.ore[i] <= 0) continue;
-      g.fillStyle = w.rocks[i] ? '#523558' : w.red[i] ? '#ff5468' : '#5cb8ff';
+      g.fillStyle = w.rocks[i] ? '#523558' : ['#5cb8ff', '#ff5468', '#2ff08a'][w.red[i]];
       g.fillRect(i % n, Math.floor(i / n), 1.05, 1.05);
     }
     g.fillStyle = '#7fe9ff';

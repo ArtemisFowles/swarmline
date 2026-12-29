@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
-import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
+import { bonus, current, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
 import { MAZE, cellAt, fillsPad, middleOf, stretches, wallAt } from '../sim/maze';
@@ -30,7 +30,7 @@ const PIP = { burn: '#ff8a2a', poison: '#5fe08a', chill: '#8fe4ff', mark: '#ff6a
 const PIPS = Object.entries(PIP).map(([k, c]) => [k as keyof typeof PIP, new THREE.Color(c)] as const);
 const COLD_BUG = new THREE.Color(0.35, 0.75, 6);
 /** The bar under a special turret has the colour of what it is loaded with. */
-const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0' };
+const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0', alloy: '#9fe0c4' };
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
@@ -40,7 +40,7 @@ const TYPES = Object.keys(ENEMIES) as EnemyType[];
 /** The colour of the light inside each building that works, and how bright it is. */
 const LAMPS: Partial<Record<BuildingType, [string, number]>> = {
   smelter: ['#ff7a24', 1.25], factory: ['#ffb43c', 1], assembler: ['#ffd27a', 1], workshop: ['#ffe0a0', 0.9], lab: ['#b070ff', 1.2],
-  drill: ['#ff9a3c', 0.8], resonator: ['#8fe0ff', 1], mast: ['#ffc86a', 0.8], lens: ['#ff7ad8', 1], heart: ['#6ffff0', 1.2], core: ['#4fc3ff', 0.55], bay: ['#4fdcff', 0.4],
+  fabricator: ['#c0a0ff', 1.2], rig: ['#ffb060', 0.8], drill: ['#ff9a3c', 0.8], resonator: ['#8fe0ff', 1], mast: ['#ffc86a', 0.8], lens: ['#ff7ad8', 1], heart: ['#6ffff0', 1.2], core: ['#4fc3ff', 0.55], bay: ['#4fdcff', 0.4],
 };
 const DARK_SIGN: Partial<Record<Res, THREE.Material>> = {};
 /** What a building makes, on an unlit sign. */
@@ -100,7 +100,7 @@ interface Spark { x: number; y: number; z: number; vx: number; vy: number; vz: n
 interface Beam { from: THREE.Vector3; to: THREE.Vector3; width: number; color: THREE.Color; born: number; life: number }
 interface Ring { x: number; y: number; reach: number; color: THREE.Color; born: number }
 const RING_LIFE = 0.45;
-const HUE = { dirt: new THREE.Color('#8a6068'), acid: new THREE.Color('#8fd020'), bug: new THREE.Color(C.bug), fire: new THREE.Color('#ff7a1c'), ember: new THREE.Color('#d8480a'), hot: new THREE.Color('#ffdf7a'), toxic: new THREE.Color('#2fc060'), ice: new THREE.Color('#2f9fe0'), mark: new THREE.Color('#d0208a'), arc: new THREE.Color('#b070ff'), laser: new THREE.Color('#20e0c0') };
+const HUE = { rail: new THREE.Color('#5dffa8'), dirt: new THREE.Color('#8a6068'), acid: new THREE.Color('#8fd020'), bug: new THREE.Color(C.bug), fire: new THREE.Color('#ff7a1c'), ember: new THREE.Color('#d8480a'), hot: new THREE.Color('#ffdf7a'), toxic: new THREE.Color('#2fc060'), ice: new THREE.Color('#2f9fe0'), mark: new THREE.Color('#d0208a'), arc: new THREE.Color('#b070ff'), laser: new THREE.Color('#20e0c0') };
 
 export interface Area { x0: number; y0: number; x1: number; y1: number }
 type Label = { id: number; text: string; warn: boolean; health: number; meter?: number; good?: number; making?: boolean; tone?: string; x: number; y: number };
@@ -368,11 +368,11 @@ export class Renderer {
       return { mesh, slots };
     });
 
-    // Red crystals are taller and thinner than blue, so shape tells them apart as well as colour.
-    this.oreMeshes = (['blue', 'red'] as Res[]).map((res) => {
+    // Each ore has crystals of its own shape, so that shape tells them apart as well as colour.
+    this.oreMeshes = ORES.map((res, kind) => {
       const slots: (typeof this.oreMeshes)[number]['slots'] = [];
       w.oreMax.forEach((max, tile) => {
-        if (!max || !!w.red[tile] !== (res === 'red')) return;
+        if (!max || w.red[tile] !== kind) return;
         for (let k = 0; k < 3; k++) {
           const ang = (k / 3) * 6.28 + rand() * 1.5;
           slots.push({
@@ -647,6 +647,10 @@ export class Renderer {
         }
         if (kind === 'frost' || kind === 'beacon') this.rings.push({ x: p.x, y: p.z, reach: v.reach, color: kind === 'frost' ? HUE.ice : HUE.mark, born: this.now });
         if (kind === 'laser') this.beams.push({ from: muzzle(1), to: new THREE.Vector3(e.x, 0.35, e.y), width: 0.16, color: HUE.laser, born: this.now, life: 0.14 });
+        if (kind === 'rail') {
+          const to = new THREE.Vector3(e.x, 0.35, e.y);
+          this.beams.push({ from: muzzle(1.6), to, width: 0.5, color: HUE.rail, born: this.now, life: 0.35 }, { from: muzzle(1.6), to, width: 0.16, color: HUE.hot, born: this.now, life: 0.5 });
+        }
         if (kind === 'arc') {
           let from = new THREE.Vector3(p.x, 1.25 * big + raise, p.z);
           for (const h of e.hits ?? []) {
@@ -1262,12 +1266,13 @@ export class Renderer {
   }
 
   private drawOre(w: World) {
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3(), under = new Set<number>();
+    for (const b of w.buildings) if (b.type === 'rig') for (let i = 0; i < 9; i++) under.add((b.y + Math.floor(i / 3)) * w.size + b.x + (i % 3));
     for (const { mesh, slots, seen } of this.oreMeshes) {
       let changed = false;
       slots.forEach((o, k) => {
         // Crystals under a belt are flattened, but still there to mine.
-        const left = beltAt(w, o.tile) ? 0 : w.ore[o.tile];
+        const left = beltAt(w, o.tile) || under.has(o.tile) ? 0 : w.ore[o.tile];
         if (seen[k] === left) return;
         seen[k] = left;
         changed = true;
@@ -1488,8 +1493,12 @@ export class Renderer {
         warn = !b.timer;
         text = b.timer ? `${b.ore[to]} ${NOUN[to]} ready` : full ? 'Output full' : short.length ? `Needs ${short.join(' and ')}` : '';
       } else if (def.lab) {
+        const tech = current(w), short = RESOURCES.filter((r) => b.asks?.[r]);
         warn = !b.timer;
-        text = b.timer ? `+${LAB.points[b.holds]} a second` : `Needs ${NOUN[b.holds]}`;
+        text = !tech ? 'Pick some research' : b.timer || !short.length ? tech.name : `Needs ${short.map((r) => NOUN[r]).join(' and ')}`;
+      } else if (b.type === 'rig') {
+        warn = !b.timer;
+        text = b.timer ? `${b.ore[b.holds]} ${NOUN[b.holds]} ready` : b.ore[b.holds] >= def.storage[b.holds] ? 'Output full' : 'Nothing left to dig';
       } else if (b.type === 'workshop') {
         const short = b.part ? PARTS[b.part].needs.filter(([r, n]) => b.ore[r] < n) : [];
         text = !b.part ? 'All parts made' : b.timer ? 'Putting it together' : short.map(([r, n]) => `${b.ore[r]}/${n} ${NOUN[r]}`).join(', ');

@@ -165,7 +165,7 @@ describe('two ores', () => {
   it('red exists on every map, is reachable, and is much rarer than blue', () => {
     for (let s = 1; s <= 200; s++) {
       const w = createWorld(s), t = redTile(w);
-      const red = w.ore.reduce((a, o, i) => a + (w.red[i] ? o : 0), 0);
+      const red = w.ore.reduce((a, o, i) => a + (w.red[i] === 1 ? o : 0), 0);
       expect(Math.hypot((t % w.size) - 32, Math.floor(t / w.size) - 32), `seed ${s}`).toBeLessThan(20);
       expect(red).toBeGreaterThan(500);
       expect(inGround(w) / red).toBeGreaterThan(5);

@@ -1,10 +1,10 @@
 import { CRAFTS_HELD,
-  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, PARTS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
+  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
   amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { sendGroup, stepCombat } from './combat';
-import { LAB, TIERS, UPGRADES, allowed, blocked, bonus, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
+import { LAB, allowed, askLabs, asksFor, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
 import { fillsPad } from './maze';
@@ -42,7 +42,7 @@ export type Command =
   | { type: 'use-enemy'; enemy: EnemyType; on: boolean }
   /** Sends a few of one kind at once, to try them out. */
   | { type: 'send-enemy'; enemy: EnemyType }
-  | { type: 'research'; id: string }
+  | { type: 'research'; id: string; first?: boolean }
   /** Brings the next wave at once. */
   | { type: 'call-wave' }
   | { type: 'buy'; good: GoodId }
@@ -110,19 +110,20 @@ export const lostBySwitch = (w: World, b: Building, to: Res) =>
 /** Whether a building uses things up to make something, so that it can be switched off. */
 export const switchable = (b: { type: BuildingType }) => !!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab || b.type === 'workshop';
 /** What a machine or lab works with. */
-export const inputsOf = (b: Building): Res[] => (b.part ? PARTS[b.part].needs.map(([r]) => r) : BUILDINGS[b.type].lab ? [b.holds] : recipeOf(b)?.needs.map(([r]) => r) ?? []);
+export const inputsOf = (b: Building): Res[] => (b.part ? PARTS[b.part].needs.map(([r]) => r) : BUILDINGS[b.type].lab ? RESOURCES.filter((r) => b.asks?.[r]) : recipeOf(b)?.needs.map(([r]) => r) ?? []);
 /** Whether drones and belts may take an item from a building: anything in storage, and anything in a machine that it has no use for itself. */
-export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || (!!BUILDINGS[b.type].makes && !inputsOf(b).includes(r)));
+export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || ((!!BUILDINGS[b.type].makes || b.type === 'rig') && !inputsOf(b).includes(r)));
 /** How many of an item the workshop needs for the part it is making. */
 export const partNeed = (b: Building, r: Res) => (b.part ? PARTS[b.part].needs.find(([k]) => k === r)?.[1] ?? 0 : 0);
 /** How many of an ingredient one craft takes. */
-export const perCraft = (b: Building, r: Res) => (BUILDINGS[b.type].lab ? 1 : recipeOf(b)?.needs.find(([k]) => k === r)?.[1] ?? 0);
+export const perCraft = (b: Building, r: Res) => recipeOf(b)?.needs.find(([k]) => k === r)?.[1] ?? 0;
 /** Room for an item a machine or lab works with. */
 export function intake(b: Building, r: Res): number {
   const def = BUILDINGS[b.type];
   if (!b.done || b.paused || !inputsOf(b).includes(r)) return 0;
   if (b.type === 'workshop') return Math.max(0, partNeed(b, r) - b.ore[r]);
-  return Math.max(0, CRAFTS_HELD * perCraft(b, r) - (def.lab ? RESOURCES.reduce((n, k) => n + b.ore[k], 0) : b.ore[r]));
+  if (def.lab) return Math.max(0, Math.min(b.asks![r]!, LAB.room - RESOURCES.reduce((n, k) => n + b.ore[k], 0)));
+  return Math.max(0, CRAFTS_HELD * perCraft(b, r) - b.ore[r]);
 }
 /** Whether a turret can be loaded with an item. */
 export const feeds = (b: Building, r: Res) => !!BUILDINGS[b.type].turret?.feeds.includes(r);
@@ -134,13 +135,15 @@ export function loadTurret(b: Building, r: Res, count: number) {
 /** Everything in storage or ready to collect. */
 export const totalOre = (w: World, r: Res) => w.buildings.reduce((n, b) => n + (canTake(b, r) ? b.ore[r] : 0), 0);
 export const nextRes = (r: Res) => RESOURCES[(RESOURCES.indexOf(r) + 1) % RESOURCES.length];
-export const oreType = (w: World, tile: number): Res => (w.red[tile] ? 'red' : 'blue');
-export const droneCap = (w: World) => w.buildings.reduce((n, b) => n + (b.done ? BUILDINGS[b.type].droneCap : 0), w.mission?.cap ?? 0);
+export const oreType = (w: World, tile: number): Res => ORES[w.red[tile]];
+export const droneCap = (w: World) => w.buildings.reduce((n, b) => n + (b.done ? BUILDINGS[b.type].droneCap : 0), (w.mission?.cap ?? 0) + bonus(w).drones);
 /** How far a building is through what it is making now, 0 to 1, or undefined if it is making nothing. */
 export function craftProgress(w: World, b: Building): number | undefined {
   const { makes, lab } = BUILDINGS[b.type];
   if (makes && b.done) return b.timer ? Math.max(0, 1 - b.timer / craftTicks(w, b)) : 0;
-  if (lab && b.done) return b.timer ? 1 - b.timer / (LAB.secondsPerItem * TICKS_PER_SECOND) : 0;
+  // A lab shows how far the whole technology is.
+  if (lab && b.done) { const u = current(w); return u ? shareOf(w, u) : 0; }
+  if (b.type === 'rig' && b.done) return b.timer ? 1 - b.timer / digTicks(w) : 0;
   if (b.type === 'workshop' && b.done && b.part) {
     const { needs, seconds } = PARTS[b.part], all = needs.reduce((n, [, k]) => n + k, 0);
     return b.timer ? 1 - b.timer / (seconds * TICKS_PER_SECOND) : needs.reduce((n, [r, k]) => n + Math.min(k, b.ore[r]), 0) / all;
@@ -180,10 +183,24 @@ export function canPlace(w: World, type: BuildingType, x: number, y: number): bo
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || w.ore[i] > 0 || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
+      if (w.rocks[i] || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
     }
   }
-  return true;
+  return type !== 'rig' || !!underRig(w, x, y);
+}
+
+/** The tiles that a rig at this place can dig. */
+function rigTiles(w: World, x: number, y: number): number[] {
+  const { w: wide, h: high } = BUILDINGS.rig, out: number[] = [];
+  for (let ty = Math.max(0, y - RIG.reach); ty < Math.min(w.size, y + high + RIG.reach); ty++) for (let tx = Math.max(0, x - RIG.reach); tx < Math.min(w.size, x + wide + RIG.reach); tx++) if (w.ore[ty * w.size + tx] > 0) out.push(ty * w.size + tx);
+  return out;
+}
+/** The ore there is most of around a rig, if there is any. */
+export function underRig(w: World, x: number, y: number): { res: Res; left: number } | null {
+  const sum: Partial<Record<Res, number>> = {};
+  for (const t of rigTiles(w, x, y)) sum[oreType(w, t)] = (sum[oreType(w, t)] ?? 0) + w.ore[t];
+  const best = ORES.filter((r) => sum[r]).sort((a, b) => sum[b]! - sum[a]!)[0];
+  return best ? { res: best, left: sum[best]! } : null;
 }
 
 /** How much of one ore a site still needs, not counting what other drones are already carrying to it. */
@@ -286,7 +303,7 @@ export function command(w: World, c: Command): GameEvent[] {
           if (w.mission?.items.some((i) => i.id === id)) d.job = { kind: 'haul', item: id };
         } else if (b?.type === 'depot') {
           d.job = { kind: 'ferry', from: b.id };
-        } else if (b && inputsOf(b).length) {
+        } else if (b && (inputsOf(b).length || (BUILDINGS[b.type].lab && b.done))) {
           d.job = { kind: 'feed', machine: b.id };
         } else if (b && BUILDINGS[b.type].turret) {
           d.job = { kind: 'supply', turret: b.id };
@@ -313,6 +330,7 @@ export function command(w: World, c: Command): GameEvent[] {
       if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : 'Can’t build there'); break; }
       const site = newSite(w, c.building, c.x, c.y);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
+      else if (c.building === 'rig') site.holds = underRig(w, c.x, c.y)!.res;
       else if (c.holds && options(w, c.building).includes(c.holds)) site.holds = c.holds;
       // Selected drones switch to the new site. When it is done they move on to any other unfinished one.
       let crew = w.drones.filter((d) => c.drones.includes(d.id));
@@ -383,7 +401,7 @@ export function command(w: World, c: Command): GameEvent[] {
       if (BUILDINGS[b.type].makes) {
         // It starts again empty. Everything in it goes to the Core, with the ingredients of what was being made.
         // The Core squeezes in what it has no room for, so nothing is lost.
-        if (!BUILDINGS[b.type].makes!.includes(c.holds) || c.holds === recipeOf(b)!.to) break;
+        if (!options(w, b.type).includes(c.holds) || c.holds === recipeOf(b)!.to) break;
         if (b.timer) for (const [r, n] of recipeOf(b)!.needs) b.ore[r] += n;
         b.timer = 0;
         b.holds = c.holds;
@@ -391,7 +409,7 @@ export function command(w: World, c: Command): GameEvent[] {
         empty(w, b, RESOURCES);
         break;
       }
-      if (b.type !== 'depot' && !BUILDINGS[b.type].lab) break;
+      if (b.type !== 'depot') break;
       b.holds = c.holds;
       // Drones move the old contents to other storage. Whatever has no room there is lost.
       for (const r of leftovers(b)) {
@@ -464,11 +482,7 @@ export function command(w: World, c: Command): GameEvent[] {
       w.autoRepair = c.on;
       break;
     case 'research': {
-      const u = UPGRADES.find((o) => o.id === c.id);
-      if (!u || blocked(w, u)) break;
-      w.points -= TIERS[u.tier].cost;
-      w.research.push(u.id);
-      notice(`Researched: ${u.name}`);
+      if (allowed(w, 'lab')) choose(w, c.id, c.first);
       break;
     }
     case 'auto-load':
@@ -639,7 +653,7 @@ function shotSource(w: World, t: Building): { from: Building; res: Res } | undef
 /** Brings a machine what it needs, from storage or from the machine that makes it. */
 function stepFeed(w: World, d: Drone, id: number) {
   const m = getBuilding(w, id), needs = m ? inputsOf(m) : [];
-  if (!m || !needs.length) { d.job = null; return; }
+  if (!m || (!needs.length && !BUILDINGS[m.type].lab)) { d.job = null; return; }
   if (d.cargo && !needs.includes(d.cargoType)) { unload(w, d, undefined, true); return; }
   // Switched off: bring back what it carries, then wait nearby to carry on later.
   if (m.paused) {
@@ -648,14 +662,15 @@ function stepFeed(w: World, d: Drone, id: number) {
     return;
   }
   const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r));
-  const shop = m.type === 'workshop', several = !shop && needs.length > 1;
-  const crew = shop ? [] : w.drones.filter((o) => o !== d && o.job?.kind === 'feed' && o.job.machine === id);
+  // A workshop and a lab take whatever is still missing. A machine takes a little of everything.
+  const lab = !!BUILDINGS[m.type].lab, shop = m.type === 'workshop' || lab, several = !shop && needs.length > 1;
+  const crew = shop && !lab ? [] : w.drones.filter((o) => o !== d && o.job?.kind === 'feed' && o.job.machine === id);
   const held = (of: Drone[], r: Res) => of.reduce((n, o) => n + (o.cargoType === r ? o.cargo : 0), 0);
   const waiting = crew.filter((o) => o.cargo && Math.hypot(o.x - c.x, o.y - c.y) < 4);
   const coming = (r: Res) => held(crew, r), most = (r: Res) => CRAFTS_HELD * perCraft(m, r);
   // Little fits inside, so drones set off early and wait beside it with the next load, up to one more fill of it.
   // Whatever it is shortest of comes first.
-  const short = needs.filter((r) => (shop ? intake(m, r) >= 1 : 2 * most(r) - m.ore[r] - held(waiting, r) >= perCraft(m, r)))
+  const short = needs.filter((r) => (lab ? intake(m, r) >= 1 && m.asks![r]! > coming(r) : shop ? intake(m, r) >= 1 : 2 * most(r) - m.ore[r] - held(waiting, r) >= perCraft(m, r)))
     .sort((a, b) => m.ore[a] + coming(a) - m.ore[b] - coming(b));
   const ready = short.filter((r) => source(r));
   // Drones that set out together each fetch something different.
@@ -684,7 +699,7 @@ function stepFeed(w: World, d: Drone, id: number) {
   }
   d.status = 'supplying';
   const from = source(next)!;
-  if (flyToBuilding(w, d, from)) pickUp(d, from, next, shop ? Math.min(carry(w), intake(m, next)) : several ? Math.min(carry(w), most(next)) : carry(w));
+  if (flyToBuilding(w, d, from)) pickUp(d, from, next, lab ? Math.min(carry(w), intake(m, next), m.asks![next]! - coming(next)) : shop ? Math.min(carry(w), intake(m, next)) : several ? Math.min(carry(w), most(next)) : carry(w));
 }
 
 /** Several drones lift a heavy load together. It moves only while enough of them hold it. */
@@ -1007,13 +1022,30 @@ function stepMachine(w: World, b: Building, ev: GameEvent[]) {
   const def = BUILDINGS[b.type], recipe = recipeOf(b);
   if (def.lab && b.done) {
     if ((b.timer && --b.timer > 0) || b.paused) return;
-    // The best item goes first. Points count as soon as it is eaten.
-    const r = [...RESOURCES].sort((p, q) => LAB.points[q] - LAB.points[p]).find((k) => b.ore[k] > 0);
+    // What it has no use for goes back to the Core: something else is being studied now, or a belt brought too much.
+    const u = current(w), missing = (r: Res) => !!u && given(w, u, r) < (u.cost[r] ?? 0);
+    empty(w, b, RESOURCES.filter((r) => b.ore[r] && !missing(r)));
+    const r = u && asksFor(u).filter((k) => b.ore[k] > 0).sort((p, q) => b.ore[q] - b.ore[p])[0];
     if (!r) return;
     b.ore[r]--;
     w.studied[r]++;
-    w.points += LAB.points[r];
+    const got = (w.given[u.id] ??= {});
+    got[r] = (got[r] ?? 0) + 1;
     b.timer = LAB.secondsPerItem * TICKS_PER_SECOND;
+    if (shareOf(w, u) >= 1) { learn(w, u); ev.push({ type: 'notice', text: `Researched: ${u.name}${current(w) ? `. Next: ${current(w)!.name}` : ''}` }); }
+    return;
+  }
+  if (b.type === 'rig' && b.done) {
+    if (b.timer && --b.timer === 0) {
+      const tiles = rigTiles(w, b.x, b.y).filter((t) => oreType(w, t) === b.holds), t = tiles.sort((p, q) => w.ore[q] - w.ore[p])[0];
+      if (t !== undefined) { w.ore[t]--; b.ore[b.holds]++; w.mined[b.holds]++; }
+    }
+    if (b.timer || b.paused || w.tick % 5) return;
+    const under = underRig(w, b.x, b.y);
+    if (!under) return;
+    // One kind at a time: whatever there is most of, until that runs out.
+    if (!rigTiles(w, b.x, b.y).some((t) => oreType(w, t) === b.holds)) b.holds = under.res;
+    if (b.ore[b.holds] < def.storage[b.holds]) b.timer = digTicks(w);
     return;
   }
   if (!recipe || !b.done) return;
@@ -1055,6 +1087,7 @@ export function step(w: World): GameEvent[] {
     }
   }
 
+  askLabs(w);
   for (const b of w.buildings) stepMachine(w, b, ev);
   dispatchRefills(w);
   dispatchClearing(w, ev);

@@ -176,7 +176,7 @@ export function inlet(w: World, b: Belt): Dir {
   return sides.length === 1 ? sides[0] : back;
 }
 
-const TURRET_ORDER: Res[] = ['ammo', 'shell', 'chem', 'coil', 'cell', 'blue', ...RESOURCES];
+const TURRET_ORDER: Res[] = ['ammo', 'shell', 'chem', 'coil', 'cell', 'alloy', 'blue', ...RESOURCES];
 /** Whether anything ahead wants an item, without it getting stuck at a splitter or the end of the line. */
 function wanted(w: World, route: Route, r: Res): boolean {
   const live = route.forks?.filter((f) => f.stops.length);
@@ -191,7 +191,7 @@ const canHold = (b: Building, r: Res) => accepts(b, r)
   || (b.done && !b.paused && (inputsOf(b).includes(r) || feeds(b, r)));
 
 /** After a machine is set to something else, what was already on its way still goes in, however much it is, and on to the Core. Nothing new is sent. */
-const leftover = (b: Building, r: Res) => b.done && !!BUILDINGS[b.type].makes && !inputsOf(b).includes(r);
+const leftover = (b: Building, r: Res) => b.done && (!!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab) && !inputsOf(b).includes(r);
 /** The most of one ingredient on its way to a machine at a time. */
 const MOST_COMING = 20;
 /**
@@ -200,13 +200,10 @@ const MOST_COMING = 20;
  */
 const unblocks = (b: Building, r: Res) => b.done && !!BUILDINGS[b.type].makes && inputsOf(b).includes(r)
   && inputsOf(b).some((k) => k !== r && b.ore[k] < perCraft(b, k));
-const labRoom = (b: Building) => intake(b, b.holds) > 0;
 function deliver(w: World, b: Building, r: Res): boolean {
   if (b.paused) return false;
-  // Labs eat anything that reaches them, so a belt never jams when they are told to study something else.
-  if (BUILDINGS[b.type].lab && b.done && r !== b.holds && labRoom(b)) { b.ore[r]++; return true; }
   if (space(b, r) > 0) { b.ore[r]++; return true; }
-  // What it has no use for goes straight on to the Core, and so does far too much of one ingredient.
+  // What it has no use for goes straight on to the Core, so a line never jams, and so does far too much of one ingredient.
   if (leftover(b, r) || (unblocks(b, r) && b.ore[r] >= MOST_COMING)) { getCore(w).ore[r]++; return true; }
   if (intake(b, r) > 0 || unblocks(b, r)) { b.ore[r]++; return true; }
   if (feeds(b, r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
@@ -286,7 +283,7 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (w: World, b: Building, r: Res) => !b.paused && ((BUILDINGS[b.type].lab && b.done && labRoom(b)) || space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || unblocks(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done));
+const receives = (w: World, b: Building, r: Res) => !b.paused && (space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || unblocks(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done));
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {

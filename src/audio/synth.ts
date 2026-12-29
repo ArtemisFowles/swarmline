@@ -84,6 +84,7 @@ export const SOUNDS = {
   frost: [() => finish(make(0.7, (t) => [1976, 2637, 3322, 4186].reduce((s, p, k) => s + Math.sin(TAU * p * t) * fall(t - k * 0.035, 0.09) * 0.4, 0)), 0.28)],
   ping: [() => finish(notes([[0, 880], [0.09, 1319, 0.6]], 0.08, 0.4), 0.3)],
   arc: [0, 1].map((k) => () => { const r = noise(81 + k), b = sweep(150, 95, 0.2, buzz), h = band(83 + k, () => 3800, 0.7); let on = 1; return finish(make(0.32, (t, i) => { if (i % 160 === 0) on = r() > -0.2 ? 1 : 0.15; return (h(t) * 1.8 + b(t) * 0.45) * on * fall(t, 0.07); }), 0.5); }),
+  rail: [() => { const a = sweep(2600, 90, 0.18, buzz), h = band(301, () => 3300, 0.6), b = sweep(120, 38, 0.2, soft); return finish(make(0.8, (t) => a(t) * fall(t, 0.07) * 0.6 + h(t) * fall(t, 0.05) * 1.6 + b(t) * fall(t, 0.2)), 0.7); }],
   laser: [() => { const a = sweep(1500, 620, 0.2, soft), b = sweep(1512, 632, 0.2, soft); return finish(make(0.28, (t) => (a(t) + b(t)) * fall(t, 0.08, 0.006)), 0.38); }],
   // Fighting
   bite: [bite(0), bite(1), bite(2)],
@@ -112,6 +113,10 @@ export const SOUNDS = {
   // Repeating
   droneLoop: [() => { const h = band(181, () => 1500, 0.6); return loop(2, (t) => { const w = 0.65 + 0.35 * Math.sin(TAU * 19 * t); return (Math.sin(TAU * 118 * t) + 0.6 * Math.sin(TAU * 177.5 * t) + 0.35 * Math.sin(TAU * 236 * t + Math.sin(TAU * 3 * t)) + h(t) * 0.7) * w; }, 0.4); }],
   smeltLoop: [() => { const l = band(191, () => 130, 0.5), h = band(193, () => 1700, 0.6), r = noise(195); let c = 0; return loop(3, (t) => { if (r() > 0.9996) c = 1; c *= 0.996; return l(t) * 2.4 + h(t) * (0.12 + c); }, 0.5); }],
+  // Heavy digging: a slow grind with stones in it.
+  rigLoop: [() => { const l = band(311, () => 210, 0.5), h = band(313, () => 950, 0.6), r = noise(315); let c = 0; return loop(2.4, (t) => { if (r() > 0.9993) c = 1; c *= 0.994; return l(t) * (1.4 + 0.8 * Math.sin(TAU * 2.5 * t)) + h(t) * (0.25 + 1.2 * c) + 0.5 * Math.sin(TAU * 62 * t + 1.5 * Math.sin(TAU * 5 * t)); }, 0.45); }],
+  // A clean hum with a slow sweep over it, and small precise ticks.
+  fabLoop: [() => { const h = band(321, () => 5200, 0.7); return loop(3, (t) => { const q = (t / 0.25) % 1; return Math.sin(TAU * 98 * t) * 0.7 + Math.sin(TAU * 196 * t + 2 * Math.sin((TAU * t) / 1.5)) * 0.35 + h(t) * fall(q * 0.25, 0.012) * 1.4 + Math.sin(TAU * 880 * t) * 0.12 * (0.5 + 0.5 * Math.sin((TAU * t) / 3)); }, 0.35); }],
   // Four beats of a press: a thud, a hiss, a clank.
   pressLoop: [() => { const h = band(201, () => 3000, 0.6), th = [0, 0.5, 1, 1.5].map(() => sweep(150, 55, 0.08)); return finish(make(2, (t) => { const k = Math.floor(t / 0.5), q = t - k * 0.5; return th[k](q) * fall(q, 0.04) + h(t) * (fall(q - 0.16, 0.03, 0.01) * 0.55) + (k % 2 ? clank(q - 0.3 < 0 ? 0 : q - 0.3, 360, 0.03) * 0.35 : 0) + Math.sin(TAU * 60 * t) * 0.1; }), 0.5, true); }],
   // A robot line: two servos whirring to new places, a ratchet, and a puff of air.

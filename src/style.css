@@ -29,7 +29,7 @@ button[aria-disabled=true]{color:#a88fad}
 .stat{display:flex;align-items:baseline;gap:6px;white-space:nowrap}
 .stat b{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums}
 .stat span{color:var(--soft);font-size:14px}
-.blue b{color:var(--ore)}.red b{color:var(--red)}.ammo b{color:var(--hot)}.study b{color:var(--study)}
+.green b{color:#3df096}.blue b{color:var(--ore)}.red b{color:var(--red)}.ammo b{color:var(--hot)}.study b{color:var(--study)}
 #speed{margin-left:auto;display:flex;gap:2px;padding:2px;background:var(--raised);border-radius:8px}
 #speed button{display:flex;align-items:center;justify-content:center;gap:7px;min-width:44px;min-height:40px;padding:4px 11px;font-weight:600;background:none}#speed button:hover{background:#573760}#speed button[aria-pressed=true]{background:var(--ore)}
 #tabs span:empty,#w-now:empty{display:none}
@@ -75,23 +75,27 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #top{flex-wrap:wrap;gap:2px 9px;padding:6px 10px}.stat{gap:4px}.stat b{font-size:15px}.stat span{font-size:12px}#speed{margin:0;width:100%}#speed button{flex:1}
 #goal,#side,#toasts{top:98px}#goal{left:8px;width:calc(100vw - 142px)}#side{right:8px}
 #toasts{top:270px}#dock{padding:0 6px 6px}#panel{width:100%}#build{width:100%;padding:4px}#tabs{flex-wrap:wrap}#tabs [role=tablist]{width:100%;padding:0;gap:2px}#build #tabs button{flex:1 1 auto;justify-content:center;gap:5px;padding:4px 6px;font-size:14px}#build #tabs>button{background:var(--raised);padding:4px 6px}.group{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;max-height:30vh;overflow-y:auto}#build button{padding:5px 7px;font-size:15px}#build span{font-size:13px}}
-/* Research: a row per branch, a column per tier. */
-#research{width:min(1000px,calc(100vw - 32px));max-width:none;padding:18px 22px 22px}
-#research header{display:flex;align-items:center;gap:18px;margin-bottom:14px}
-#research h1{margin:0}#r-points{color:var(--study);font-size:19px}#r-close{margin-left:auto}
-#tree{display:grid;grid-template-columns:110px repeat(3,minmax(0,1fr));gap:10px 26px;align-items:stretch}
-#tree .tier{display:grid;gap:0;align-content:start}#tree .tier span{color:var(--soft);font-size:14px}
-#tree h2{margin:0;align-self:center;font-size:17px;line-height:1.15}
-.up{position:relative;display:grid;align-content:start;gap:1px;text-align:left;padding:8px 12px;border:2px solid transparent}
-.up span{font-size:15px;color:var(--soft);line-height:1.25}.up i{font-style:normal;font-size:14px;font-weight:700}
-.up.ready{border-color:var(--study)}.up.ready i{color:var(--study)}
+/* Research: a tree that scrolls, and below it what the chosen technology is about. */
+#research{width:min(1400px,calc(100vw - 24px));max-width:none;height:min(860px,calc(100dvh - 24px));max-height:none;padding:14px 18px 16px;overflow:hidden}
+#research[open]{display:flex;flex-direction:column;gap:10px}
+#research header{display:flex;align-items:center;gap:6px 18px;flex:none}
+#research h1{margin:0}#r-now{color:var(--study);font-size:18px}#r-close{margin-left:auto}
+#tree-box{flex:1 1 auto;min-height:0;overflow:auto;background:#1f1024;border-radius:8px;padding:10px;display:block;overscroll-behavior:contain;outline:0}
+#tree{position:relative;display:block;margin:auto}#tree svg{position:absolute;left:0;top:0}
+#tree path{fill:none;stroke:#5b3d63;stroke-width:2.5}#tree path.done{stroke:#8f7ac4}#tree path.lit{stroke:var(--hot);stroke-width:3.5}
+.up{position:absolute;display:grid;align-content:center;gap:2px;text-align:left;padding:4px 10px;border:2px solid transparent;overflow:hidden;background:#36203c;color:var(--ink)}
+.up b{font-size:16px;line-height:1.1}.up span{font-size:13px;line-height:1.15;color:var(--soft)}
+.up.open{border-color:var(--study)}.up.now,.up.queued{background:linear-gradient(90deg,#6b4fa3 var(--share),#43294b var(--share));border-color:var(--study)}.up.now span,.up.queued span{color:var(--ink)}
 .up.done{background:var(--study);color:#24163f}.up.done span{color:#3d2b63}
-.up.tier,.up.earlier,.up.points{cursor:default}.up.tier,.up.earlier{background:#36203c}.up.tier i,.up.earlier i{color:var(--soft)}
-.up:disabled{color:var(--ink)}.up.done:disabled{color:#24163f}
-.up:not(:nth-child(4n+2))::before{content:"";position:absolute;right:calc(100% + 2px);top:50%;width:26px;border-top:3px solid var(--line)}
-@media(max-width:700px){#research{padding:14px}#research header{flex-wrap:wrap;gap:4px 12px}#research h1{font-size:25px}
-#tree{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 8px}#tree .corner{display:none}#tree h2{grid-column:1/-1;margin-top:6px}
-.up{padding:6px 7px}.up b{font-size:15px;line-height:1.15}.up span,#tree .tier span{font-size:13px}.up i{font-size:13px}.up::before{display:none}}
+.up.never{background:#2a1a2f;color:#bda6c2}
+.up[aria-pressed=true]{border-color:var(--hot);background-color:#36203c;color:var(--ink)}.up.done[aria-pressed=true]{background:var(--study);color:#24163f}
+.up i{position:absolute;right:5px;top:5px;min-width:20px;height:20px;border-radius:10px;background:var(--study);color:#24163f;font-size:13px;font-weight:700;line-height:20px;font-style:normal;text-align:center}
+#r-info{flex:none;display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:8px 24px;min-height:124px}
+#r-info .about{display:grid;gap:3px}#r-info b{font-size:20px}#r-info p{margin:0;font-size:16px}#r-info .needs{color:var(--ink);font-weight:600}#r-info .got{color:var(--study)}#r-info .need{color:var(--hot)}
+#r-info .acts{flex:none;margin:0;justify-content:flex-end}
+@media(max-width:700px),(max-height:520px){#research{width:100vw;height:100dvh;max-height:none;border-radius:0;padding:10px;gap:6px}#research header{flex-wrap:wrap}#research h1{font-size:22px}#r-now{font-size:15px}
+#tree-box{padding:6px}.up{padding:3px 7px}.up b{font-size:14px}.up span{font-size:11.5px}#r-info{min-height:0}#r-info b{font-size:17px}#r-info p{font-size:14px;line-height:1.25}}
+@media(max-width:700px){#r-now{order:3;width:100%}#r-info{flex-direction:column;align-items:stretch}#r-info .acts{justify-content:flex-start}}
 /* The swarm: one card per creature. */
 #swarm{width:min(1000px,calc(100vw - 32px));max-width:none;padding:18px 22px 22px}
 #swarm header{display:flex;align-items:center;gap:18px;margin-bottom:14px}#swarm h1{margin:0}#swarm-close{margin-left:auto}

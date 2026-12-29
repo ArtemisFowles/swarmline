@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, EFFECTS, RECIPES, RESOURCES, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
-import { LAB, UPGRADES, options, rates, recipeOf } from '../src/sim/research';
-import { command, getCore, step } from '../src/sim/sim';
+import { UPGRADES, options, rates, recipeOf } from '../src/sim/research';
+import { canPlace, command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, type Enemy, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
 
@@ -34,19 +34,18 @@ function lay(w: World, ...points: [number, number][]) {
 const lost = (e: Enemy, from = 1e6) => from - e.hp;
 
 describe('production', () => {
-  it('every recipe has one machine that makes it, and nothing is worth less to a lab than what went in', () => {
+  it('every recipe has one machine that makes it', () => {
     const makers = Object.values(BUILDINGS).flatMap((b) => b.makes ?? []);
     expect([...makers].sort()).toEqual(Object.keys(RECIPES).sort());
-    for (const r of Object.values(RECIPES)) expect(LAB.points[r.to] * r.toCount, r.to).toBeGreaterThanOrEqual(r.needs.reduce((n, [k, c]) => n + LAB.points[k] * c, 0));
     for (const b of Object.values(BUILDINGS)) for (const r of b.turret?.feeds ?? []) expect(r === 'blue' || makers.includes(r)).toBe(true);
   });
   it('one belt with both ingredients never jams an assembler', () => {
     for (const product of BUILDINGS.assembler.makes!) {
-      const needs = RECIPES[product]!.needs, w = empty(Object.fromEntries(needs.map(([r], i) => [r, i ? 50 : 30])));
+      const needs = RECIPES[product]!.needs, w = empty(Object.fromEntries(needs.map(([r, n], i) => [r, i ? 20 + 30 * n : 30 * n])));
       const a = add(w, 'assembler', 42, 31, product), d = add(w, 'depot', 50, 31, product);
       lay(w, [33, 32], [42, 32]);
       lay(w, [44, 32], [50, 32]);
-      run(w, 85);
+      run(w, 42 * RECIPES[product]!.seconds);
       expect(d.ore[product], product).toBe(30 * RECIPES[product]!.toCount);
       expect(a.type).toBe('assembler');
     }
@@ -94,10 +93,45 @@ describe('production', () => {
     run(w, 150);
     expect(l.ammo).toBe(BUILDINGS.laser.turret!.maxShots);
   });
+  it('one belt with three ingredients never jams a fabricator', () => {
+    for (const product of BUILDINGS.fabricator.makes!) {
+      const needs = RECIPES[product]!.needs, w = empty(Object.fromEntries(needs.map(([r]) => [r, 50])));
+      add(w, 'fabricator', 42, 31, product);
+      const d = add(w, 'depot', 52, 31, product);
+      lay(w, [33, 32], [42, 32]);
+      lay(w, [45, 32], [52, 32]);
+      run(w, 170);
+      expect(d.ore[product], product).toBeGreaterThan(10);
+    }
+  });
+  it('a mining rig digs whatever lies around it onto a belt, and then the next ore', () => {
+    const w = empty();
+    expect(canPlace(w, 'rig', 10, 10)).toBe(false);
+    w.ore[at(11, 11)] = 20; w.ore[at(13, 13)] = 15; w.red[at(13, 13)] = 2; w.ore[at(15, 15)] = 99;
+    expect(canPlace(w, 'rig', 10, 10)).toBe(true);
+    expect(canPlace(w, 'depot', 10, 10)).toBe(false);
+    const d = add(w, 'depot', 20, 10, 'blue'), g = add(w, 'depot', 20, 14, 'green');
+    add(w, 'rig', 10, 10, 'blue');
+    lay(w, [12, 11], [20, 11]);
+    lay(w, [12, 12], [14, 12], [14, 14], [20, 14]);
+    run(w, 60);
+    expect([d.ore.blue, g.ore.green, w.ore[at(15, 15)], w.mined.green]).toEqual([20, 15, 99, 15]);
+  });
+  it('a railgun goes through everything in a line', () => {
+    const w = empty(), t = add(w, 'rail', 20, 20);
+    t.ammo = 4;
+    const far = [28, 32, 36].map((x) => { return bug(w, x, 21); });
+    step(w);
+    expect(far.map((e) => Math.round(1e6 - e.hp))).toEqual([150, 150, 150]);
+  });
   it('advanced items are offered once there is a use for them', () => {
     const w = empty();
     expect(options(w, 'depot').length).toBe(4);
     add(w, 'assembler', 5, 5);
+    expect(options(w, 'depot')).toEqual(RESOURCES.filter((r) => !['green', 'alloy', 'circuit', 'frame', 'processor'].includes(r)));
+    expect(options(w, 'assembler')).not.toContain('circuit');
+    w.research = UPGRADES.map((u) => u.id);
+    w.red[0] = 2;
     expect(options(w, 'depot')).toEqual(RESOURCES);
     expect(rates(w, w.buildings[1]).uses.length).toBe(2);
   });
@@ -106,7 +140,7 @@ describe('production', () => {
 describe('special turrets', () => {
   it('need research first', () => {
     const w = empty();
-    for (const u of UPGRADES.filter((o) => o.unlocks)) {
+    for (const u of UPGRADES.filter((o) => o.unlocks && o.unlocks !== 'rig')) {
       const build = () => command(w, { type: 'place', building: u.unlocks!, x: 5, y: 5, drones: [] });
       build();
       expect(w.buildings.length).toBe(1);

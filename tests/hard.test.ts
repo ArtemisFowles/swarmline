@@ -53,16 +53,16 @@ describe('difficulty of the story', () => {
   });
   it('warns of ironbacks once, before they come', () => {
     const w = startMission('quiet', 'veteran'), ev: GameEvent[] = [];
-    w.wave = 2;
+    w.wave = 3;
     for (let i = 0; i < 100; i++) ev.push(...step(w));
     expect(irons(w, w.wave + 1)).toBe(0);
     expect(ev.filter((e) => e.type === 'say' && e.lines.some((l) => l.text.includes('Bullets will not stop it'))).length).toBe(1);
   });
   it('makes heavy turrets alone fail where a few others beside them hold', () => {
-    expect(stand('beginner', 11, { heavy: 12 })).toBe(0);
-    expect(stand('veteran', 11, { heavy: 12 })).toBe(13);
-    expect(stand('veteran', 11, { heavy: 20 })).toBeGreaterThan(5);
-    for (const [t, n] of [['flame', 6], ['arc', 6], ['venom', 6], ['mortar', 5], ['laser', 4]] as const) expect(stand('veteran', 11, { heavy: 8, [t]: n }), t).toBeLessThanOrEqual(1);
+    expect(stand('beginner', 12, { heavy: 12 })).toBe(0);
+    expect(stand('veteran', 12, { heavy: 12 })).toBe(13);
+    expect(stand('veteran', 12, { heavy: 20 })).toBeGreaterThan(5);
+    for (const [t, n] of [['flame', 6], ['arc', 6], ['venom', 6], ['mortar', 5], ['laser', 4]] as const) expect(stand('veteran', 12, { heavy: 8, [t]: n }), t).toBeLessThanOrEqual(1);
   }, 60000);
   it('is saved with the game, and keeps results apart', () => {
     const p = loadProgress(), w = startMission('touchdown', 'veteran');

@@ -63,7 +63,7 @@
     <div id="p-actions">
       <button id="cancel-drone">Cancel a drone</button>
       <span id="holds" role="group" aria-label="What it takes">
-        <button id="holds-blue">Cyrium</button><button id="holds-red">Emberite</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button><button id="holds-screw">Screws</button><button id="holds-flux">Flux</button><button id="holds-sprocket">Sprockets</button><button id="holds-coil">Coils</button><button id="holds-shell">Shells</button><button id="holds-chem">Chemicals</button><button id="holds-cell">Power cells</button>
+        <button id="holds-blue">Cyrium</button><button id="holds-red">Emberite</button><button id="holds-green">Verdanite</button><button id="holds-plate">Plates</button><button id="holds-ammo">Ammo</button><button id="holds-screw">Screws</button><button id="holds-flux">Flux</button><button id="holds-sprocket">Sprockets</button><button id="holds-coil">Coils</button><button id="holds-shell">Shells</button><button id="holds-chem">Chemicals</button><button id="holds-cell">Power cells</button><button id="holds-alloy">Alloy</button><button id="holds-circuit">Circuits</button><button id="holds-frame">Frames</button><button id="holds-processor">Processors</button>
         <kbd id="holds-tab">Tab</kbd>
       </span>
       <button id="remove-line">Remove whole line</button>
@@ -113,11 +113,14 @@
       <button data-build="frost"><b>Cryo turret</b><span></span><kbd>Z</kbd></button>
       <button data-build="arc"><b>Tesla coil</b><span></span><kbd>Z</kbd></button>
       <button data-build="laser"><b>Laser</b><span></span><kbd>Z</kbd></button>
+      <button data-build="rail"><b>Railgun</b><span></span><kbd>Z</kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="production" hidden>
       <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
       <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
       <button data-build="assembler"><b>Assembler</b><span></span><kbd>0</kbd></button>
+      <button data-build="fabricator"><b>Fabricator</b><span></span></button>
+      <button data-build="rig"><b>Mining rig</b><span></span></button>
       <button data-build="workshop"><b>Workshop</b><span></span></button>
       <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
     </div>
@@ -136,8 +139,9 @@
 </dialog>
 
 <dialog id="research" aria-labelledby="r-title">
-  <header><h1 id="r-title">Research</h1><b id="r-points"></b><button id="r-close">Back to game</button></header>
-  <div id="tree"></div>
+  <header><h1 id="r-title">Research</h1><b id="r-now"></b><button id="r-close">Back to game</button></header>
+  <div id="tree-box" tabindex="-1"><div id="tree"></div></div>
+  <div id="r-info"></div>
 </dialog>
 
 <dialog id="shop" aria-labelledby="shop-title">

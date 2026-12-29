@@ -1,6 +1,7 @@
 import { sendRaid } from './combat';
 import { BUILDINGS, HARD, type Hard, NOUN as NAMES, ORE_RICHNESS, PARTS, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type EnemyType, type PartType, type Res } from './data';
 import type { Objective } from './objectives';
+import { UPGRADES, current, learn, stateOf } from './research';
 import { bareWorld, blob, centre, makeBuilding, makeDrone, rng, type World } from './world';
 
 // The opening story: six missions, each with its own map, waves, goals and script.
@@ -57,11 +58,11 @@ const toward = (x: number, y: number) => Math.atan2(y - 32, x - 32);
 const NORTH = -Math.PI / 2, SOUTH = Math.PI / 2, EAST = 0, WEST = Math.PI;
 
 /** How many creatures come, compared with the numbers written below. The one place to make a mission easier or harder. */
-export const TOUGH: Record<MissionId, number> = { touchdown: 1, seam: 1.5, fire: 1.7, trail: 1.7, quiet: 1.5, landing: 1.5 };
+export const TOUGH: Record<MissionId, number> = { touchdown: 1, seam: 1.5, fire: 1.7, trail: 1.7, quiet: 1.5, landing: 1.32 };
 const raid = (w: World, n: number, mix: Mix, from: number[]) => sendRaid(w, n, Object.fromEntries(Object.entries(mix).map(([t, k]) => [t, Math.round(k * TOUGH[w.mission!.id] * HARD[hardOf(w)].more)])), from);
 
 /** The wave ironbacks first come in, in missions where something other than bullets can be built. */
-const IRONBACKS: Partial<Record<MissionId, number>> = { trail: 6, quiet: 5, landing: 5 };
+const IRONBACKS: Partial<Record<MissionId, number>> = { trail: 7, quiet: 6, landing: 6 };
 export const hardOf = (w: World): Hard => w.mission?.hard ?? 'beginner';
 /** A wave of the story at the difficulty being played. */
 export function missionMix(w: World, wave: number): { type: EnemyType; count: number }[] {
@@ -98,6 +99,7 @@ interface Plan {
   /** Patches of ore: middle, number of tiles, richness. */
   blue: [number, number, number, number][];
   red: [number, number, number, number][];
+  green?: [number, number, number, number][];
   /** Rock ridges through a list of points, this many tiles thick. */
   ridges?: { through: [number, number][]; thick: number }[];
   /** Loose rocks strewn about. */
@@ -124,16 +126,17 @@ function draw(p: Plan): World {
       }
     }
   }
-  const ore = (list: Plan['blue'], red: number) => {
+  const ore = (list: Plan['blue'], red: number, rand = rng(p.seed + 1)) => {
     for (const [x, y, tiles, rich] of list) blob(n, rand, x, y, tiles, (i) => !w.oreMax[i] && Math.hypot((i % n) + 0.5 - c.x, Math.floor(i / n) + 0.5 - c.y) > 3.5, (i) => {
       w.rocks[i] = 0;
       w.red[i] = red;
       w.ore[i] = w.oreMax[i] = Math.round(rich * ORE_RICHNESS * (0.8 + rand() * 0.4));
     });
   };
-  ore(p.blue, 0);
-  ore(p.red, 1);
+  ore(p.blue, 0, rand);
+  ore(p.red, 1, rand);
   for (let k = 0; k < p.loose; k++) blob(n, rand, rand() * n, rand() * n, 2 + Math.floor(rand() * 5), (i) => free(i) && !w.oreMax[i], (i) => { w.rocks[i] = 1; });
+  ore(p.green ?? [], 2);
   for (let k = 0; k < p.drones; k++) w.drones.push(makeDrone(w.nextId++, c.x - (p.drones - 1) / 2 + k, c.y + 2.4));
   p.also?.(w);
   return w;
@@ -346,11 +349,11 @@ export const MISSIONS: Mission[] = [
       from: (n) => [[SOUTH + 0.5, SOUTH - 0.6, WEST - 0.5, EAST + 0.5][(n - 1) % 4]] },
     goals: [
       { title: 'Build a research lab', goal: 1, progress: (w) => count(w, 'lab'), start: [quill('Some of what lives here has armour. Our turrets will need new ideas. Build a lab and feed it.')],
-        hint: 'Labs are under Production. They eat items and turn them into research points.' },
-      { title: 'Research an upgrade', goal: 1, progress: (w) => w.research.length, hint: 'Send drones or a belt to the lab, then open Research. Armoured beetles shrug off small bullets, but not fire, shells or poison.' },
+        hint: 'Labs are under Production. They collect the items that your research asks for.' },
+      { title: 'Research an upgrade', goal: 1, progress: (w) => w.research.length, hint: 'Open Research and pick something, then send drones or a belt to the lab. Armoured beetles shrug off small bullets, but not fire, shells or poison.' },
       { title: 'Reach the 3 survey stations', goal: 3, progress: (w) => STATIONS.filter((_, k) => w.mission!.flags[`visit${k}`]).length, at: (w) => { const k = STATIONS.findIndex((_, i) => !w.mission!.flags[`visit${i}`]); return k < 0 ? undefined : mid(STATIONS[k]); },
         start: [quill('I have marked the stations. Each needs power and protection before it will talk: a depot and a turret, close by.')],
-        hint: `Build a depot and a turret within ${VISIT} tiles of a station. Take them in any order. Each one gives you research points, and wakes something up.` },
+        hint: `Build a depot and a turret within ${VISIT} tiles of a station. Take them in any order. Each one finishes the research your labs are on, and wakes something up.` },
       { title: 'Hold while Quill repairs the recording', goal: 120, show: 'time', progress: (w) => Math.floor((w.tick - Math.max(...STATIONS.map((_, k) => w.mission!.flags[`visit${k}`] ?? w.tick))) / TICKS_PER_SECOND),
         start: [quill('That is all three. The last message is damaged. Give me two minutes.'), tarr('You’ve got company coming from two sides. Hurry up, Quill.')], hint: 'Keep the Core standing until the message is complete.' },
     ],
@@ -367,8 +370,10 @@ export const MISSIONS: Mission[] = [
         const p = mid(s);
         if (!near(w, 'depot', p, VISIT).length || !GUNS.some((t) => near(w, t, p, VISIT).length)) return;
         f[`visit${k}`] = w.tick;
-        w.points += 60;
-        say(...says[k], quill('60 research points from their files. Also, something heard us.'));
+        // With nothing chosen, they pick something themselves.
+        const u = current(w) ?? UPGRADES.find((o) => stateOf(w, o) === 'open');
+        if (u) learn(w, u);
+        say(...says[k], quill('Their files finish what the lab was working on. Also, something heard us.'));
         raid(w, k + 1, ...wakes[k]);
       });
       if (!f.last && STATIONS.every((_, k) => f[`visit${k}`]) && w.tick > Math.max(...STATIONS.map((_, k) => f[`visit${k}`])) + secs(25)) {
@@ -438,7 +443,7 @@ export const MISSIONS: Mission[] = [
     }),
   },
   {
-    id: 'landing', name: 'Bring Them Down', minutes: 30,
+    id: 'landing', name: 'Bring Them Down', minutes: 35,
     about: 'Build the landing beacon in three places, then hold until the ship is down.',
     brief: [
       tarr('This is it. I can put the Long Patience down on your valley, but I can’t see it. I need a beacon.'),
@@ -453,7 +458,7 @@ export const MISSIONS: Mission[] = [
     ],
     bonus: [
       { title: 'Never let the beacon go dark', test: (w) => !w.mission!.flags.broke },
-      { title: 'Finish within 30 minutes', test: (w) => w.tick <= secs(1800) },
+      { title: 'Finish within 35 minutes', test: (w) => w.tick <= secs(2100) },
     ],
     parts: ['mast', 'lens', 'heart'], spots: BEACON, run: { seconds: 300 },
     waves: { first: 330, every: 100, mix: waves('landing', [{ crawler: 8 }, { crawler: 10, runner: 5 }, { crawler: 12, beetle: 3 }, { crawler: 13, raider: 4, splitter: 2 }, { crawler: 14, brute: 1, spitter: 2 }, { crawler: 16, beetle: 5, breaker: 2 }, { crawler: 18, burrower: 5, runner: 6 }, { crawler: 18, bloater: 3, spitter: 4 }, { crawler: 20, brute: 2, raider: 5 }, { crawler: 22, beetle: 8, splitter: 4 }], { crawler: 3, beetle: 1, brute: 0.34 }),
@@ -486,8 +491,8 @@ export const MISSIONS: Mission[] = [
       });
     },
     make: () => draw({
-      id: 'landing', seed: 6607, core: { x: 30, y: 29 }, start: { blue: 150, red: 50, plate: 50 }, drones: 8,
-      blue: [[21, 26, 22, 70], [41, 33, 22, 70], [30, 42, 18, 60], [38, 12, 10, 40], [12, 50, 10, 40], [55, 50, 10, 40]], red: [[39, 23, 16, 60], [22, 37, 16, 60], [50, 26, 12, 60]], loose: 30,
+      id: 'landing', seed: 6607, core: { x: 30, y: 29 }, start: { blue: 150, red: 50, plate: 100 }, drones: 8,
+      blue: [[21, 26, 22, 70], [41, 33, 22, 70], [30, 42, 18, 60], [38, 12, 10, 40], [12, 50, 10, 40], [55, 50, 10, 40]], red: [[39, 23, 16, 60], [22, 37, 16, 60], [50, 26, 12, 60]], green: [[6, 23, 16, 60]], loose: 30,
       ridges: [{ through: [[14, 14], [22, 10]], thick: 4 }, { through: [[46, 8], [54, 14]], thick: 4 }, { through: [[28, 56], [38, 58]], thick: 4 }],
       clear: [...Object.values(BEACON).map((s): [number, number, number] => [s.x + 1, s.y + 1, 7]), [31, 20, 4], [20, 40, 4], [42, 40, 4]],
     }),

@@ -28,14 +28,14 @@ export function groundTexture(w: World, px: number): THREE.CanvasTexture {
   small.width = small.height = side;
   const g = small.getContext('2d')!, img = g.createImageData(side, side), d = img.data;
   const rgb = (c: string) => { const v = parseInt(c.slice(1), 16); return [v >> 16, (v >> 8) & 255, v & 255]; };
-  const layers = ['#73506b', '#7d5672', '#875d79', '#916782'].map(rgb), rust = rgb('#94645f'), soil = rgb('#463150'), blue = rgb('#3f5f9a'), red = rgb('#8a2f4c');
+  const layers = ['#73506b', '#7d5672', '#875d79', '#916782'].map(rgb), rust = rgb('#94645f'), soil = rgb('#463150'), blue = rgb('#3f5f9a'), red = rgb('#8a2f4c'), green = rgb('#2f7a5c');
   // How much ore or rock there is around a point, blended between tiles so that edges are rounded.
   const field = (of: (i: number) => number) => (x: number, y: number) => {
     const X = x - 0.5, Y = y - 0.5, xi = Math.floor(X), yi = Math.floor(Y), fx = X - xi, fy = Y - yi;
     const at = (a: number, b: number) => (a < 0 || b < 0 || a >= n || b >= n ? 0 : of(b * n + a));
     return (at(xi, yi) * (1 - fx) + at(xi + 1, yi) * fx) * (1 - fy) + (at(xi, yi + 1) * (1 - fx) + at(xi + 1, yi + 1) * fx) * fy;
   };
-  const ore = field((i) => (w.oreMax[i] ? 1 : 0)), redOre = field((i) => (w.oreMax[i] && w.red[i] ? 1 : 0)), rock = field((i) => (w.rocks[i] ? 1 : 0));
+  const ore = field((i) => (w.oreMax[i] ? 1 : 0)), redOre = field((i) => (w.oreMax[i] && w.red[i] === 1 ? 1 : 0)), greenOre = field((i) => (w.oreMax[i] && w.red[i] === 2 ? 1 : 0)), rock = field((i) => (w.rocks[i] ? 1 : 0));
   const c = [0, 0, 0], mix = (to: number[], t: number) => { for (let k = 0; k < 3; k++) c[k] += (to[k] - c[k]) * t; };
   for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
     const x = i / R, y = j / R, fine = f(x * 2.3 + 9, y * 2.3), mid = f(x * 0.7, y * 0.7 + 30);
@@ -48,7 +48,7 @@ export function groundTexture(w: World, px: number): THREE.CanvasTexture {
     if (o > 0.2) {
       const share = redOre(x, y) / Math.max(0.01, ore(x, y));
       mix(soil, step(0.3, 0.36, o));
-      mix(share > 0.5 ? red : blue, step(0.5, 1.1, o) * (0.1 + mid * 0.2));
+      mix(greenOre(x, y) > ore(x, y) / 2 ? green : share > 0.5 ? red : blue, step(0.5, 1.1, o) * (0.1 + mid * 0.2));
       line = Math.max(line * (1 - step(0.3, 0.36, o)), 1 - Math.abs(o - 0.32) / 0.05);
     }
     // Darker at the foot of rocks.
@@ -232,19 +232,23 @@ export function crags(): THREE.BufferGeometry[] {
   });
 }
 
-/** A cluster of crystals growing out of one spot. Blue is short and thick, red tall and thin. */
+/** Low colour, high colour and glow of each ore's crystals. */
+const GEMS: Partial<Record<Res, [string, string, string]>> = { blue: ['#0d3f96', '#9adcff', '#0a4a9c'], red: ['#6a0c2c', '#ff8a8e', '#7a0a20'], green: ['#04502c', '#a4ffc4', '#046a34'] };
+/** A cluster of crystals growing out of one spot. Blue is short and thick, red tall and thin, green a fan of broad blades. */
 export function crystals(res: Res): THREE.BufferGeometry {
-  const rand = rng(res === 'red' ? 71 : 23), parts: THREE.BufferGeometry[] = [], red = res === 'red';
+  const rand = rng(res === 'red' ? 71 : res === 'green' ? 47 : 23), parts: THREE.BufferGeometry[] = [], red = res === 'red', green = res === 'green', [low, high] = GEMS[res]!;
   const shard = (r: number, h: number, turn: number, tilt: number) => {
-    const n = red ? 5 : 6, tip = red ? 0.5 : 0.7, flat = () => 0, wide = Array.from({ length: n }, () => 0.85 + rand() * 0.3);
+    const n = green ? 4 : red ? 5 : 6, tip = green ? 0.6 : red ? 0.5 : 0.7, flat = () => 0, wide = Array.from({ length: n }, () => 0.85 + rand() * 0.3);
     const g = loft([ring(n, (k) => r * 0.8 * wide[k], flat), ring(n, (k) => r * wide[k], (k) => h * (tip + (k % 2) * 0.07)), ring(n, () => r * 0.05, () => h, r * 0.15, 0)]);
-    parts.push(facets(g, red ? '#6a0c2c' : '#0d3f96', red ? '#ff8a8e' : '#9adcff', h, 0.35, rand).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, turn, -tilt, 'YXZ'))));
+    if (green) g.scale(1, 1, 0.45);
+    parts.push(facets(g, low, high, h, 0.35, rand).applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, turn, -tilt, 'YXZ'))));
   };
   if (red) { shard(0.1, 0.95, 0, 0.06); shard(0.075, 0.6, 1.2, 0.38); shard(0.065, 0.45, 3.6, 0.5); }
+  else if (green) { shard(0.19, 0.7, 0, 0); shard(0.15, 0.56, 0, 0.55); shard(0.15, 0.56, 0, -0.55); shard(0.12, 0.4, 1.3, 0.7); }
   else { shard(0.125, 0.68, 0, 0.08); shard(0.09, 0.44, 1, 0.5); shard(0.08, 0.36, 3.4, 0.6); }
   return mergeGeometries(parts)!;
 }
-export const crystalMaterial = (res: Res) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18, metalness: 0.05, emissive: res === 'red' ? '#7a0a20' : '#0a4a9c', emissiveIntensity: 0.55 });
+export const crystalMaterial = (res: Res) => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18, metalness: 0.05, emissive: GEMS[res]![2], emissiveIntensity: 0.55 });
 
 /** Small things that only decorate: tufts of alien grass, stones, and pods. */
 export function plants(): THREE.BufferGeometry[] {

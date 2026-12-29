@@ -332,15 +332,16 @@ describe('switching machines off', () => {
   });
   it('works for labs, but not for turrets or storage', () => {
     const w = empty(), lab = add(w, 'lab', 10, 10, { blue: 10 }), gun = add(w, 'turret', 20, 20);
+    command(w, { type: 'research', id: 'drills' });
     for (const id of [lab.id, gun.id, getCore(w).id]) command(w, { type: 'switch', id, on: false });
     run(w, 10);
-    expect([w.points, lab.ore.blue, gun.paused, getCore(w).paused]).toEqual([0, 10, undefined, undefined]);
+    expect([w.studied.blue, lab.ore.blue, gun.paused, getCore(w).paused]).toEqual([0, 10, undefined, undefined]);
   });
 });
 
 describe('small ingredient buffers', () => {
   it('hold three crafts of each ingredient, whoever brings them', () => {
-    for (const [type, holds, res, most] of [['smelter', 'plate', 'blue', 6], ['smelter', 'screw', 'blue', 3], ['factory', 'ammo', 'plate', 3], ['lab', 'blue', 'blue', 3]] as [BuildingType, Res, Res, number][]) {
+    for (const [type, holds, res, most] of [['smelter', 'plate', 'blue', 6], ['smelter', 'screw', 'blue', 3], ['factory', 'ammo', 'plate', 3]] as [BuildingType, Res, Res, number][]) {
       for (const belt of [true, false]) {
         const w = empty(), m = add(w, type, 16, 10, {}, holds);
         add(w, 'depot', 10, 10, { [res]: 100 }, res);

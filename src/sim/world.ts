@@ -50,7 +50,7 @@ export interface Building {
   delivered: Amounts;
   done: boolean;
   ore: Amounts;
-  /** Depot: the item it stores. Lab: the item it is fed. Machine: the item it makes (see recipeOf). */
+  /** Depot: the item it stores. Machine: the item it makes (see recipeOf). Mining rig: the ore it digs. */
   holds: Res;
   /** Drones waiting to be built (Core only). */
   queue: number;
@@ -64,6 +64,8 @@ export interface Building {
   good: number;
   /** Workshop: the part it is working on. */
   part?: PartType;
+  /** Lab: what the current research still lacks. See askLabs. */
+  asks?: Partial<Amounts>;
   /** Story machines: broken down until repaired. */
   off?: boolean;
   /** Machines and labs: switched off by the player. They take nothing in and start nothing new. */
@@ -208,7 +210,7 @@ export interface World {
   nextId: number;
   rocks: number[];
   ore: number[];
-  /** 1 where the ore on a tile is red. */
+  /** Which ore a tile has: 0 blue, 1 red, 2 green. See ORES. */
   red: number[];
   oreMax: number[];
   buildings: Building[];
@@ -241,10 +243,11 @@ export interface World {
   mined: Amounts;
   /** Ammo made so far. */
   made: number;
-  /** Research points to spend, items eaten by labs so far, and upgrades bought. */
-  points: number;
+  /** Items used up by labs so far, finished technologies, the ones to work on next (the first is being worked on), and what was handed in for each. */
   studied: Amounts;
   research: string[];
+  queue: string[];
+  given: Record<string, Partial<Amounts>>;
   /** Drones repair damaged buildings without being told. */
   autoRepair: boolean;
   objective: number;
@@ -257,7 +260,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 8;
+export const WORLD_VERSION = 9;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -284,7 +287,7 @@ const freshThreat = (tick: number) => ({
   enemies: [] as Enemy[], shells: [] as World['shells'], fires: [] as World['fires'], goo: [] as World['goo'], leftOut: [] as EnemyType[], wave: 0, cleared: 0, nextWave: tick + WAVES.firstSeconds * TICKS_PER_SECOND, kills: 0, lost: false,
 });
 
-const freshResearch = () => ({ points: 0, studied: amounts(), research: [] as string[], autoRepair: true });
+const freshResearch = () => ({ studied: amounts(), research: [] as string[], queue: [] as string[], given: {} as World['given'], autoRepair: true });
 
 /** Brings a saved game up to date, or returns null if it cannot be used. */
 export function migrate(saved: any): World | null {
@@ -300,7 +303,7 @@ export function migrate(saved: any): World | null {
       drones: saved.drones.map((d: Drone) => ({ ...makeDrone(d.id, d.x, d.y), ...d })),
       mined: amounts({ blue: saved.mined }), red: new Array(saved.size * saved.size).fill(0),
     };
-    addRedPatches(w, 1); // the last upgrade below doubles it with the rest
+    addPatches(w, 1, 1); // the last upgrade below doubles it with the rest
     return migrate(w);
   }
   if (saved?.version === 2) {
@@ -338,7 +341,17 @@ export function migrate(saved: any): World | null {
     });
   }
   // Version 7 had only one kind of creature.
-  if (saved?.version === 7) return { ...saved, version: WORLD_VERSION, goo: [], leftOut: [], enemies: saved.enemies.map((e: Enemy) => ({ ...e, wave: saved.wave })) };
+  if (saved?.version === 7) return migrate({ ...saved, version: 8, goo: [], leftOut: [], enemies: saved.enemies.map((e: Enemy) => ({ ...e, wave: saved.wave })) });
+  if (saved?.version === 8) {
+    // Version 8 had research points instead of items for each technology, five kinds of items fewer, and no verdanite.
+    const { points: _, ...rest } = saved;
+    const w: World = {
+      ...rest, version: WORLD_VERSION, queue: [], given: {}, mined: amounts(saved.mined), studied: amounts(saved.studied), tally: amounts(saved.tally),
+      buildings: saved.buildings.map((b: Building) => ({ ...b, ore: amounts(b.ore), delivered: amounts(b.delivered) })),
+    };
+    if (!w.mission && !w.siege) addPatches(w, 2);
+    return w;
+  }
   return saved?.version === WORLD_VERSION ? saved : null;
 }
 
@@ -368,18 +381,17 @@ export function blob(size: number, rand: Rand, cx: number, cy: number, count: nu
 }
 
 /** Red is rare: a few small patches, none right beside the Core, kept clear of blue ore. */
-function addRedPatches(w: World, scale = ORE_RICHNESS) {
-  const n = w.size, rand = rng(w.seed * 53 + 7), mid = n / 2;
-  const built = new Set<number>();
+function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
+  const n = w.size, rand = rng(w.seed * 53 + (kind === 1 ? 7 : 31)), mid = n / 2;
+  const built = new Set<number>(w.belts.map((b) => b.tile));
   for (const b of w.buildings) {
     const d = BUILDINGS[b.type];
     for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) built.add(y * n + x);
   }
   const clear = (i: number) => {
-    if (w.oreMax[i] && !w.red[i]) return false;
-    return !w.oreMax[i] && !w.rocks[i] && !built.has(i) && ![1, -1, n, -n].some((o) => w.oreMax[i + o] && !w.red[i + o]);
+    return !w.oreMax[i] && !w.rocks[i] && !built.has(i) && ![1, -1, n, -n].some((o) => w.oreMax[i + o] && w.red[i + o] !== kind);
   };
-  for (const [count, dist, tiles, richness] of [[2, 14, 7, 10], [3, 24, 12, 16]]) {
+  for (const [count, dist, tiles, richness] of kind === 1 ? [[2, 14, 7, 10], [3, 24, 12, 16]] : [[3, 28, 14, 20]]) {
     const base = rand() * Math.PI * 2;
     for (let k = 0; k < count; k++) {
       // Try spots around the ring until one has room.
@@ -388,7 +400,7 @@ function addRedPatches(w: World, scale = ORE_RICHNESS) {
         const spots: number[] = [];
         if (blob(n, rand, mid + Math.cos(a) * r, mid + Math.sin(a) * r, tiles, clear, (i) => spots.push(i)) < tiles) continue;
         for (const i of spots) {
-          w.red[i] = 1;
+          w.red[i] = kind;
           w.ore[i] = w.oreMax[i] = Math.round(richness * scale * (0.8 + rand() * 0.4));
         }
         break;
@@ -439,7 +451,8 @@ export function createWorld(seed: number, mode?: ModeId): World {
       (i) => distToCore(i) > 6 && !w.ore[i], (i) => { w.rocks[i] = 1; });
   }
 
-  addRedPatches(w);
+  addPatches(w, 1);
+  addPatches(w, 2);
 
   for (let k = 0; k < DRONE.startCount; k++) {
     w.drones.push(makeDrone(w.nextId++, c.x - 1 + k * 2, c.y + 2.4));

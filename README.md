@@ -53,7 +53,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 
 ## Rules so far
 
-- **Two minerals.** Cyrium (blue; `blue` in the code) is common and pays for everything. Emberite (red; `red` in the code) is rare and goes into higher-level buildings.
+- **Three minerals.** Cyrium (blue; `blue` in the code) is common and pays for everything. Emberite (red) is rare and goes into higher-level buildings. Verdanite (green) lies far out and goes into alloy.
 - Each ore tile fits one drone. A drone carries 4 of one ore per trip, to the nearest storage that takes it.
 - The Core holds both ores. A depot holds only one item (either ore, plates or ammo), and can be changed at any time. Drones then move the old contents to other storage, and whatever has no room there is lost.
 - Ore is physical: it sits in a particular building until a drone moves it. New drones use only cyrium in the Core.
@@ -75,10 +75,11 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - The swarm prefers some targets: turrets, then drone bays, depots and the Core, with unfinished sites and belts last. It weighs that against distance, so a far-off decoy does not work. Factories and smelters rank just below turrets. Shield pylons are only attacked when the shield is in the way.
 - Shoot one and it turns on that turret, along with others nearby (they turn orange). They go around obstacles, and break through only when walled off.
 - Drones fly, so the swarm ignores them.
-- Labs eat items and turn them into research points (cyrium 1, plate 4, ammo 4, emberite 5). Points are not a physical thing; they are spent on upgrades. Tier 2 opens after labs have studied 20 plates, tier 3 after 40 ammo.
+- Research is a tree (`UPGRADES` in `src/sim/research.ts`). Every technology lists what has to come first and the items it needs. Labs collect exactly those items, one technology at a time, from a list the player puts together. What was handed in stays if the order changes. The story uses the same tree; what needs verdanite is out of reach on its maps before the last.
 - Drones repair damaged buildings with cyrium. Idle ones do it by themselves while auto-repair is on, and miners help when something is badly hurt. Loading turrets comes first. A drone sent to a pylon or drone bay stays there and looks after everything around it.
-- Smelters turn cyrium into plates or screws, or emberite into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + cyrium = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both.
-- Special turrets are unlocked by research and need their own supplies: mortar (shells), flamethrower and venom (chemicals), cryo and tesla (coils), laser and marking beacon (power cells).
+- Smelters turn cyrium into plates or screws, or emberite into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + cyrium = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both. Research adds alloy (verdanite + 2 plates) and circuits (2 coils + plate), and the fabricator, which makes frames (2 alloy, 2 sprockets, 4 screws) and processors (2 circuits, power cell, 2 chemicals). These take 4 and 8 seconds, so several machines side by side pay off.
+- A mining rig stands on ore and digs up everything under and right beside it, for a belt to take away.
+- Special turrets are unlocked by research and need their own supplies: mortar (shells), flamethrower and venom (chemicals), cryo and tesla (coils), laser and marking beacon (power cells), railgun (alloy).
 - Effects work together. Lightning hits chilled creatures twice as hard, fire blows up poisoned ones, fire and ice cancel each other, poison jumps on when its victim dies, and marked creatures take 50% more damage from everything.
 - The base is modelled in code, in one style: pale panels, slate frames, amber edges, cyan lights and an inked outline. `src/view/kit.ts` has the paints and shapes, `src/view/models.ts` every building, belt piece, item and drone, `src/view/bugs.ts` every creature. Buildings that work are lit from inside, and go dark when switched off. `src/view/land.ts` makes the ground, rocks, minerals and plants from the map's seed.
 - L hides the labels with ammo and stock. Clicking the wave box shrinks it to a timer, and clicking an open menu tab folds it away. The browser remembers all three.

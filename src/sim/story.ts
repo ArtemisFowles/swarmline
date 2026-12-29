@@ -19,7 +19,8 @@ export function noisy(w: World): boolean {
   const reach = missionOf(w)?.run?.quiet, at = reach ? machine(w)?.[0] : undefined;
   if (!reach || !at) return false;
   const c = centre(at);
-  return w.drones.some((d) => d.status === 'mining' && Math.hypot(d.x - c.x, d.y - c.y) <= reach);
+  return w.drones.some((d) => d.status === 'mining' && Math.hypot(d.x - c.x, d.y - c.y) <= reach)
+    || w.buildings.some((b) => b.type === 'rig' && b.timer > 0 && Math.hypot(centre(b).x - c.x, centre(b).y - c.y) <= reach);
 }
 
 export function stepMission(w: World, ev: GameEvent[]) {
