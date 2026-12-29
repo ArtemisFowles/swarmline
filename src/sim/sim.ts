@@ -1,9 +1,9 @@
 import { MARKS, CRAFTS_HELD,
-  AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
+  AUTO_LOAD, BELT, GATE, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
   amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
-import { sendGroup, stepCombat } from './combat';
+import { sendGroup, stepCombat, surge } from './combat';
 import { nextMark, LAB, allowed, askLabs, asksFor, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
@@ -44,6 +44,8 @@ export type Command =
   | { type: 'send-enemy'; enemy: EnemyType }
   /** Has a machine upgraded, with `all` every one of its kind that can be. Asked again while under way, it is called off. */
   | { type: 'raise'; id: number; all?: boolean }
+  /** Powers up the next stage of the Gate, once everything for it is there. */
+  | { type: 'charge'; id: number }
   | { type: 'research'; id: string; first?: boolean }
   /** Brings the next wave at once. */
   | { type: 'call-wave' }
@@ -59,6 +61,9 @@ export type GameEvent =
   | { type: 'built'; id: number }
   /** A machine has reached its next version. */
   | { type: 'raised'; id: number }
+  /** A stage of the Gate is being powered up, or is finished. Counted from 1. */
+  | { type: 'charging'; id: number; stage: number }
+  | { type: 'stage'; id: number; stage: number }
   | { type: 'drone-built'; id: number }
   | { type: 'objective'; index: number }
   | { type: 'wave'; wave: number }
@@ -66,7 +71,7 @@ export type GameEvent =
   /** `enemy` is the one aimed at, `hp` what the shot left it with, and `good` whether it was real ammo. */
   | { type: 'shot'; turret: number; x: number; y: number; enemy: number; hp: number; good: boolean; hits?: { x: number; y: number }[] }
   /** Something that spreads out from a point: a shell landing, or a poisoned creature blowing up. */
-  | { type: 'blast'; x: number; y: number; reach: number; kind: 'shell' | 'toxic' | 'goo' }
+  | { type: 'blast'; x: number; y: number; reach: number; kind: 'shell' | 'warhead' | 'toxic' | 'goo' }
   | { type: 'killed'; id: number; enemy: EnemyType; x: number; y: number; /** It came straight back, and what the kill paid. */ back?: boolean; pay?: number }
   | { type: 'attacked'; id: number }
   | { type: 'destroyed'; building: BuildingType; x: number; y: number }
@@ -96,6 +101,15 @@ const STEP = DRONE.speed / TICKS_PER_SECOND;
 export const getBuilding = (w: World, id: number) => w.buildings.find((b) => b.id === id);
 export const getCore = (w: World) => w.buildings.find((b) => b.type === 'core')!;
 export const getWorkshop = (w: World) => w.buildings.find((b) => b.type === 'workshop');
+export const getGate = (w: World) => w.buildings.find((b) => b.type === 'gate');
+/** Collects a set list of items: a workshop for its part, the Gate for its next stage. */
+export const collects = (b: Building) => b.type === 'workshop' || b.type === 'gate';
+/** What such a building is collecting for now. */
+export const billFor = (b: Building): [Res, number][] | undefined => (b.type === 'gate' ? GATE.stages[b.stage ?? 0]?.needs : b.part && PARTS[b.part].needs);
+/** Whether the next stage of the Gate can be powered up. */
+export const canCharge = (b: Building) => b.type === 'gate' && b.done && !b.timer && !b.off && !!billFor(b)?.every(([r, n]) => b.ore[r] >= n);
+/** Once the Gate has started on its first stage, it stays where it is. */
+export const isFixed = (b: Building) => b.type === 'gate' ? !!b.stage : !BUILDINGS[b.type].buildable;
 export const isStore = (b: Building) => b.done && (b.type === 'core' || b.type === 'depot');
 export const accepts = (b: Building, r: Res) => isStore(b) && (b.type !== 'depot' || b.holds === r);
 /** A depot that is being cleared shares its room between old and new contents. */
@@ -112,20 +126,20 @@ export const leftovers = (b: Building): Res[] => (b.type === 'depot' ? RESOURCES
 export const lostBySwitch = (w: World, b: Building, to: Res) =>
   RESOURCES.reduce((n, r) => n + (r === to ? 0 : Math.max(0, b.ore[r] - (roomFor(w, r) - space(b, r)))), 0);
 /** Whether a building uses things up to make something, so that it can be switched off. */
-export const switchable = (b: { type: BuildingType }) => !!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab || b.type === 'workshop';
+export const switchable = (b: { type: BuildingType }) => !!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab || b.type === 'workshop' || b.type === 'cannon';
 /** What a machine or lab works with. */
-export const inputsOf = (b: Building): Res[] => (b.part ? PARTS[b.part].needs.map(([r]) => r) : BUILDINGS[b.type].lab ? RESOURCES.filter((r) => b.asks?.[r]) : recipeOf(b)?.needs.map(([r]) => r) ?? []);
+export const inputsOf = (b: Building): Res[] => (collects(b) ? billFor(b)?.map(([r]) => r) ?? [] : BUILDINGS[b.type].lab ? RESOURCES.filter((r) => b.asks?.[r]) : recipeOf(b)?.needs.map(([r]) => r) ?? []);
 /** Whether drones and belts may take an item from a building: anything in storage, and anything in a machine that it has no use for itself. */
 export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || ((!!BUILDINGS[b.type].makes || b.type === 'rig') && !inputsOf(b).includes(r)));
-/** How many of an item the workshop needs for the part it is making. */
-export const partNeed = (b: Building, r: Res) => (b.part ? PARTS[b.part].needs.find(([k]) => k === r)?.[1] ?? 0 : 0);
+/** How many of an item a workshop or the Gate needs for what it is making. */
+export const partNeed = (b: Building, r: Res) => billFor(b)?.find(([k]) => k === r)?.[1] ?? 0;
 /** How many of an ingredient one craft takes. */
 export const perCraft = (b: Building, r: Res) => recipeOf(b)?.needs.find(([k]) => k === r)?.[1] ?? 0;
 /** Room for an item a machine or lab works with. */
 export function intake(b: Building, r: Res): number {
   const def = BUILDINGS[b.type];
   if (!b.done || b.paused || !inputsOf(b).includes(r)) return 0;
-  if (b.type === 'workshop') return Math.max(0, partNeed(b, r) - b.ore[r]);
+  if (collects(b)) return Math.max(0, partNeed(b, r) - b.ore[r]);
   if (def.lab) return Math.max(0, Math.min(b.asks![r]!, LAB.room - RESOURCES.reduce((n, k) => n + b.ore[k], 0)));
   return Math.max(0, CRAFTS_HELD * perCraft(b, r) - b.ore[r]);
 }
@@ -152,6 +166,10 @@ export function craftProgress(w: World, b: Building): number | undefined {
     const { needs, seconds } = PARTS[b.part], all = needs.reduce((n, [, k]) => n + k, 0);
     return b.timer ? 1 - b.timer / (seconds * TICKS_PER_SECOND) : needs.reduce((n, [r, k]) => n + Math.min(k, b.ore[r]), 0) / all;
   }
+  if (b.type === 'gate' && b.done) {
+    const needs = billFor(b);
+    return b.timer ? 1 - b.timer / (GATE.seconds * TICKS_PER_SECOND) : needs && needs.reduce((n, [r, k]) => n + Math.min(k, b.ore[r]), 0) / needs.reduce((n, [, k]) => n + k, 0);
+  }
   if (b.type !== 'core' || !b.queue) return undefined;
   return b.timer ? 1 - b.timer / (DRONE.buildSeconds * TICKS_PER_SECOND) : 0;
 }
@@ -170,7 +188,7 @@ export function buildingAt(w: World, tx: number, ty: number): Building | undefin
 export const inArea = (w: World, x0: number, y0: number, x1: number, y1: number) => w.buildings.filter((b) => {
   const d = BUILDINGS[b.type];
   if (w.siege) { const c = centre(b), r = PAD / 2; return fillsPad(b.type) && c.x - r < x1 + 1 && c.x + r > x0 && c.y - r < y1 + 1 && c.y + r > y0; }
-  return d.buildable && b.x <= x1 && b.y <= y1 && b.x + d.w > x0 && b.y + d.h > y0;
+  return d.buildable && !isFixed(b) && b.x <= x1 && b.y <= y1 && b.x + d.w > x0 && b.y + d.h > y0;
 });
 
 /** Belts can run underneath anything that neither stores nor makes things. Turrets take what they need as it passes. */
@@ -188,7 +206,7 @@ export const broughtTo = (b: Building): Amounts => b.raise ?? b.delivered;
 export function canPlace(w: World, type: BuildingType, x: number, y: number): boolean {
   if (w.siege) return canBuildTower(w, type, x, y);
   const d = BUILDINGS[type];
-  if (type === 'workshop' && w.buildings.some((b) => b.type === 'workshop')) return false;
+  if ((type === 'workshop' || type === 'gate') && w.buildings.some((b) => b.type === type)) return false;
   if (!d.buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
   // Never half on high ground, and shields need level ground all the way.
   const high = w.high?.[y * w.size + x];
@@ -340,7 +358,7 @@ export function command(w: World, c: Command): GameEvent[] {
     }
     case 'place': {
       if (!unlocked(w, c.building)) break;
-      if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : 'Can’t build there'); break; }
+      if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : 'Can’t build there'); break; }
       const site = newSite(w, c.building, c.x, c.y);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
       else if (c.building === 'rig') site.holds = underRig(w, c.x, c.y)!.res;
@@ -384,9 +402,20 @@ export function command(w: World, c: Command): GameEvent[] {
       if (short.length) notice(`Drones bring the parts once there are any: ${short.map((r) => NOUN[r]).join(' and ')}`);
       break;
     }
+    case 'charge': {
+      const b = getBuilding(w, c.id);
+      if (!b || !canCharge(b)) break;
+      const { needs, force } = GATE.stages[b.stage ?? 0];
+      for (const [r, n] of needs) b.ore[r] -= n;
+      b.stage = (b.stage ?? 0) + 1;
+      b.timer = GATE.seconds * TICKS_PER_SECOND;
+      surge(w, b, force);
+      ev.push({ type: 'charging', id: b.id, stage: b.stage });
+      break;
+    }
     case 'demolish': {
       const b = getBuilding(w, c.id);
-      if (!b || !BUILDINGS[b.type].buildable) break;
+      if (!b || !BUILDINGS[b.type].buildable || isFixed(b)) break;
       const others = w.buildings.filter((o) => o !== b);
       const room = (r: Res) => others.reduce((n, o) => n + space(o, r), 0);
       if (RESOURCES.some((r) => room(r) < b.ore[r])) {
@@ -694,7 +723,7 @@ function stepFeed(w: World, d: Drone, id: number) {
   }
   const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r));
   // A workshop and a lab take whatever is still missing. A machine takes a little of everything.
-  const lab = !!BUILDINGS[m.type].lab, shop = m.type === 'workshop' || lab, several = !shop && needs.length > 1;
+  const lab = !!BUILDINGS[m.type].lab, shop = collects(m) || lab, several = !shop && needs.length > 1;
   const crew = shop && !lab ? [] : w.drones.filter((o) => o !== d && o.job?.kind === 'feed' && o.job.machine === id);
   const held = (of: Drone[], r: Res) => of.reduce((n, o) => n + (o.cargoType === r ? o.cargo : 0), 0);
   const waiting = crew.filter((o) => o.cargo && Math.hypot(o.x - c.x, o.y - c.y) < 4);
@@ -762,7 +791,7 @@ function stepItems(w: World, ev: GameEvent[]) {
 /** Ore a turret has room for. */
 export function ammoRoom(w: World, b: Building): number {
   const t = BUILDINGS[b.type].turret;
-  return t && b.done ? Math.floor((maxShots(w, b) - b.ammo) / t.shotsPerOre) : 0;
+  return t && b.done && !b.paused ? Math.floor((maxShots(w, b) - b.ammo) / t.shotsPerOre) : 0;
 }
 const fullness = (w: World, b: Building) => b.ammo / maxShots(w, b);
 
@@ -1074,6 +1103,11 @@ function stepMachine(w: World, b: Building, ev: GameEvent[]) {
     if (b.timer || b.paused || needs.some(([r, n]) => b.ore[r] < n)) return;
     for (const [r, n] of needs) b.ore[r] -= n;
     b.timer = seconds * TICKS_PER_SECOND;
+    return;
+  }
+  if (b.type === 'gate') {
+    // It only counts down while it runs, so it has to be kept in one piece.
+    if (b.done && b.timer && !b.off && --b.timer === 0) { w.gate = b.stage; ev.push({ type: 'stage', id: b.id, stage: b.stage! }); }
     return;
   }
   const def = BUILDINGS[b.type], recipe = recipeOf(b);

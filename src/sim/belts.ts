@@ -1,5 +1,5 @@
 import { CRAFTS_HELD, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, feeds, getBuilding, getCore, inputsOf, intake, isStore, loadTurret, partNeed, passesUnder, perCraft, space } from './sim';
+import { accepts, ammoRoom, buildingAt, canTake, collects, feeds, getBuilding, getCore, inputsOf, intake, isStore, loadTurret, partNeed, passesUnder, perCraft, space } from './sim';
 import { bonus, craftTicks } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
@@ -207,8 +207,8 @@ function deliver(w: World, b: Building, r: Res): boolean {
   if (leftover(b, r) || (unblocks(b, r) && b.ore[r] >= MOST_COMING)) { getCore(w).ore[r]++; return true; }
   if (intake(b, r) > 0 || unblocks(b, r)) { b.ore[r]++; return true; }
   if (feeds(b, r) && ammoRoom(w, b) >= 1) { loadTurret(b, r, 1); return true; }
-  // A workshop keeps whatever is still on its way, so the next part never waits behind the last one's items.
-  if (b.type === 'workshop' && b.done) { b.ore[r]++; return true; }
+  // A workshop and the Gate keep whatever is still on its way, so the next part never waits behind the last one's items.
+  if (collects(b) && b.done) { b.ore[r]++; return true; }
   return false;
 }
 
@@ -239,14 +239,14 @@ const level = (w: World, n: Net, to: Building[], r: Res, only = false) =>
  */
 function supply(w: World, n: Net, b: Belt, route: Route, r: Res): number {
   const ends = endsOf(w, route);
-  if (!ends.some((e) => combines(e) || e.type === 'workshop')) return 0;
+  if (!ends.some((e) => combines(e) || collects(e))) return 0;
   const takers = takersOf(ends, r);
   if (!takers.length) return 0;
-  const have = level(w, n, takers, r), shop = takers.find((e) => e.type === 'workshop');
+  const have = level(w, n, takers, r), shop = takers.find((e) => collects(e));
   // Where a line splits, only as much is on the way as gets used up in the time it takes. Otherwise two ingredients fill the belt, and a third can't get on.
   const trip = n.far.get(b)! / (SPEED * bonus(w).belt);
   const wants = takers.some((e) => {
-    if (e.type === 'workshop') return have < partNeed(e, r);
+    if (collects(e)) return have < partNeed(e, r);
     if (isStore(e)) return space(e, r) > coming(w, n, takers, r);
     if (!combines(e)) return have < 2 * CRAFTS_HELD * perCraft(e, r);
     // Never further ahead of the other ingredient than fits inside, or it would block the line for it.
@@ -283,7 +283,7 @@ function load(w: World, n: Net, b: Belt, route: Route) {
   }
 }
 
-const receives = (w: World, b: Building, r: Res) => !b.paused && (space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || unblocks(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (b.type === 'workshop' && b.done));
+const receives = (w: World, b: Building, r: Res) => !b.paused && (space(b, r) > 0 || intake(b, r) > 0 || leftover(b, r) || unblocks(b, r) || (feeds(b, r) && ammoRoom(w, b) >= 1) || (collects(b) && b.done));
 
 /** Gives the item in the middle of a splitter the next way out that is free and has a use for it. */
 function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {

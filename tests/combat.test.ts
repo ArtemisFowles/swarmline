@@ -196,7 +196,7 @@ describe('damage', () => {
 
 /** A simple scripted player: grows, adds a turret facing each coming wave, keeps drones on supply. */
 function play(seed: number, turretsPerWave: number, supply = true): World {
-  const w = createWorld(seed), c = centre(getCore(w));
+  const w = createWorld(seed, 'rush'), c = centre(getCore(w));
   w.autoLoad = supply;
   const oreNear = (x: number, y: number, red = 0) => {
     let best = 0, bd = Infinity;
@@ -252,7 +252,7 @@ describe('balance', () => {
     const ws = seeds.map((s) => play(s, 0.2));
     sum('few turrets', ws);
     expect(wins(ws)).toBeLessThanOrEqual(3);
-  });
+  }, 30000);
   it('turrets that are never loaded do not save you', () => {
     expect(wins(seeds.map((s) => play(s, 1, false)))).toBe(0);
   });

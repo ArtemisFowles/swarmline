@@ -187,7 +187,7 @@ export class Menu {
       return b;
     }));
     $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')), this.siegeCard(),
-      card('open', 'Open map', 'Free play. Choose which creatures come, and try each one out.', 'No score kept'));
+      card('open', 'Open map', 'The long game: build up, clear the nests and open the Gate.', this.progress.gate ? `Gate opened in ${clock(this.progress.gate)}` : 'The Gate is still closed'));
     const d = $<HTMLDialogElement>('menu');
     if (!d.open) d.showModal();
   }
@@ -237,8 +237,8 @@ export class Menu {
   brief(id: Slot, read = true) {
     const m = MISSIONS.find((o) => o.id === id), mode = ALL_MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
     $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
-    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a big new map, with ${WAVES.goal} waves to survive. Look for high ground for your turrets and heat vents for your machines, and go after the nests that the swarm comes from. Every map is different. You can carry on for as long as you like afterwards.`)]),
-      ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : []));
+    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a big new map, and a long one. Build up your factories, go after the nests that the swarm comes from, and open the Gate: four stages, each needing hundreds of items, and each bringing the whole swarm down on you. Every map is different. You can carry on for as long as you like afterwards.`)]),
+      ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : id === 'open' && this.progress.gate ? [el('p', 'best', `Best: ${clock(this.progress.gate)}`)] : []));
     $('brief-goals').replaceChildren(...(m ? [...this.bonus(m.id, this.progress.missions[doneKey(m.id, this.hard)]?.got ?? []), el('h2', '', 'Difficulty'), ...this.hards(() => this.brief(id, false))] : id === 'maze' ? this.seeds(w) : []));
     const go = $('brief-go'), fresh = $('brief-new');
     go.textContent = w ? `Continue from ${clock(w.tick)}${m ? `, ${HARD[hardOf(w)].name}` : ''}` : m ? 'Begin mission' : 'Start';
@@ -310,8 +310,9 @@ export class Menu {
       title = won ? `${mode!.name} held` : beaten(w.cleared);
       add(won ? `${SIEGE.waves} waves beaten with ${w.siege.lives} of ${SIEGE.lives} lives left, and ${w.kills} kills. You can play on for a higher score.` : `Too many got through. You lasted ${time}, with ${w.kills} kills.`);
     } else if (mode) { title = beaten(w.cleared); add(`The Core fell after ${time}, with ${w.kills} kills.`); }
+    else if (won && w.gate) { title = 'The Gate is open'; add(`It took you ${clock(w.finishedTick ?? w.tick)}, ${w.cleared} waves and ${w.kills} kills. You can keep playing on this map.`); add(better ? 'A new best on this device' : `Best: ${clock(this.progress.gate ?? 0)}`, 'best'); }
     else if (won) add(`All ${WAVES.goal} waves beaten, with ${w.kills} kills. The swarm keeps growing if you want to see how far you get.`);
-    else add(`You beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'} and killed ${w.kills} in ${time}. Survive ${WAVES.goal} waves to win.`);
+    else add(`You beat ${w.cleared} ${w.cleared === 1 ? 'wave' : 'waves'} and killed ${w.kills} in ${time}. ${w.nests ? 'Open the Gate to win.' : `Survive ${WAVES.goal} waves to win.`}`);
     if (mode && (won || !onClock(mode.id))) add(better ? 'A new best on this device' : this.best(mode.id), 'best');
     $('end-title').textContent = title;
     $('end-text').replaceChildren(...says);

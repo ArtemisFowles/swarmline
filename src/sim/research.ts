@@ -16,8 +16,9 @@ export interface Bonus {
   shield: number; repair: number; mend: number;
   blast: number; toxic: number;
   drones: number;
+  /** Speed of every machine. */ pace: number;
 }
-const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0 };
+const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0, pace: 1 };
 
 export interface Upgrade {
   id: string; name: string; text: string;
@@ -29,6 +30,8 @@ export interface Upgrade {
   unlocks?: BuildingType;
   /** Items that machines can make from then on. */
   teaches?: Res[];
+  /** Only on maps with nests, or only in the open game. */
+  where?: 'nests' | 'open';
   /** How far down it is drawn. How far right follows from what comes before it. */
   row: number;
 }
@@ -75,6 +78,9 @@ export const UPGRADES: Upgrade[] = [
   { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'fabricator'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
   { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['fabricator', 'laser'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
   { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['fabricator', 'damage2', 'laser'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
+  { id: 'cannon', name: 'Siege cannon', text: 'New turret: destroys nests from very far away, with warheads', after: ['fabricator', 'damage2'], cost: { frame: 30, processor: 20 }, unlocks: 'cannon', teaches: ['warhead'], where: 'nests', row: 5.4 },
+  // The end of the open game.
+  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['network', 'fortress', 'plasma'], cost: { alloy: 60, frame: 60, processor: 60 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 1.7 },
 ];
 const BY_ID = new Map(UPGRADES.map((u) => [u.id, u]));
 export const upgrade = (id: string) => BY_ID.get(id);
@@ -96,11 +102,15 @@ export const current = (w: World): Upgrade | undefined => BY_ID.get(w.queue[0]);
 export type State = 'done' | 'now' | 'queued' | 'open' | 'later' | 'never';
 /** Some maps have no verdanite, so whatever needs it is out of reach there. */
 export const hasGreen = (w: World) => w.red.includes(2);
+/** The game without a set end, or a score to beat. */
+export const isOpen = (w: World) => !w.mission && !w.mode && !w.siege;
+/** Whether a technology is part of this kind of game at all. */
+export const partOf = (w: World, u: Upgrade) => (u.where === 'nests' ? !!w.nests : u.where === 'open' ? isOpen(w) && hasGreen(w) : true);
 const reachable = (w: World, u: Upgrade): boolean => hasGreen(w) || !(u.cost.green || u.after.some((id) => !w.research.includes(id) && !reachable(w, BY_ID.get(id)!)));
 export function stateOf(w: World, u: Upgrade): State {
   if (w.research.includes(u.id)) return 'done';
   const at = w.queue.indexOf(u.id);
-  return at === 0 ? 'now' : at > 0 ? 'queued' : !reachable(w, u) ? 'never' : u.after.every((id) => w.research.includes(id)) ? 'open' : 'later';
+  return at === 0 ? 'now' : at > 0 ? 'queued' : !partOf(w, u) || !reachable(w, u) ? 'never' : u.after.every((id) => w.research.includes(id)) ? 'open' : 'later';
 }
 /** Everything that still has to be done for a technology, in order, itself included. */
 export function pathTo(w: World, id: string, path: string[] = []): string[] {
@@ -162,13 +172,16 @@ export function options(w: World, type: BuildingType): Res[] {
   return w.buildings.some((b) => b.type === 'assembler' || b.type === 'rig' || !BASIC.includes(recipeOf(b)?.to ?? 'blue')) ? RESOURCES.filter((r) => known(w, r)) : BASIC;
 }
 
-const sums = new WeakMap<string[], { count: number; bonus: Bonus }>();
-/** What all finished research adds up to. */
+const sums = new WeakMap<string[], { count: number; gate: number; bonus: Bonus }>();
+/** What all finished research adds up to, and the finished stages of the Gate. */
 export function bonus(w: World): Bonus {
-  const old = sums.get(w.research);
-  if (old?.count === w.research.length) return old.bonus;
+  const old = sums.get(w.research), gate = w.gate ?? 0;
+  if (old?.count === w.research.length && old.gate === gate) return old.bonus;
   const b: Bonus = Object.assign({}, BASE, ...UPGRADES.filter((u) => w.research.includes(u.id)).map((u) => u.gives));
-  sums.set(w.research, { count: w.research.length, bonus: b });
+  if (gate >= 1) b.drones += 6;
+  if (gate >= 2) b.pace *= 1.25;
+  if (gate >= 3) b.damage *= 1.25;
+  sums.set(w.research, { count: w.research.length, gate, bonus: b });
   return b;
 }
 
@@ -182,7 +195,7 @@ export const onVent = (w: World, b: { type: BuildingType; x: number; y: number }
   return !!w.vents?.some((t) => { const x = (t % w.size) - b.x, y = Math.floor(t / w.size) - b.y; return x >= 0 && y >= 0 && x < d.w && y < d.h; });
 };
 /** How fast a machine works, compared with a new one on ordinary ground. */
-export const paceOf = (w: World, b: Building) => MARKS.speed[(b.mark ?? 1) - 1] * (MARKS.cost[b.type] && onVent(w, b) ? LAND.vent : 1);
+export const paceOf = (w: World, b: Building) => bonus(w).pace * MARKS.speed[(b.mark ?? 1) - 1] * (MARKS.cost[b.type] && onVent(w, b) ? LAND.vent : 1);
 /** What the next version of a machine takes, if there is one and it has been researched. */
 export const nextMark = (w: World, b: Building): Partial<Amounts> | undefined => (b.done && !b.raise && bonus(w).mark > (b.mark ?? 1) ? MARKS.cost[b.type]?.[(b.mark ?? 1) - 1] : undefined);
 /** Whether a building stands on the high ground of a wide map. */
@@ -200,7 +213,8 @@ export function shotDamage(w: World, b: { type: BuildingType; ups?: Upgrade3[]; 
 export const ranked = (b: { ups?: Upgrade3[]; spot?: SpotKind }, what: Upgrade3, share = 1) => (b.ups ?? []).reduce((n, u, k) => (u === what ? n * (1 + RANKS.gain[k] * share) : n), b.spot === what ? 1 + SPOTS[b.spot].gain * (what === 'range' ? 1 : share) : 1);
 /** The share of its speed that a cryo turret takes from a creature in tower defense. */
 export const chillOf = (b: { ups?: Upgrade3[]; spot?: SpotKind }) => 1 - EFFECTS.chill.pace + (b.ups ?? []).reduce((n, u, k) => n + (u === 'power' ? RANKS.cold[k] : 0), b.spot === 'power' ? 0.05 : 0);
-export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * bonus(w).shots);
+/** Warheads are too dear to have more of them lying in a magazine. */
+export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * (b.type === 'cannon' ? 1 : bonus(w).shots));
 export const reach = (w: World, b: { type: BuildingType; x?: number; y?: number; ups?: Upgrade3[]; spot?: SpotKind }) => (BUILDINGS[b.type].turret!.range + bonus(w).range + (onHigh(w, b) ? LAND.view : 0)) * ranked(b, 'range', RANKS.half)
   * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);
 

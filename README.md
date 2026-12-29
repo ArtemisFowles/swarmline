@@ -80,7 +80,8 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - Smelters turn cyrium into plates or screws, or emberite into flux. Assemblers combine two items: plate + screw = sprocket, flux + screw = coil, plate + sprocket = 2 shells, flux + cyrium = 3 chemicals, coil + sprocket = 2 power cells. One belt can bring both. Research adds alloy (verdanite + 2 plates) and circuits (2 coils + plate), and the fabricator, which makes frames (2 alloy, 2 sprockets, 4 screws) and processors (2 circuits, power cell, 2 chemicals). These take 4 and 8 seconds, so several machines side by side pay off.
 - Machines and rigs are upgraded one by one, once Mark 2 and Mark 3 have been researched (`MARKS` in `src/sim/data.ts`). Drones bring the components and the machine keeps working meanwhile. Mark 2 is twice as fast as a new machine, Mark 3 three times.
 - The open map and the scored games are played on 128 by 128 tiles, the story on 64. Wide maps (`carve` in `src/sim/world.ts`) have high ground (turrets on it reach 2 tiles farther, the swarm climbs it slowly, belts and shields need level ground), chasms that only drones cross, and heat vents (a machine built over one works 50% faster).
-- On wide maps waves come from five nests, next to rich verdanite. A nest hatches guards while something stands close to it, and mends when left alone. Each one destroyed makes every wave 12% smaller.
+- On wide maps waves come from five nests, next to rich verdanite. A nest hatches guards while something stands close to it, and mends when left alone. Each one destroyed makes every wave 12% smaller. The siege cannon does it from 40 tiles away: it fires only at nests, and its warheads take 2 frames, a processor and 4 shells each.
+- The open map is won by opening the Gate (`GATE` in `src/sim/data.ts`). It is built up in four stages. Each needs hundreds of items, by belt or drone, and then has to be powered up for 90 seconds while every nest attacks at once. It breaks down instead of being destroyed, and the countdown waits for repairs. Finished stages give 6 more drones, 25% faster machines and 25% more damage. After wave 10 the open map's waves grow by the same amount each time and come every 2 minutes; the scored games keep their steeper ones.
 - A mining rig stands on ore and digs up everything under and right beside it, for a belt to take away.
 - Special turrets are unlocked by research and need their own supplies: mortar (shells), flamethrower and venom (chemicals), cryo and tesla (coils), laser and marking beacon (power cells), railgun (alloy).
 - Effects work together. Lightning hits chilled creatures twice as hard, fire blows up poisoned ones, fire and ice cancel each other, poison jumps on when its victim dies, and marked creatures take 50% more damage from everything.
@@ -98,7 +99,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - [x] 4. Conveyor belts, automatic turret loading
 - [x] 5. Production: smelter, ammo factory, belts through buildings, splitters, shield walls
 - [x] 6. Swarms, nests, wide maps with terrain
-- [ ] A long end goal that takes large amounts of crafted parts
+- [x] A long end goal that takes large amounts of crafted parts
 - [x] 7. Research tree
 - [x] Special turrets, two-ingredient assemblers, tabbed build menu
 - [ ] 8. Tutorial, balancing, polish

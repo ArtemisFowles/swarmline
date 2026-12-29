@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeEnemy, waveMix } from '../src/sim/combat';
+import { makeEnemy, waveMix, sizeOf } from '../src/sim/combat';
 import { BUILDINGS, ENEMIES, ENEMY, ENEMY_TYPES, TICKS_PER_SECOND, WAVES, amounts, type BuildingType, type EnemyType } from '../src/sim/data';
 import { command, getCore, step, type GameEvent } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, WORLD_VERSION, type World } from '../src/sim/world';
@@ -38,7 +38,7 @@ describe('waves', () => {
         expect(mix[0].type).toBe('crawler');
         expect(mix.length).toBeLessThanOrEqual(1 + WAVES.kinds);
         expect(mix.every((m) => ENEMIES[m.type].from! <= n && m.count > 0)).toBe(true);
-        expect(Math.abs(worth - WAVES.size(n))).toBeLessThanOrEqual(4);
+        expect(Math.abs(worth - sizeOf(w, n))).toBeLessThanOrEqual(4);
         if (ENEMY_TYPES.some((t) => t !== 'crawler' && ENEMIES[t].from === n)) expect(mix.some((m) => ENEMIES[m.type].from === n)).toBe(true);
       }
     }

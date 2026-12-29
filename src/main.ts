@@ -1,6 +1,6 @@
 import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
-import { BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
+import { GATE, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
 import { UPGRADES } from './sim/research';
 import { goalsOf } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
@@ -80,6 +80,8 @@ function handle(events: GameEvent[]) {
     if (e.type === 'belt-cut') hud.toast('The swarm cut a belt');
     if (e.type === 'destroyed') hud.toast(`${BUILDINGS[e.building].name} destroyed`);
     if (e.type === 'raised') { const b = getBuilding(world, e.id); if (b) hud.toast(`${BUILDINGS[b.type].name} is now Mark ${b.mark}`); }
+    if (e.type === 'charging') hud.toast(`Stage ${e.stage} is powering up. The whole swarm is coming for the Gate`);
+    if (e.type === 'stage' && e.stage < GATE.stages.length) hud.toast(`Stage ${e.stage} finished: ${GATE.stages[e.stage - 1].gives}`);
     if (e.type === 'broken') hud.toast(`${BUILDINGS[e.building].name} broke down. Drones have to repair it`);
     if (e.type === 'say') menu.say(e.lines);
     if (e.type === 'ranked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} can be upgraded`);
@@ -121,7 +123,7 @@ const drawSwarm = () => hud.swarm(world, (enemy, on) => { send({ type: 'use-enem
 });
 const flip = () => { const b = input.building === null ? undefined : getBuilding(world, input.building); if (b) send({ type: 'switch', id: b.id, on: !!b.paused }); };
 /** Upgrades the machine that is selected, or with `all` every one like it. */
-const raise = (all = false) => { if (input.building !== null) send({ type: 'raise', id: input.building, all }); };
+const raise = (all = false) => { if (input.building !== null) send(getBuilding(world, input.building)?.type === 'gate' ? { type: 'charge', id: input.building } : { type: 'raise', id: input.building, all }); };
 const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
 function removeBelts(all: boolean) {
   if (input.belt === null) return;

@@ -15,15 +15,15 @@ const FILES = import.meta.glob<string>('../../assets/sound/*.{mp3,ogg,wav,m4a}',
 
 /** How loud each sound is, and how many seconds must pass before the same one starts again. */
 const MIX: Partial<Record<SoundName, [loud: number, gap: number]>> = {
-  rail: [0.7, 0.1], gun: [0.42, 0.05], heavy: [0.55, 0.08], hit: [0.2, 0.05], mortar: [0.6, 0.1], shell: [0.6, 0.12], flame: [0.4, 0.14], venom: [0.45, 0.12], frost: [0.4, 0.4], ping: [0.35, 0.8], arc: [0.42, 0.1], laser: [0.35, 0.12],
+  rail: [0.7, 0.1], cannon: [0.8, 0.3], boom: [0.85, 0.3], gun: [0.42, 0.05], heavy: [0.55, 0.08], hit: [0.2, 0.05], mortar: [0.6, 0.1], shell: [0.6, 0.12], flame: [0.4, 0.14], venom: [0.45, 0.12], frost: [0.4, 0.4], ping: [0.35, 0.8], arc: [0.42, 0.1], laser: [0.35, 0.12],
   bite: [0.42, 0.09], shield: [0.5, 0.13], splat: [0.2, 0.09], spit: [0.35, 0.15], snap: [0.5, 0.3], destroyed: [0.85, 0.15], broken: [0.7, 0.5],
   warn: [0.6, 3], wave: [0.6, 2], drone: [0.55, 0.4], built: [0.5, 0.25], goal: [0.6, 0.5], won: [0.8, 1], lost: [0.9, 1], click: [0.8, 0.04], powerOff: [0.5, 0.1], powerOn: [0.5, 0.1],
 };
-const KIND: Record<string, SoundName> = { gun: 'gun', mortar: 'mortar', flame: 'flame', venom: 'venom', frost: 'frost', beacon: 'ping', arc: 'arc', laser: 'laser', rail: 'rail' };
+const KIND: Record<string, SoundName> = { gun: 'gun', mortar: 'mortar', flame: 'flame', venom: 'venom', frost: 'frost', beacon: 'ping', arc: 'arc', laser: 'laser', rail: 'rail', cannon: 'cannon' };
 /** The sound of a building at work, and how loud it is next to the others. */
 export const WORK: Partial<Record<BuildingType, [SoundName, number]>> = {
   smelter: ['smeltLoop', 0.34], factory: ['pressLoop', 0.3], assembler: ['assembleLoop', 0.3], workshop: ['workshopLoop', 0.45], core: ['coreLoop', 0.22], lab: ['labLoop', 0.3],
-  fabricator: ['fabLoop', 0.32], rig: ['rigLoop', 0.32], drill: ['drillLoop', 0.6], resonator: ['humLoop', 0.6], mast: ['mastLoop', 0.28], lens: ['lensLoop', 0.28], heart: ['heartLoop', 0.4],
+  fabricator: ['fabLoop', 0.32], rig: ['rigLoop', 0.32], drill: ['drillLoop', 0.6], resonator: ['humLoop', 0.6], mast: ['mastLoop', 0.28], gate: ['gateLoop', 0.7], lens: ['lensLoop', 0.28], heart: ['heartLoop', 0.4],
 };
 const RAPID: SoundName[] = ['gun', 'heavy', 'hit', 'laser'];
 const LOOPS: SoundName[] = ['droneLoop', ...Object.values(WORK).map(([n]) => n)];
@@ -153,7 +153,7 @@ export class Sound {
       if (e.type === 'shot') {
         const b = w.buildings.find((o) => o.id === e.turret);
         if (b) this.play(b.type === 'heavy' ? 'heavy' : KIND[BUILDINGS[b.type].turret!.kind], centre(b));
-      } else if (e.type === 'blast') this.play(e.kind === 'shell' ? 'shell' : 'splat', e);
+      } else if (e.type === 'blast') this.play(e.kind === 'warhead' ? 'boom' : e.kind === 'shell' ? 'shell' : 'splat', e);
       // Deaths are heard when the last bullet lands: the renderer says when.
       else if (e.type === 'spit') this.play('spit', { x: e.fromX, y: e.fromY });
       else if (e.type === 'belt-cut') { this.play('snap', e); this.call('belt'); }
@@ -163,9 +163,9 @@ export class Sound {
       else if (e.type === 'destroyed') { this.call(BUILDINGS[e.building].turret ? 'turretLost' : 'lost'); this.play('destroyed', this.near(e.x, e.y).loud > 0.35 ? e : undefined, this.near(e.x, e.y).loud > 0.35 ? 1 : 0.35); }
       else if (e.type === 'broken') { this.play('broken'); this.call('broken'); }
       else if (e.type === 'bought') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }
-      else if (e.type === 'ranked' || e.type === 'heart') this.play('goal');
+      else if (e.type === 'ranked' || e.type === 'heart' || e.type === 'stage') this.play('goal');
       else if (e.type === 'leak') { this.play('bite'); this.call('core'); }
-      else if (e.type === 'wave') this.play('wave');
+      else if (e.type === 'wave' || e.type === 'charging') this.play('wave');
       else if (e.type === 'ported') this.play('portal', e);
       else if (e.type === 'drone-built') this.call('drone');
       else if (e.type === 'built' || e.type === 'raised') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }

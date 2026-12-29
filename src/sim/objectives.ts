@@ -1,5 +1,6 @@
-import { MARKS, BASIN, MEDALS, SIEGE, WAVES } from './data';
-import { UPGRADES } from './research';
+import { MARKS, NEST, GATE, NOUN, BUILDINGS, BASIN, MEDALS, SIEGE, WAVES } from './data';
+import { UPGRADES, hasGreen, isOpen } from './research';
+import { craftProgress, getGate } from './sim';
 import { missionOf } from './missions';
 import { scoreOf, wavesOf, type SiegeId } from './siege';
 import type { World } from './world';
@@ -47,8 +48,27 @@ export const OBJECTIVES: Objective[] = [
   { title: 'Upgrade a machine', goal: 1, progress: (w) => w.buildings.filter((b) => (b.mark ?? 1) > 1).length,
     hint: `Research Mark 2 machines, then click a smelter and press Upgrade. It works ${MARKS.speed[1]} times as fast, on the same spot.` },
   { title: `Survive ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared,
-    hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once. Turrets built close to a nest can destroy it, and every wave gets smaller.` },
+    hint: `From wave ${WAVES.twoSidesFrom} the swarm attacks from two sides at once. Waves keep coming after that, but grow more slowly.` },
 ];
+
+/** Where there is verdanite, the open game goes on until the Gate opens. */
+const LONG: Objective[] = [
+  { title: 'Destroy a nest', goal: 1, progress: (w) => (w.nests ? w.nests - w.enemies.filter((e) => e.type === 'nest').length : 1),
+    hint: `A siege cannon does it from far away. Research it, make warheads in a fabricator, and build it within ${BUILDINGS.cannon.turret!.range} tiles. Every nest gone makes waves ${NEST.share * 100}% smaller.` },
+  { title: 'Research the Gate', goal: 1, progress: (w) => +w.research.includes('gate'),
+    hint: 'It is at the far right of the research tree, behind the drone network, fortress shields and Mark 3 machines.' },
+  { title: 'Build the Gate', goal: 1, progress: (w) => built(w, 'gate'),
+    hint: 'It needs 5 by 5 tiles of level ground, room for belts, and turrets all around. It cannot be moved once its first stage has started.' },
+  ...GATE.stages.map((s, k): Objective => ({ title: `The Gate, stage ${k + 1} of ${GATE.stages.length}: ${s.name}`, goal: 100, show: 'percent',
+    progress: (w) => {
+      const b = getGate(w), at = b?.stage ?? 0;
+      if ((w.gate ?? 0) > k) return 100;
+      // Collecting is most of it. The last part comes from powering it up.
+      return !b?.done ? 0 : at > k ? 90 + Math.floor(9 * craftProgress(w, b)!) : Math.floor(90 * (craftProgress(w, b) ?? 0));
+    },
+    hint: `Bring it ${s.needs.map(([r, n]) => `${n} ${NOUN[r]}`).join(', ').replace(/, ([^,]*)$/, ' and $1')}. Then power it up and hold off the swarm for ${GATE.seconds} seconds. After that, ${s.gives}.` })),
+];
+const OPEN = [...OBJECTIVES, ...LONG];
 
 /** Games that count for a best score have one plain goal instead of the lessons. */
 export const ORDER = { res: 'cell', count: 200 } as const;
@@ -65,10 +85,11 @@ const MODE_GOALS: Record<Exclude<NonNullable<World['mode']>, SiegeId>, Objective
   rush: [{ title: `Beat ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared, hint: 'The clock is your score. Call waves early to save time, if you dare.' }],
   order: [{ title: `Make ${ORDER.count} power cells`, goal: ORDER.count, progress: (w) => w.tally?.[ORDER.res] ?? 0, hint: 'The clock is your score. Assemblers make cells from coils and sprockets. Give them a depot to go to.' }],
 };
-export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.siege ? (w.siege.maze ? BASIN_HOLD : HOLD) : w.mode ? MODE_GOALS[w.mode as keyof typeof MODE_GOALS] : OBJECTIVES);
+export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.siege ? (w.siege.maze ? BASIN_HOLD : HOLD) : w.mode ? MODE_GOALS[w.mode as keyof typeof MODE_GOALS] : hasGreen(w) ? OPEN : OBJECTIVES);
 /** Whether the game has just been won. Endless games never are. */
 export function won(w: World): boolean {
   if (w.siege) return w.cleared >= wavesOf(w);
   if (w.mission || w.mode === 'order') return w.objective >= goalsOf(w).length;
+  if (isOpen(w) && hasGreen(w)) return (w.gate ?? 0) >= GATE.stages.length;
   return w.mode !== 'endless' && w.mode !== 'weekly' && w.cleared >= WAVES.goal;
 }

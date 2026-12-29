@@ -66,6 +66,8 @@ export interface Building {
   part?: PartType;
   /** Machines: which version this is, 1 if missing, and what has been brought for the next one while it is being upgraded. */
   mark?: number;
+  /** The Gate: how many stages have been powered up, the one under way included. */
+  stage?: number;
   raise?: Amounts;
   /** Lab: what the current research still lacks. See askLabs. */
   asks?: Partial<Amounts>;
@@ -209,6 +211,8 @@ export interface World {
   mode?: ModeId;
   /** Set in tower defense. */
   siege?: SiegeState;
+  /** The open game: how many stages of the Gate are finished. */
+  gate?: number;
   /** Everything machines have made, by item. */
   tally?: Amounts;
   version: number;
@@ -240,7 +244,7 @@ export interface World {
   autoLoad: boolean;
   enemies: Enemy[];
   /** Mortar shells in the air, following their target until it dies, and patches of burning ground. */
-  shells: { x: number; y: number; to: number; turret: number; left: number }[];
+  shells: { x: number; y: number; to: number; turret: number; left: number; /** A warhead, and the damage it does. */ big?: number }[];
   /** Tower defense: ground that a mortar shell left quaking. */
   quakes?: { x: number; y: number; left: number; id: number; perSecond: number }[];
   fires: { x: number; y: number; left: number; by?: { id: number; power: number } }[];
@@ -274,7 +278,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 10;
+export const WORLD_VERSION = 11;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -369,9 +373,17 @@ export function migrate(saved: any): World | null {
   if (saved?.version === 9) {
     // In version 9 research sped up every machine at once, and there was one goal fewer.
     const mark = saved.research.includes('plasma') ? 3 : saved.research.includes('furnaces') ? 2 : 1;
-    return {
-      ...saved, version: WORLD_VERSION, objective: saved.objective + (!saved.mission && !saved.mode && saved.objective >= 13 ? 1 : 0),
+    return migrate({
+      ...saved, version: 10, objective: saved.objective + (!saved.mission && !saved.mode && saved.objective >= 13 ? 1 : 0),
       buildings: saved.buildings.map((b: Building) => (mark > 1 && b.done && MARKS.cost[b.type] ? { ...b, mark } : b)),
+    });
+  }
+  if (saved?.version === 10) {
+    // Version 10 had two kinds of items fewer, and the open game was over after ten waves. Now those are a step on the way to the Gate.
+    const goesOn = !saved.mission && !saved.mode && !saved.siege && saved.red.includes(2);
+    return {
+      ...saved, version: WORLD_VERSION, mined: amounts(saved.mined), studied: amounts(saved.studied), tally: amounts(saved.tally), finishedTick: goesOn ? null : saved.finishedTick,
+      buildings: saved.buildings.map((b: Building) => ({ ...b, ore: amounts(b.ore), delivered: amounts(b.delivered), ...(b.raise ? { raise: amounts(b.raise) } : {}) })),
     };
   }
   return saved?.version === WORLD_VERSION ? saved : null;

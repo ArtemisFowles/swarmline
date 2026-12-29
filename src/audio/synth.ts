@@ -77,6 +77,8 @@ export const SOUNDS = {
   // Turrets
   gun: [gun(0), gun(1), gun(2)],
   heavy: [0, 1].map((k) => () => { const a = sweep(420 + k * 40, 62, 0.12, soft), h = band(21 + k, (t) => 1900 - t * 6000, 0.8); return finish(make(0.36, (t) => a(t) * fall(t, 0.06) + h(t) * fall(t, 0.025) * 1.8), 0.7); }),
+  cannon: [() => { const a = sweep(150, 28, 0.35, soft), h = band(37, () => 300, 0.5); return finish(make(1.4, (t) => a(t) * fall(t, 0.3) + h(t) * fall(t, 0.18, 0.01) * 1.4), 0.8); }],
+  boom: [() => { const a = sweep(90, 22, 0.6, soft), h = band(41, (t) => 900 * Math.exp(-t * 3) + 120, 0.4); return finish(make(2.4, (t) => a(t) * fall(t, 0.6) * 1.2 + h(t) * fall(t, 0.5, 0.01) * 1.6), 0.85); }],
   mortar: [() => { const a = sweep(210, 52, 0.12, soft), h = band(31, () => 520, 0.6); return finish(make(0.45, (t) => a(t) * fall(t, 0.08) + h(t) * fall(t, 0.06, 0.01) * 1.3), 0.7); }],
   shell: [() => finish(boom(0.9, 48, 41), 0.75)],
   flame: [0, 1].map((k) => () => { const a = band(51 + k, (t) => 500 + 900 * Math.exp(-t * 7), 0.9), l = band(57 + k, () => 170, 0.7); return finish(make(0.45, (t) => (a(t) + l(t)) * Math.min(1, t / 0.05) * Math.max(0, 1 - t / 0.45)), 0.45); }),
@@ -136,6 +138,7 @@ export const SOUNDS = {
   powerOn: [() => { let p = 0; return finish(make(0.8, (t) => { p += (TAU * (90 + 340 * (1 - 2 ** (-t * 6)))) / RATE; return (soft(p) * 0.8 + buzz(p / 2) * 0.15) * Math.min(1, t / 0.15) * Math.min(1, (0.8 - t) / 0.35) + clank(t, 520, 0.02) * 0.5; }), 0.4); }],
   labLoop: [() => { const r = noise(211); let at = -1, p = 500; return loop(3, (t) => { if (r() > 0.99955) { at = t; p = 420 + 300 * Math.abs(r()); } const q = t - at; return (at < 0 ? 0 : Math.sin(TAU * p * q * (1 + q * 4)) * fall(q, 0.03, 0.004)) + Math.sin(TAU * 110 * t) * 0.12; }, 0.35); }],
   drillLoop: [() => { const g = band(221, (t) => 700 + 250 * Math.sin(TAU * 7 * t), 0.5); return loop(2, (t) => g(t) * 1.6 + buzz(TAU * 46 * t) * 0.45 + Math.sin(TAU * 92 * t) * 0.5 * (0.7 + 0.3 * Math.sin(TAU * 23 * t)), 0.6); }],
+  gateLoop: [() => loop(4, (t) => [55, 82.5, 110, 165, 247.5].reduce((s, p, k) => s + Math.sin(TAU * p * t) * (0.55 + 0.45 * Math.sin(TAU * (0.5 + k * 0.25) * t + k * 2)) / (1 + k * 0.5), 0), 0.5)],
   humLoop: [() => loop(4, (t) => [110, 164.8, 220, 277.2, 329.6].reduce((s, p, k) => s + Math.sin(TAU * p * t) * (0.6 + 0.4 * Math.sin(TAU * (0.25 + k * 0.25) * t + k)) / (1 + k * 0.4), 0), 0.45)],
 } satisfies Record<string, (() => Wave)[]>;
 export type SoundName = keyof typeof SOUNDS;

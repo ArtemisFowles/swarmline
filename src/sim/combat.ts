@@ -1,7 +1,7 @@
 import { beltAt } from './belts';
 import { LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { missionMix, missionOf } from './missions';
-import { chillOf, bonus, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
+import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
@@ -141,12 +141,15 @@ export const nestsOf = (w: World) => (w.nests ? w.enemies.filter((e) => e.type =
 /** Creatures on the attack, so not nests or whoever stays around them. */
 export const attackers = (w: World) => (w.nests ? w.enemies.filter((e) => e.type !== 'nest' && e.home === undefined) : w.enemies);
 
+/** How big a wave is, before nests that are gone are taken off. */
+export const sizeOf = (w: World, wave: number) => (isOpen(w) && wave > WAVES.goal ? WAVES.size(WAVES.goal) + (wave - WAVES.goal) * WAVES.later.more : WAVES.size(wave));
+
 /** What a wave is made of, so it can be shown in advance. Depends only on the map, the wave, what is left out and how many nests are gone. */
 export function waveMix(w: World, wave: number): { type: EnemyType; count: number }[] {
   const m = missionOf(w);
   if (w.siege) return siegeMix(w, wave);
   if (m) return missionMix(w, wave);
-  const rand = rng(w.seed * 389 + wave * 17), size = WAVES.size(wave) * (1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length));
+  const rand = rng(w.seed * 389 + wave * 17), size = sizeOf(w, wave) * (1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length));
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
   for (const most = Math.min(pool.length, WAVES.kinds, 1 + Math.floor(wave / 4)); kinds.length < most;) {
@@ -171,7 +174,7 @@ export function makeEnemy(w: World, type: EnemyType, x: number, y: number): Enem
 }
 
 /** Places a group around the points it comes from. */
-function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[], rand: () => number, wave?: number, raid?: number) {
+function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[], rand: () => number, wave?: number, raid?: number, target?: number) {
   const dist = field(w, CALM), { owner } = fields(w);
   types.forEach((type, k) => {
     const p = points[k % points.length];
@@ -185,13 +188,14 @@ function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[]
     const e = makeEnemy(w, type, x, y);
     if (wave) e.wave = wave;
     if (raid) e.raid = raid;
+    if (target) e.target = target;
   });
 }
 
 function launchWave(w: World, ev: GameEvent[]) {
   const wave = w.wave + 1, mix = waveMix(w, wave), points = origins(w, wave);
   w.wave = wave;
-  w.nextWave = w.tick + secs(missionOf(w)?.waves.every ?? WAVES.everySeconds);
+  w.nextWave = w.tick + secs(missionOf(w)?.waves.every ?? (isOpen(w) && wave >= WAVES.goal ? WAVES.later.everySeconds : WAVES.everySeconds));
   arrive(w, mix.flatMap((m) => Array<EnemyType>(m.count).fill(m.type)), points, rng(w.seed * 977 + wave), wave);
   ev.push({ type: 'wave', wave });
 }
@@ -207,6 +211,13 @@ export function sendGroup(w: World, type: EnemyType): number {
 export function sendRaid(w: World, raid: number, mix: Partial<Record<EnemyType, number>>, angles: number[]) {
   const types = (Object.keys(mix) as EnemyType[]).flatMap((t) => Array<EnemyType>(mix[t]!).fill(t));
   arrive(w, types, angles.map((a) => spawnPoint(w, a)), rng(w.seed * 71 + raid), undefined, raid);
+}
+
+/** The Gate wakes the whole swarm: every nest at once, or every side where there are none, and all of them go for it. */
+export function surge(w: World, gate: Building, force: number) {
+  const nests = nestsOf(w), points = nests.length ? nests : [0, 1, 2, 3].map((k) => spawnPoint(w, (k * Math.PI) / 2 + w.seed));
+  const types = waveMix(w, w.wave + 1).flatMap((m) => Array<EnemyType>(Math.max(1, Math.round(m.count * force))).fill(m.type));
+  arrive(w, types, points, rng(w.seed * 71 + 900 + gate.stage!), undefined, 900 + gate.stage!, gate.id);
 }
 
 // ---- Fighting ----
@@ -332,6 +343,11 @@ export function stepEffects(w: World, ev: GameEvent[]) {
     const e = w.enemies.find((o) => o.id === s.to);
     if (e) { s.x = e.x; s.y = e.y; }
     if (--s.left > 0) continue;
+    if (s.big) {
+      ev.push({ type: 'blast', x: s.x, y: s.y, reach: EFFECTS.cannon.blast, kind: 'warhead' });
+      for (const o of around(w, s, EFFECTS.cannon.blast)) harm(w, o, s.big, ev, true, { id: s.turret, kind: 'cannon' });
+      continue;
+    }
     const reach = EFFECTS.mortar.blast * bonus(w).blast;
     ev.push({ type: 'blast', x: s.x, y: s.y, reach, kind: 'shell' });
     const struck = around(w, s, reach);
@@ -539,15 +555,17 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   if (!t || !b.done) return;
   // The timer may hold part of a tick, so that any rate of fire comes out right on average.
   if (b.timer >= 1) { b.timer--; return; }
-  if (!b.ammo) return;
+  if (!b.ammo || (t.kind === 'cannon' && b.paused)) return;
   const c = centre(b), range = turretReach(w, b), far = (e: Enemy) => Math.hypot(e.x - c.x, e.y - c.y);
   let target: Enemy | undefined, best = Infinity;
   for (const e of w.enemies) {
     const d = far(e);
     if (!open(e) || d > range || (t.kind === 'mortar' && d < EFFECTS.mortar.closest)) continue;
+    // Warheads are for nests, and the first to go is the one that is already hurt.
+    if (t.kind === 'cannon' && (e.type !== 'nest' || d < EFFECTS.cannon.closest)) continue;
     // Venom looks for one that is not poisoned yet.
     // In tower defense the player can say which creatures matter most.
-    const rank = (w.siege ? choice(w, b, e) : d) + (t.kind === 'venom' && e.poison ? 1e12 : 0);
+    const rank = (w.siege ? choice(w, b, e) : d) + (t.kind === 'venom' && e.poison ? 1e12 : 0) + (t.kind === 'cannon' ? e.hp : 0);
     if (rank < best) { best = rank; target = e; }
   }
   if (!target) return;
@@ -556,7 +574,7 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
   if (good) b.good--;
   b.timer += shotTicks(w, b) / (inGoo(w, b) ? ENEMY.goo.slows : 1) - 1;
   const more = t.kind === 'frost' ? chillOf(b) : ranked(b, 'power', t.kind === 'beacon' ? RANKS.half : 1) - 1, damage = shotDamage(w, b), by = { id: b.id, kind: t.kind }, mine = { id: b.id, power: more };
-  if (t.kind !== 'mortar') provoke(w, target, b.id);
+  if (t.kind !== 'mortar' && t.kind !== 'cannon') provoke(w, target, b.id);
   const shot: GameEvent = { type: 'shot', turret: b.id, x: target.x, y: target.y, enemy: target.id, hp: target.hp, good };
   ev.push(shot);
 
@@ -574,6 +592,9 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
     }
     case 'mortar':
       w.shells.push({ x: target.x, y: target.y, to: target.id, turret: b.id, left: secs(EFFECTS.mortar.flight) });
+      break;
+    case 'cannon':
+      w.shells.push({ x: target.x, y: target.y, to: target.id, turret: b.id, left: secs(EFFECTS.cannon.flight), big: damage });
       break;
     case 'flame': {
       const f = EFFECTS.flame, aim = Math.atan2(target.y - c.y, target.x - c.x);

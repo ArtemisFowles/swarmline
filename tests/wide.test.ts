@@ -105,7 +105,7 @@ describe('machine upgrades', () => {
     const { w, b } = ready();
     const old = { ...JSON.parse(JSON.stringify(w)), version: 9, objective: 13 };
     const now = migrate(old)!;
-    expect(now.version).toBe(10);
+    expect(now.version).toBe(11);
     expect(now.buildings.find((o) => o.id === b.id)!.mark).toBe(2);
     expect(now.buildings[0].mark).toBeUndefined();
     expect(now.objective).toBe(14);

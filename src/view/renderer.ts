@@ -4,7 +4,7 @@ import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut
 import { bonus, current, maxShots, paceOf, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
-import { billOf, broughtTo, craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { billFor, canCharge, billOf, broughtTo, craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
 import { MAZE, cellAt, fillsPad, middleOf, stretches, wallAt } from '../sim/maze';
 import { machine, noisy } from '../sim/story';
@@ -30,7 +30,7 @@ const PIP = { burn: '#ff8a2a', poison: '#5fe08a', chill: '#8fe4ff', mark: '#ff6a
 const PIPS = Object.entries(PIP).map(([k, c]) => [k as keyof typeof PIP, new THREE.Color(c)] as const);
 const COLD_BUG = new THREE.Color(0.35, 0.75, 6);
 /** The bar under a special turret has the colour of what it is loaded with. */
-const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0', alloy: '#9fe0c4' };
+const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0', alloy: '#9fe0c4', warhead: '#ff7a5a' };
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
@@ -40,7 +40,7 @@ const TYPES = Object.keys(ENEMIES) as EnemyType[];
 /** The colour of the light inside each building that works, and how bright it is. */
 const LAMPS: Partial<Record<BuildingType, [string, number]>> = {
   smelter: ['#ff7a24', 1.25], factory: ['#ffb43c', 1], assembler: ['#ffd27a', 1], workshop: ['#ffe0a0', 0.9], lab: ['#b070ff', 1.2],
-  fabricator: ['#c0a0ff', 1.2], rig: ['#ffb060', 0.8], drill: ['#ff9a3c', 0.8], resonator: ['#8fe0ff', 1], mast: ['#ffc86a', 0.8], lens: ['#ff7ad8', 1], heart: ['#6ffff0', 1.2], core: ['#4fc3ff', 0.55], bay: ['#4fdcff', 0.4],
+  fabricator: ['#c0a0ff', 1.2], rig: ['#ffb060', 0.8], drill: ['#ff9a3c', 0.8], resonator: ['#8fe0ff', 1], mast: ['#ffc86a', 0.8], lens: ['#ff7ad8', 1], heart: ['#6ffff0', 1.2], gate: ['#7fe9ff', 1.6], core: ['#4fc3ff', 0.55], bay: ['#4fdcff', 0.4],
 };
 const DARK_SIGN: Partial<Record<Res, THREE.Material>> = {};
 /** What a building makes, on an unlit sign. */
@@ -652,7 +652,8 @@ export class Renderer {
     lit.body.color.setScalar(0.52 + 0.48 * Math.min(1, lit.power / 0.45));
     const big = Math.max(def.w, def.h), k = inside * lamps[1];
     this.glow(at.x, at.y + 0.13, at.z, big * 0.95 + 0.7, lamps[0], k * 0.5);
-    this.glow(at.x, at.y + 1.1, at.z, big * 0.72, lamps[0], k * 0.11, true);
+    // The Gate is so wide that this one would be cut off by its own floor.
+    if (b.type !== 'gate') this.glow(at.x, at.y + 1.1, at.z, big * 0.72, lamps[0], k * 0.11, true);
     if (off && this.standbys < 300) {
       // One red lamp on a dark building.
       const blink = this.still.matches ? 1 : 0.45 + 0.55 * Math.max(0, Math.sin(this.now * 2.6)), x = at.x + def.w * 0.5 - 0.28, z = at.z + def.h * 0.5 - 0.28;
@@ -727,6 +728,12 @@ export class Renderer {
             this.spark(from, -Math.sin(a) * go, 0.3 + Math.random(), -Math.cos(a) * go, i % 3 ? HUE.fire : HUE.hot, 0.4, 2);
           }
         }
+        if (kind === 'cannon') {
+          const from = muzzle(1.2);
+          from.y += 1.2;
+          for (let i = 0; i < 18; i++) this.spark(from, (Math.random() - 0.5) * 5 - Math.sin(v.aim) * 3, 1 + Math.random() * 4, (Math.random() - 0.5) * 5 - Math.cos(v.aim) * 3, i % 3 ? HUE.fire : HUE.hot, 0.5);
+          for (let i = 0; i < 6; i++) this.puffs.push({ x: from.x + Math.random() - 0.5, y: from.y + Math.random() * 0.5, z: from.z + Math.random() - 0.5, born: this.now, size: 1.6 });
+        }
         if (kind === 'venom') {
           this.rings.push({ x: e.x, y: e.y, reach: EFFECTS.venom.splash, color: HUE.toxic, born: this.now });
         }
@@ -769,6 +776,13 @@ export class Renderer {
         }
       }
       if (e.type === 'blast') {
+        if (e.kind === 'warhead') {
+          const low = this.ground(e.x, e.y);
+          for (const [k, c] of [[0.6, HUE.hot], [1, HUE.fire], [1.5, HUE.ember]] as const) this.rings.push({ x: e.x, y: e.y, reach: e.reach * k, color: c, born: this.now });
+          for (let i = 0; i < 46; i++) { const a = Math.random() * 6.28, go = e.reach * (0.5 + Math.random() * 1.6); this.spark({ x: e.x, y: low + 0.4, z: e.y }, Math.cos(a) * go, 3 + Math.random() * 6, Math.sin(a) * go, i % 3 ? HUE.fire : HUE.hot, 0.9); }
+          for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, d = Math.random() * e.reach * 0.6; this.puffs.push({ x: e.x + Math.cos(a) * d, y: low + 0.5 + Math.random(), z: e.y + Math.sin(a) * d, born: this.now, size: 2 + Math.random() * 1.5 }); }
+          continue;
+        }
         const color = e.kind === 'shell' ? HUE.fire : e.kind === 'goo' ? HUE.acid : HUE.toxic;
         this.rings.push({ x: e.x, y: e.y, reach: e.reach, color, born: this.now });
         for (let i = 0; i < 16; i++) {
@@ -781,7 +795,7 @@ export class Renderer {
         else if (landing !== null) this.dying.set(e.id, { type: e.enemy, x: e.x, y: e.y, at: landing });
         else this.burst(e.enemy, e.x, e.y);
       }
-      if (e.type === 'raised') {
+      if (e.type === 'raised' || e.type === 'stage' || e.type === 'charging') {
         const v = this.buildings.get(e.id);
         if (v) {
           const { x, y, z } = v.g.position;
@@ -1312,9 +1326,10 @@ export class Renderer {
     for (const s of w.shells) {
       const from = this.buildings.get(s.turret)?.g.position;
       if (!from || n >= 60) continue;
-      const total = EFFECTS.mortar.flight * TICKS_PER_SECOND, t = Math.min(1, Math.max(0, 1 - (s.left - alpha) / total));
+      const total = (s.big ? EFFECTS.cannon : EFFECTS.mortar).flight * TICKS_PER_SECOND, t = Math.min(1, Math.max(0, 1 - (s.left - alpha) / total));
       const x = from.x + (s.x - from.x) * t, z = from.z + (s.y - from.z) * t;
-      this.shellMesh.setMatrixAt(n++, m4.makeTranslation(x, from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * 4 - t * 0.8, z));
+      this.shellMesh.setMatrixAt(n++, m4.makeTranslation(x, from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * (s.big ? 11 : 4) - t * 0.8, z).scale(size.setScalar(s.big ? 2.4 : 1)));
+      if (s.big && !this.still.matches && this.played && this.puffs.length < 300 && Math.random() < 0.6) this.puffs.push({ x, y: from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * 11, z, born: this.now, size: 0.8 });
     }
     done(this.shellMesh, n);
 
@@ -1479,6 +1494,11 @@ export class Renderer {
       if (v.trim) v.g.remove(v.trim);
       if (v.mark > 1) v.g.add(v.trim = trimOf(def.w, def.h, v.mark));
     }
+    if (b.type === 'gate') for (const o of v.model.children) {
+      if (o.name.startsWith('stage')) o.visible = !b.done || (b.stage ?? 0) >= +o.name[5];
+      const p = o.getObjectByName('portal');
+      if (p) p.visible = (w.gate ?? 0) >= 4 || b.timer > 0;
+    }
     if (v.movers.length) this.drawWork(w, b, v);
     this.drawLights(b, v);
     const dark = !!b.off || (b.paused && !b.timer);
@@ -1597,11 +1617,16 @@ export class Renderer {
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
       let text = '', warn = false, meter: number | undefined, good: number | undefined;
       const craft = craftProgress(w, b);
-      if (!b.done) {
+      if (b.done && b.type === 'gate') {
+        const needs = billFor(b);
+        warn = !!b.off || canCharge(b);
+        text = b.off ? 'Broken: repair it' : b.timer ? `Powering up: ${Math.ceil(b.timer / TICKS_PER_SECOND)} s` : !needs ? 'The Gate is open' : canCharge(b) ? 'Ready to power up' : needs.filter(([r, n]) => b.ore[r] < n).map(([r, n]) => `${b.ore[r]}/${n} ${NOUN[r]}`).join(', ');
+      } else if (!b.done) {
         const left = RESOURCES.filter((r) => b.delivered[r] < def.cost[r]);
         warn = crewOf(w, b.id) === 0;
         text = warn ? 'Needs a drone' : left.map((r) => `${b.delivered[r]}/${def.cost[r]} ${NOUN[r]}`).join(', ');
-      } else if (def.turret) {
+      } else if (b.type === 'cannon' && b.paused) text = 'Switched off';
+      else if (def.turret) {
         meter = b.ammo / maxShots(w, b);
         if (def.turret.kind === 'gun') good = b.good / maxShots(w, b);
         warn = meter < 0.2;
@@ -1611,7 +1636,7 @@ export class Renderer {
         const { needs, to, toCount } = recipeOf(b)!;
         const full = b.ore[to] + toCount > def.storage[to], short = needs.filter(([r, n]) => b.ore[r] < n).map(([r]) => NOUN[r]);
         warn = !b.timer;
-        text = b.timer ? `${b.ore[to]} ${NOUN[to]} ready` : full ? 'Output full' : short.length ? `Needs ${short.join(' and ')}` : '';
+        text = b.timer ? `${b.ore[to]} ${NOUN[to]} ready` : full ? 'Output full' : short.length ? `Needs ${short.join(', ').replace(/, ([^,]*)$/, ' and $1')}` : '';
       } else if (def.lab) {
         const tech = current(w), short = RESOURCES.filter((r) => b.asks?.[r]);
         warn = !b.timer;

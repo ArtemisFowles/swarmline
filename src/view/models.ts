@@ -9,7 +9,7 @@ import { Kit, glossy, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, va
 
 /** How far a turret rises to let a belt pass underneath. */
 export const LIFT = 0.66;
-export const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', screw: '#9fb2c4', flux: '#ff5ac0', sprocket: '#c9a16a', coil: '#d58cff', shell: '#ff6b4a', chem: '#4fd67a', cell: '#5ff0d8', green: '#14d873', alloy: '#9fe0c4', circuit: '#f2ee7a', frame: '#e08a4a', processor: '#a9a0ff', shield: '#7fe9ff', bad: '#ff3f55' };
+export const C = { ground: '#8a5d80', dark: '#5d3c5c', blue: '#3aa6ff', red: '#ff3f55', rock: '#6b4a72', trim: '#ffc93c', bug: '#c2f04a', plate: '#dfe9f2', ammo: '#ffb020', screw: '#9fb2c4', flux: '#ff5ac0', sprocket: '#c9a16a', coil: '#d58cff', shell: '#ff6b4a', chem: '#4fd67a', cell: '#5ff0d8', green: '#14d873', alloy: '#9fe0c4', circuit: '#f2ee7a', frame: '#e08a4a', processor: '#a9a0ff', warhead: '#b03a34', module: '#c8f4ff', shield: '#7fe9ff', bad: '#ff3f55' };
 export const mat = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true, ...extra });
 export const M = {
@@ -29,6 +29,9 @@ export const M = {
   circuit: mat(C.circuit, { roughness: 0.4, emissive: '#5a5608', emissiveIntensity: 0.5 }),
   frame: mat(C.frame, { roughness: 0.35, metalness: 0.4 }),
   processor: mat(C.processor, { roughness: 0.3, emissive: '#3a2fa8', emissiveIntensity: 0.7 }),
+  warhead: mat(C.warhead, { roughness: 0.35, metalness: 0.2, emissive: '#5a0d08', emissiveIntensity: 0.6 }),
+  module: mat(C.module, { roughness: 0.2, emissive: '#2aa0c8', emissiveIntensity: 0.8 }),
+  portal: new THREE.MeshBasicMaterial({ color: '#8fefff', transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }),
   glow: new THREE.MeshBasicMaterial({ color: '#ffa640' }),
   study: new THREE.MeshBasicMaterial({ color: '#c99aff' }),
   bug: glossy(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), true),
@@ -334,6 +337,60 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const z of [-0.35, -0.8, -1.25]) k.add(block(0.58, 0.36, 0.14, 0.1, 0.04), 'white', 0, -0.18, z).add(box(0.59, 0.06, 0.15), 'amber', 0, 0, z, [0, 0, 0], false);
     k.light(box(0.08, 0.06, 1.7), 'green', 0, 0, -0.7);
   }),
+  cannon: () => turret(3, 'fire', 1.15, (k) => {
+    const tilt = -0.85, along = (d: number): [number, number, number] => [0, -0.1 + Math.cos(tilt) * d, 0.35 + Math.sin(tilt) * d];
+    for (const [r1, r2, h, at, p] of [[0.6, 0.66, 0.5, -0.35, 'slate'], [0.44, 0.52, 0.8, 0.1, 'white'], [0.54, 0.54, 0.14, 0.62, 'amber'], [0.33, 0.4, 1.5, 0.85, 'white'], [0.42, 0.42, 0.12, 1.45, 'slate'], [0.45, 0.4, 0.34, 2.1, 'slate']] as const) k.add(tube(r1, r2, h, 18), p, ...along(at), [tilt, 0, 0]);
+    k.add(tube(0.3, 0.3, 0.02, 18), 'dark', ...along(2.45), [tilt, 0, 0], false).name('ring-light', hoop(0.34, 0.045), M.warhead, ...along(2.46), [tilt, 0, 0]);
+    for (const s of [-1, 1]) {
+      k.add(block(0.3, 1.15, 1.3, 0.1, 0.1, 0.03), 'white', s * 0.78, -0.62, 0.3).add(cyl(0.26, 0.26, 0.1, 16).rotateZ(PI / 2), 'slate', s * 0.96, 0.05, 0.3).light(cyl(0.13, 0.13, 0.03, 12).rotateZ(PI / 2), 'fire', s * 1.02, 0.05, 0.3);
+      k.add(box(0.32, 0.08, 0.6), 'amber', s * 0.78, 0.36, 0.42, [0, 0, 0], false).add(pipe(0.06, [s * 0.6, -0.3, 0.9], [s * 0.66, 0.3, 0.5], [s * 0.4, 0.55, 0]), 'steel');
+      k.add(tube(0.055, 0.055, 0.95, 8), 'steel', s * 0.44, -0.3, -0.35, [-0.35, 0, 0]);
+    }
+    k.add(block(1.5, 0.16, 0.6, 0.08, 0.04), 'slate', 0, -0.62, 1.05);
+    for (const x of [-0.45, 0, 0.45]) k.add(tube(0.15, 0.15, 0.36, 12), 'red', x, -0.5, 1.05).add(tube(0, 0.15, 0.24, 12), 'amber', x, -0.14, 1.05);
+  }),
+  /** Built up in stages. Each is a group of its own, called stage1 to stage4, that shows once it has been started. */
+  gate() {
+    const TURN = -(PI / 2 - 0.5), MID = 1.55, k = new Kit();
+    pad(k, 5, 5);
+    k.add(tube(2.2, 2.35, 0.16, 28), 'slate', 0, 0.08).add(tube(1.5, 1.5, 0.03, 24), 'dark', 0, 0.24, 0, flat3, false);
+    for (const [x, z] of CORNERS) k.add(block(0.8, 0.3, 0.8, 0.2, 0.06), 'white', x * 1.95, 0.08, z * 1.95).add(box(0.4, 0.04, 0.4), 'dark', x * 1.95, 0.39, z * 1.95, flat3, false), lamp(k, x * 1.35, z * 2.3);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => stripes(k, 0, 0.11, 2.38, 1.8, 0.12));
+    const g = k.done();
+    const stage = (n: number, build: (k: Kit) => void) => { const s = new Kit(); build(s); const o = s.done(); o.name = `stage${n}`; g.add(o); };
+    stage(1, (s) => {
+      s.add(tube(1.95, 2.1, 0.3, 28), 'white', 0, 0.22).add(tube(1.6, 1.7, 0.1, 28), 'slate', 0, 0.5).add(hoop(1.95, 0.05), 'amber', 0, 0.5);
+      for (let i = 0; i < 12; i++) { const a = ((i + 0.5) / 12) * PI * 2; s.light(box(0.34, 0.07, 0.05), 'cyan', Math.sin(a) * 2.06, 0.38, Math.cos(a) * 2.06, [0, a, 0]); }
+      for (const q of [-1, 1]) {
+        s.add(block(0.5, 1.9, 0.8, 0.12, 0.1, 0.08), 'white', q * 2.02, 0.3, 0).add(block(0.56, 0.16, 0.9, 0.1, 0.04), 'amber', q * 2.02, 1.2, 0).add(block(0.36, 0.3, 0.6, 0.08, 0.05), 'slate', q * 2.02, 2.15, 0);
+        windows(s, q * 2.3, 0.8, 0, 3, 0.2, 0.18, (q * PI) / 2);
+      }
+      for (const q of [-1, 1]) vent(s, 0, 0.6, q * 1.35, 0.9, 0.3);
+    });
+    stage(2, (s) => {
+      s.add(new THREE.TorusGeometry(1.75, 0.2, 10, 40).rotateX(TURN), 'white', 0, MID, 0).add(new THREE.TorusGeometry(1.75, 0.1, 8, 40).rotateX(TURN).translate(0, 0.17, 0.09), 'slate', 0, MID, 0, flat3, false);
+      const up = new THREE.Matrix4().makeRotationX(TURN);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * PI * 2, seg = block(0.62, 0.34, 0.5, 0.08, 0.05).rotateX(PI / 2).translate(0, 0, -0.18).rotateZ(a), o = new THREE.Vector3(-Math.sin(a) * 1.75, Math.cos(a) * 1.75, 0).applyMatrix4(up);
+        s.add(seg.applyMatrix4(up), i % 2 ? 'slate' : 'amber', o.x, MID + o.y, o.z);
+      }
+      s.light(new THREE.TorusGeometry(1.52, 0.035, 6, 48).rotateX(TURN), 'cyan', 0, MID, 0);
+    });
+    stage(3, (s) => {
+      for (const [x, z] of CORNERS) {
+        s.add(block(0.56, 0.7, 0.56, 0.12, 0.08, 0.05), 'white', x * 1.95, 0.36, z * 1.95).add(tube(0.2, 0.24, 0.12), 'slate', x * 1.95, 1.05, z * 1.95);
+        s.add(tube(0.16, 0.16, 0.5, 12), 'glass', x * 1.95, 1.15, z * 1.95).light(tube(0.08, 0.08, 0.46, 8), 'violet', x * 1.95, 1.17, z * 1.95).add(dome(0.19, 0.6, 12), 'amber', x * 1.95, 1.64, z * 1.95);
+        s.light(box(0.3, 0.05, 0.03), 'violet', x * 1.95, 0.75, z * 1.95 + 0.29);
+        s.add(pipe(0.05, [x * 1.75, 0.6, z * 1.75], [x * 1.5, 0.75, z * 1.5], [x * 1.2, 0.55, z * 1.2]), 'steel');
+      }
+    });
+    stage(4, (s) => {
+      s.move({ how: 'spin', rate: 2.4 }, 0, 0.62, 0, (o) => { for (const a of SIDES) o.light(new THREE.OctahedronGeometry(0.16).scale(0.7, 1.3, 0.7), 'ice', Math.sin(a) * 0.95, 0, Math.cos(a) * 0.95).add(box(0.1, 0.05, 1.9), 'slate', 0, -0.06, 0, [0, a, 0], false); });
+      s.add(tube(0.4, 0.55, 0.2, 16), 'slate', 0, 0.56).add(new THREE.OctahedronGeometry(0.4).scale(0.8, 1.3, 0.8), 'ice', 0, 1.15);
+      s.name('portal', mergeGeometries([new THREE.CircleGeometry(1.5, 40).rotateX(TURN), new THREE.RingGeometry(0.5, 0.75, 40).rotateX(TURN).translate(0, 0.02, 0.01), new THREE.RingGeometry(1.05, 1.2, 40).rotateX(TURN).translate(0, 0.02, 0.01)])!, M.portal, 0, MID, 0);
+    });
+    return g;
+  },
   beacon() {
     const k = new Kit();
     foot(k, 1, 'pink');
@@ -783,6 +840,8 @@ export const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
   alloy: () => cyl(0.13, 0.19, 0.13, 4).rotateY(PI / 4).scale(1.3, 1, 0.75),
   circuit: () => mergeGeometries([box(0.34, 0.04, 0.26), box(0.1, 0.07, 0.1).translate(-0.07, 0.05, 0.03), box(0.07, 0.05, 0.14).translate(0.09, 0.04, 0)])!,
   frame: () => mergeGeometries([-1, 1].flatMap((s) => [box(0.38, 0.1, 0.08).translate(0, 0, s * 0.15), box(0.08, 0.1, 0.38).translate(s * 0.15, 0, 0)]))!,
+  warhead: () => mergeGeometries([cyl(0.11, 0.11, 0.2, 10).toNonIndexed(), cyl(0, 0.11, 0.18, 10).toNonIndexed().translate(0, 0.19, 0), box(0.34, 0.08, 0.03).toNonIndexed().translate(0, -0.08, 0), box(0.03, 0.08, 0.34).toNonIndexed().translate(0, -0.08, 0)])!,
+  module: () => mergeGeometries([new THREE.OctahedronGeometry(0.17), new THREE.TorusGeometry(0.2, 0.035, 5, 12).rotateX(PI / 2).toNonIndexed()])!,
   processor: () => mergeGeometries([box(0.26, 0.1, 0.26), ...[-0.08, 0, 0.08].flatMap((a) => [box(0.4, 0.03, 0.03).translate(0, -0.03, a), box(0.03, 0.03, 0.4).translate(a, -0.03, 0)])])!,
 };
 

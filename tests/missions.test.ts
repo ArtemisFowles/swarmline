@@ -3,7 +3,7 @@ import { loadProgress, onClock, record, starsOf, weekSeed } from '../src/progres
 import { PARTS } from '../src/sim/data';
 import { MISSIONS, missionOf, startMission } from '../src/sim/missions';
 import { ORDER, goalsOf } from '../src/sim/objectives';
-import { UPGRADES, stateOf, unlocked } from '../src/sim/research';
+import { UPGRADES, partOf, stateOf, unlocked } from '../src/sim/research';
 import { canPlace, command, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, type World } from '../src/sim/world';
 import { playMission } from './robot';
@@ -93,7 +93,7 @@ describe('story missions', () => {
     }
   });
   it('have verdanite for the whole tree in the last one, and in every other game', () => {
-    const shut = (w: World) => UPGRADES.filter((u) => stateOf(w, u) === 'never').length;
+    const shut = (w: World) => UPGRADES.filter((u) => partOf(w, u) && stateOf(w, u) === 'never').length;
     expect([shut(startMission('landing')), shut(createWorld(1)), shut(createWorld(1, 'endless'))]).toEqual([0, 0, 0]);
     expect(shut(startMission('trail'))).toBeGreaterThan(3);
   });

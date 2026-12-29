@@ -128,7 +128,7 @@ describe('production', () => {
     const w = empty();
     expect(options(w, 'depot').length).toBe(4);
     add(w, 'assembler', 5, 5);
-    expect(options(w, 'depot')).toEqual(RESOURCES.filter((r) => !['green', 'alloy', 'circuit', 'frame', 'processor'].includes(r)));
+    expect(options(w, 'depot')).toEqual(RESOURCES.filter((r) => !['green', 'alloy', 'circuit', 'frame', 'processor', 'warhead', 'module'].includes(r)));
     expect(options(w, 'assembler')).not.toContain('circuit');
     w.research = UPGRADES.map((u) => u.id);
     w.red[0] = 2;

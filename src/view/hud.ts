@@ -1,13 +1,13 @@
 import { beltAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
-import { UPGRADES, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
+import { UPGRADES, partOf, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
+import { EFFECTS, GATE, LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
-import { billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
+import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
 import { centre, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
@@ -76,7 +76,8 @@ const KEYS = {
     ['U', 'Upgrade the selected machine, once the next version has been researched'],
     ['High ground', 'Turrets on it reach farther. The swarm climbs it slowly. Belts and shields need level ground'],
     ['Heat vents', 'A machine built over one works 50% faster'],
-    ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller'],
+    ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller. A siege cannon does it from far away'],
+    ['The Gate', 'Research it, build it, and bring it what each stage needs. Powering up a stage calls the whole swarm'],
     ['O', 'Switch the selected machine or lab off or on. Off, it uses nothing'],
     ['L', 'Show or hide the labels with ammo and stock. What you select keeps its own'],
     ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
@@ -100,7 +101,8 @@ const KEYS = {
     ['Upgrade', 'Tap a machine, then Mark 2 or Mark 3, once that has been researched'],
     ['High ground', 'Turrets on it reach farther. The swarm climbs it slowly. Belts and shields need level ground'],
     ['Heat vents', 'A machine built over one works 50% faster'],
-    ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller'],
+    ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller. A siege cannon does it from far away'],
+    ['The Gate', 'Research it, build it, and bring it what each stage needs. Powering up a stage calls the whole swarm'],
     ['Switch off', 'Tap a machine or lab, then Switch off, to stop it using anything'],
     ['Labels', 'Shows or hides ammo and stock on every building'],
     ['More room', 'Tap the wave timer to shrink it, and tap an open menu tab to fold it away'],
@@ -133,6 +135,20 @@ function depotText(w: World, b: Building): string {
   const lost = have ? lostBySwitch(w, b, b.holds === 'blue' ? 'red' : 'blue') : 0;
   return `${have} of ${BUILDINGS.depot.storage[b.holds]} ${NOUN[b.holds]}. ` + (!have ? '' : lost
     ? `If you change it, ${lost} will be lost: storage elsewhere is too full.` : 'If you change it, drones move these to other storage.');
+}
+
+function gateText(w: World, b: Building): string {
+  const needs = billFor(b), n = (b.stage ?? 0) + (b.timer ? 0 : 1), s = GATE.stages[n - 1];
+  if (b.off) return 'Broken down. Drones have to repair it before it can go on.';
+  if (b.timer) return `Stage ${n} is powering up. Keep it in one piece for ${Math.ceil(b.timer / TICKS_PER_SECOND)} more seconds.`;
+  if (!needs) return 'The Gate is open. You did it.';
+  if (canCharge(b)) return `Stage ${n} has everything. Powering it up takes ${GATE.seconds} seconds and brings the swarm from every side at once. After that, ${s.gives}.`;
+  return `Stage ${n} of ${GATE.stages.length}, ${s.name}: ${needs.map(([r, k]) => `${Math.min(k, b.ore[r])} of ${k} ${NOUN[r]}`).join(', ')}. By belt, or send drones to it.`;
+}
+/** How many nests a siege cannon would reach from where it stands. */
+function nestText(w: World, b: { type: BuildingType; x: number; y: number }): string {
+  const c = centre(b), far = reach(w, b), all = w.enemies.filter((e) => e.type === 'nest'), n = all.filter((e) => { const d = Math.hypot(e.x - c.x, e.y - c.y); return d <= far && d >= EFFECTS.cannon.closest; }).length;
+  return !all.length ? 'No nests are left. ' : n ? `${n} ${n === 1 ? 'nest' : 'nests'} in reach. ` : 'No nest in reach from here. ';
 }
 
 function shopText(b: Building): string {
@@ -414,7 +430,8 @@ export class Hud {
   research(w: World, pick: (id: string, first?: boolean) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
     const d = $<HTMLDialogElement>('research'), box = $('tree-box'), tree = $('tree'), small = SMALL.matches || innerWidth < 700, fresh = !d.open;
-    if (fresh || !upgrade(this.tech)) this.tech = (current(w) ?? UPGRADES.find((u) => stateOf(w, u) === 'open') ?? UPGRADES[0]).id;
+    const ups = UPGRADES.filter((u) => partOf(w, u));
+    if (fresh || !ups.some((u) => u.id === this.tech)) this.tech = (current(w) ?? UPGRADES.find((u) => stateOf(w, u) === 'open') ?? UPGRADES[0]).id;
     const now = current(w), shown = upgrade(this.tech)!;
     // An upright phone gets taller boxes, so that names still fit in them with the whole tree in view.
     const tall = small && innerHeight > innerWidth, W = tall ? 150 : small ? 138 : 186, H = tall ? 104 : small ? 58 : 62, dx = W + (tall ? 16 : small ? 26 : 40), dy = tall ? 142 : small ? 68 : 74;
@@ -423,18 +440,18 @@ export class Hud {
     // Lines from everything that comes first. Those of the technology that is shown stand out.
     const before = new Set(pathTo({ ...w, research: [] }, shown.id));
     const lines: string[] = [];
-    for (const u of UPGRADES) for (const id of u.after) {
+    for (const u of ups) for (const id of u.after) {
       const o = upgrade(id)!, a = at(o), b = at(u), x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, bend = Math.max(18, (dx - W) * 0.6), start = Math.max(x1, x2 - (dx - W));
       const cls = before.has(u.id) ? 'lit' : w.research.includes(id) ? 'done' : '';
       const path = `<path class="${cls}" d="M${x1} ${y1}H${start}C${start + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}"/>`;
       if (cls === 'lit') lines.push(path); else lines.unshift(path);
     }
-    const wide = 4 + Math.max(...UPGRADES.map(stepOf)) * dx + W + 4, high = Math.max(...UPGRADES.map((u) => u.row)) * dy + H + 8;
+    const wide = 4 + Math.max(...ups.map(stepOf)) * dx + W + 4, high = Math.max(...ups.map((u) => u.row)) * dy + H + 8;
     tree.style.width = `${wide}px`;
     tree.style.height = `${high}px`;
     this.treeSize = { w: wide, h: high };
     tree.innerHTML = `<svg width="${wide}" height="${high}" aria-hidden="true">${lines.join('')}</svg>`;
-    for (const u of UPGRADES) {
+    for (const u of ups) {
       const s = stateOf(w, u), p = at(u), share = shareOf(w, u), e = el('button', `up ${s}`) as HTMLButtonElement;
       e.style.cssText = `left:${p.x}px;top:${p.y}px;width:${W}px;height:${H}px;--share:${share * 100}%`;
       e.dataset.tech = u.id;
@@ -617,7 +634,7 @@ export class Hud {
       }
       text('g-title', 'All goals complete');
       text('g-count', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-      text('g-hint', 'The waves keep coming and growing. Start another game from the menu when you like.');
+      text('g-hint', 'The waves keep coming. Start another game from the menu when you like.');
       $('g-bar').style.width = '100%';
       return;
     }
@@ -651,13 +668,15 @@ export class Hud {
     $('switch').hidden = !machine;
     if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
     const rise = machine && !w.siege ? nextMark(w, b!) : undefined, going = machine && !!b!.raise, same = rise ? w.buildings.filter((o) => o.type === b!.type && nextMark(w, o)).length : 0;
-    $('raise').hidden = !rise && !going;
+    const ready = !tool && !ghost && !!b && canCharge(b);
+    $('raise').hidden = !rise && !going && !ready;
     $('raise').classList.toggle('main', !going);
+    if (ready) text('raise-text', `Power up stage ${(b!.stage ?? 0) + 1}`);
     if (rise) text('raise-text', `${small ? '' : 'Upgrade to '}Mark ${(b!.mark ?? 1) + 1}: ${RESOURCES.filter((r) => rise[r]).map((r) => `${rise[r]} ${NOUN[r]}`).join(', ')}`);
     else if (going) text('raise-text', 'Stop the upgrade');
     $('raise-all').hidden = same < 2;
     if (same > 1) text('raise-all', `Upgrade all ${same}`);
-    $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
+    $('demolish').hidden = !!tool || !!ghost || !b || isFixed(b);
     text('demolish', w.siege && b && wareOf(b.type) ? `Sell${small ? '' : ' for'} ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
     for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}-text`, u.text); }
@@ -697,13 +716,13 @@ export class Hud {
       text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
-      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
+      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);
       text('p-text', b.raise ? `On its way to Mark ${(b.mark ?? 1) + 1}, and still working. Brought: ${RESOURCES.filter((r) => billOf(b)[r]).map((r) => `${broughtTo(b)[r]} of ${billOf(b)[r]} ${NOUN[r]}`).join(', ')}. ${crewOf(w, b.id) ? `Drones on it: ${crewOf(w, b.id)}` : 'Drones come once the parts have been made.'}` : b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
-        ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
-          : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${d.turret.kind === 'gun' ? '' : d.blurb}`
+        ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'gate' ? gateText(w, b) : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
+          : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${b.type === 'cannon' ? nestText(w, b) : ''}${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
