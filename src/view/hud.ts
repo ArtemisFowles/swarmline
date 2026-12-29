@@ -474,7 +474,7 @@ export class Hud {
     const now = current(w), shown = upgrade(this.tech)!;
     // An upright phone gets taller boxes, so that names still fit in them with the whole tree in view.
     const tall = small && innerHeight > innerWidth, W = tall ? 150 : small ? 138 : 186, H = tall ? 104 : small ? 58 : 62, dx = W + (tall ? 16 : small ? 26 : 40), dy = tall ? 142 : small ? 68 : 74;
-    const at = (u: Upgrade) => ({ x: stepOf(u, w) * dx + 4, y: u.row * dy + 4 });
+    const top = Math.min(...ups.map((u) => u.row)), at = (u: Upgrade) => ({ x: stepOf(u, w) * dx + 4, y: (u.row - top) * dy + 4 });
     text('r-now', now ? `Working on ${now.name}${w.queue.length > 1 ? `, then ${w.queue.length - 1} more` : ''}` : w.queue.length ? `${upgrade(w.queue[0])!.name} waits until a nest is destroyed` : 'Nothing chosen');
     // Lines from everything that comes first. Those of the technology that is shown stand out.
     const before = new Set(pathTo({ ...w, research: [] }, shown.id));
@@ -485,7 +485,7 @@ export class Hud {
       const path = `<path class="${cls}" d="M${x1} ${y1}H${start}C${start + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}"/>`;
       if (cls === 'lit') lines.push(path); else lines.unshift(path);
     }
-    const wide = 4 + Math.max(...ups.map((u) => stepOf(u, w))) * dx + W + 4, high = Math.max(...ups.map((u) => u.row)) * dy + H + 8;
+    const wide = 4 + Math.max(...ups.map((u) => stepOf(u, w))) * dx + W + 4, high = (Math.max(...ups.map((u) => u.row)) - top) * dy + H + 8;
     tree.style.width = `${wide}px`;
     tree.style.height = `${high}px`;
     this.treeSize = { w: wide, h: high };
