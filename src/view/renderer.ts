@@ -12,6 +12,8 @@ import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
 import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, shine, solid, surroundings } from './kit';
+import { Rails } from './rails';
+import { linesAt } from '../sim/trains';
 import { bugGeometry } from './bugs';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
@@ -189,6 +191,7 @@ export class Renderer {
   private played = 0;
   private playedTo = 0;
   private beltKey = '';
+  readonly rails = new Rails(RISE);
   private fields = new THREE.Group();
   private planPosts = new THREE.Group();
   private area = new THREE.Mesh(box(1, 0.06, 1), new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.32, depthWrite: false }));
@@ -206,7 +209,7 @@ export class Renderer {
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(C.dark);
-    this.scene.add(this.map, this.things);
+    this.scene.add(this.rails.group, this.map, this.things);
     this.scene.add(new THREE.HemisphereLight('#eceaff', '#5a4a7a', 1.05));
     this.scene.environment = surroundings(this.gl);
     this.scene.environmentIntensity = 0.52;
@@ -299,6 +302,7 @@ export class Renderer {
     this.ghosts.clear();
     this.bugViews.clear();
     this.beltKey = '';
+    this.rails.load();
     this.sparks = [];
     this.bullets = [];
     this.dying.clear();
@@ -562,6 +566,7 @@ export class Renderer {
 
   /** Remembers positions before a tick, so frames can glide between ticks. */
   beforeStep(w: World) {
+    this.rails.before(w);
     for (const d of w.drones) {
       const v = this.drones.get(d.id);
       if (v) { v.px = d.x; v.py = d.y; }
@@ -967,7 +972,7 @@ export class Renderer {
   }
 
   draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null,
-    wall: { points: number[]; ok: boolean } | null, area: Area | null) {
+    wall: { points: number[]; ok: boolean } | null, area: Area | null, rail: { tiles: number[]; ok: boolean } | null) {
     const inHand = !!ghost;
     if (ghost?.unseen) ghost = null;
     this.frame = Math.min(0.1, Math.max(0, time - this.now));
@@ -983,6 +988,7 @@ export class Renderer {
     this.drawDecor(w);
     this.drawVents(w);
     this.drawBelts(w, alpha, plan, planOk);
+    this.rails.draw(w, alpha, rail, (x, y, z) => this.glow(x, y, z, 1.5, '#ffd890', 0.55));
     this.drawShields(w, wall);
     this.drawArea(w, area);
     this.flyBullets();
@@ -1010,7 +1016,7 @@ export class Renderer {
     this.routes.geometry.dispose();
     this.routes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 
-    (this.grid.material as THREE.LineBasicMaterial).opacity = inHand || plan || wall || area ? (w.siege ? 1 : 0.5) : w.siege ? 0.35 : 0.16;
+    (this.grid.material as THREE.LineBasicMaterial).opacity = inHand || plan || wall || area || rail ? (w.siege ? 1 : 0.5) : w.siege ? 0.35 : 0.16;
     for (const g of this.ghosts.values()) g.visible = false;
     if (ghost) {
       let g = this.ghosts.get(ghost.type);
@@ -1509,7 +1515,7 @@ export class Renderer {
       const t = v.aim - v.head.rotation.y;
       v.head.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * 0.35;
     }
-    const shows = recipeOf(b)?.to ?? b.holds;
+    const shows = b.type === 'stop' ? b.sends?.[0] ?? 'plate' : recipeOf(b)?.to ?? b.holds;
     if (v.signs.length && (v.holds !== shows || v.unlit !== dark)) {
       v.holds = shows;
       v.unlit = dark;
@@ -1651,6 +1657,10 @@ export class Renderer {
         const all = machine(w);
         warn = !!b.off || (!!all && !b.timer);
         text = b.off ? 'Broken: repair it' : b.timer ? 'Running' : !all ? 'In place' : noisy(w) ? 'Too loud: drones are mining here' : 'Waiting';
+      } else if (b.type === 'stop') {
+        const off = b.sends ?? [], here = RESOURCES.filter((r) => b.ore[r] && !off.includes(r)), lines = linesAt(w, b).length;
+        warn = !lines;
+        text = !lines ? 'Needs track to another station' : [...off.map((r) => `${b.ore[r]} ${NOUN[r]} to send`), ...here.map((r) => `${b.ore[r]} ${NOUN[r]}`)].slice(0, 3).join(', ') || 'Empty';
       } else if (b.type === 'station') text = def.name;
       else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
       else if (b.type === 'core') text = BASIC.filter((r) => def.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]}/${def.storage[r]} ${NOUN[r]}`).join(', ');

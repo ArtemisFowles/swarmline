@@ -1,4 +1,4 @@
-import { LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res } from './data';
+import { WIDE_MAP, LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
@@ -32,8 +32,8 @@ export interface Upgrade {
   unlocks?: BuildingType;
   /** Items that machines can make from then on. */
   teaches?: Res[];
-  /** Only on maps with nests, or only in the open game. */
-  where?: 'nests' | 'open';
+  /** Only on maps with nests, only in the open game, or only on wide maps. */
+  where?: 'nests' | 'open' | 'wide';
   /** How far down it is drawn. How far right follows from what comes before it. */
   row: number;
 }
@@ -72,6 +72,7 @@ export const UPGRADES: Upgrade[] = [
   // Alloy and circuits.
   { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { cell: 40, circuit: 100 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
   { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 60, cell: 40 }, gives: { damage: 1.6 }, row: 4 },
+  { id: 'train', name: 'Trains', text: 'New building: stations, for trains that carry a lot in both directions over any ground', after: ['engines', 'belts2'], cost: { sprocket: 60, coil: 80, cell: 40 }, unlocks: 'stop', where: 'wide', row: 1 },
   { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 60, circuit: 80 }, unlocks: 'laser', row: 5 },
   { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', after: ['circuit', 'drums'], cost: { cell: 60, circuit: 60 }, unlocks: 'beacon', row: 6 },
   { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', after: ['blast'], cost: { shell: 60, chem: 160 }, gives: { toxic: 1.5 }, row: 7 },
@@ -115,7 +116,7 @@ export const hasGreen = (w: World) => w.red.includes(2);
 /** The game without a set end, or a score to beat. */
 export const isOpen = (w: World) => !w.mission && !w.mode && !w.siege;
 /** Whether a technology is part of this kind of game at all. */
-export const partOf = (w: World, u: Upgrade) => (u.where === 'nests' ? !!w.nests : u.where === 'open' ? isOpen(w) && hasGreen(w) : true);
+export const partOf = (w: World, u: Upgrade) => (u.where === 'nests' ? !!w.nests : u.where === 'open' ? isOpen(w) && hasGreen(w) : u.where === 'wide' ? w.size >= WIDE_MAP : true);
 const reachable = (w: World, u: Upgrade): boolean => hasGreen(w) || !(u.cost.green || before(w, u).some((id) => !w.research.includes(id) && !reachable(w, BY_ID.get(id)!)));
 export function stateOf(w: World, u: Upgrade): State {
   if (w.research.includes(u.id)) return 'done';

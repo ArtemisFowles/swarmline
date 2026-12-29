@@ -17,7 +17,7 @@ const FILES = import.meta.glob<string>('../../assets/sound/*.{mp3,ogg,wav,m4a}',
 const MIX: Partial<Record<SoundName, [loud: number, gap: number]>> = {
   rail: [0.7, 0.1], cannon: [0.8, 0.3], boom: [0.85, 0.3], gun: [0.42, 0.05], heavy: [0.55, 0.08], hit: [0.2, 0.05], mortar: [0.6, 0.1], shell: [0.6, 0.12], flame: [0.4, 0.14], venom: [0.45, 0.12], frost: [0.4, 0.4], ping: [0.35, 0.8], arc: [0.42, 0.1], laser: [0.35, 0.12],
   bite: [0.42, 0.09], shield: [0.5, 0.13], splat: [0.2, 0.09], spit: [0.35, 0.15], snap: [0.5, 0.3], destroyed: [0.85, 0.15], broken: [0.7, 0.5],
-  warn: [0.6, 3], wave: [0.6, 2], drone: [0.55, 0.4], built: [0.5, 0.25], goal: [0.6, 0.5], won: [0.8, 1], lost: [0.9, 1], click: [0.8, 0.04], powerOff: [0.5, 0.1], powerOn: [0.5, 0.1],
+  warn: [0.6, 3], wave: [0.6, 2], drone: [0.55, 0.4], built: [0.5, 0.25], train: [0.4, 0.6], goal: [0.6, 0.5], won: [0.8, 1], lost: [0.9, 1], click: [0.8, 0.04], powerOff: [0.5, 0.1], powerOn: [0.5, 0.1],
 };
 const KIND: Record<string, SoundName> = { gun: 'gun', mortar: 'mortar', flame: 'flame', venom: 'venom', frost: 'frost', beacon: 'ping', arc: 'arc', laser: 'laser', rail: 'rail', cannon: 'cannon' };
 /** The sound of a building at work, and how loud it is next to the others. */
@@ -166,6 +166,7 @@ export class Sound {
       else if (e.type === 'ranked' || e.type === 'heart' || e.type === 'stage') this.play('goal');
       else if (e.type === 'leak') { this.play('bite'); this.call('core'); }
       else if (e.type === 'wave' || e.type === 'charging') this.play('wave');
+      else if (e.type === 'train') { if (e.leaves) this.play('train', e); }
       else if (e.type === 'ported') this.play('portal', e);
       else if (e.type === 'drone-built') this.call('drone');
       else if (e.type === 'built' || e.type === 'raised') { const b = w.buildings.find((o) => o.id === e.id); if (b) this.play('built', centre(b)); }

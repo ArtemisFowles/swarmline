@@ -1,0 +1,213 @@
+import { BUILDINGS, NOUN, RESOURCES, TICKS_PER_SECOND, TRAIN, amounts, type Amounts, type Res } from './data';
+import { beltAt, neighbour } from './belts';
+import { ram } from './combat';
+import { reserved } from './missions';
+import { buildingAt, type GameEvent } from './sim';
+import type { Building, Dir, Line, World } from './world';
+
+// Trains. A line is a stretch of track between two stations, with one train that goes back and forth on it.
+// Track crosses belts, shields, chasms and high ground, and the swarm has no interest in it. The stations are
+// ordinary buildings, and what each of them sends is up to the player. Everything else in a station has arrived there.
+
+/** How many tiles at each end of a line lie inside its station: the middle one and the one at the edge. */
+export const INSIDE = 2;
+/** Where the middle of the train is when it stands at the start of its line. At the end it is as far from the other side. */
+export const DOCK = INSIDE - 1 + TRAIN.length / 2;
+
+export const linesOf = (w: World): Line[] => w.lines ?? [];
+const middle = (w: World, b: { x: number; y: number }) => (b.y + 1) * w.size + b.x + 1;
+export const stationAt = (w: World, tile: number): Building | undefined => {
+  const b = tile < 0 ? undefined : buildingAt(w, tile % w.size, Math.floor(tile / w.size));
+  return b?.type === 'stop' ? b : undefined;
+};
+/** The station at the start of a line, or with `end` the one at its end, if it is there. */
+export const endOf = (w: World, l: Line, end: boolean) => stationAt(w, l.tiles[end ? l.tiles.length - 1 : 0]);
+export const linesAt = (w: World, b: Building) => linesOf(w).filter((l) => endOf(w, l, false) === b || endOf(w, l, true) === b);
+
+const maps = new WeakMap<Line[], { count: number; at: Map<number, Line[]> }>();
+/** Which lines run over each tile, with the ends inside the stations. */
+function railMap(w: World): Map<number, Line[]> {
+  const lines = linesOf(w), old = maps.get(lines);
+  if (old?.count === lines.length) return old.at;
+  const at = new Map<number, Line[]>();
+  for (const l of lines) for (const t of l.tiles) at.set(t, [...(at.get(t) ?? []), l]);
+  if (lines.length) maps.set(lines, { count: lines.length, at });
+  return at;
+}
+export const railsAt = (w: World, tile: number): Line[] => railMap(w).get(tile) ?? [];
+/** Whether track keeps a building off a tile. A new station may go where the one at the end of a line was. */
+export const railBlocks = (w: World, tile: number, station: boolean) => railsAt(w, tile).some((l) => {
+  const i = l.tiles.indexOf(tile);
+  return !station || (i >= INSIDE && i < l.tiles.length - INSIDE);
+});
+
+/** Track over a chasm or high ground stands on trestles. */
+export const bridged = (w: World, tile: number) => w.rocks[tile] === 2 || !!w.high?.[tile];
+export const railCost = (w: World, tiles: number[]) => tiles.slice(INSIDE, -INSIDE).reduce((n, t) => n + (bridged(w, t) ? TRAIN.bridge : TRAIN.track), 0);
+
+export interface RailPlan { tiles: number[]; /** It ends in a second station and can be laid. */ ok: boolean; cost: number; why?: string }
+
+/** Whether the line on a tile runs straight across the way a new one is going. Only then may they cross. */
+function crossable(w: World, tile: number, dir: Dir): boolean {
+  return railsAt(w, tile).every((l) => {
+    const i = l.tiles.indexOf(tile), a = l.tiles[i - 1], b = l.tiles[i + 1];
+    if (i < INSIDE || i >= l.tiles.length - INSIDE) return false;
+    return Math.abs(a - b) === (dir % 2 ? 2 : 2 * w.size);
+  });
+}
+
+/** The easiest way from one tile to another: short, with few bends, and around rocks and buildings. */
+function route(w: World, from: number, to: number, used: Set<number>): number[] | null {
+  const a = stationAt(w, from), z = stationAt(w, to), cost = new Map<number, number>(), came = new Map<number, number>();
+  const open = (t: number, d: Dir) => {
+    if (w.rocks[t] === 1 || used.has(t) || reserved(w, t)) return false;
+    const b = buildings(w).get(t);
+    return b ? b === a?.id || b === z?.id : crossable(w, t, d);
+  };
+  // Costs are small whole numbers, so tiles to look at next can be kept in a row of buckets.
+  const buckets: number[][] = [[]];
+  const reach = (key: number, c: number, by: number) => {
+    if (c >= (cost.get(key) ?? Infinity)) return;
+    cost.set(key, c);
+    came.set(key, by);
+    (buckets[c] ??= []).push(key);
+  };
+  for (let d = 0 as Dir; d < 4; d++) { cost.set(from * 4 + d, 0); buckets[0].push(from * 4 + d); }
+  for (let c = 0; c < buckets.length; c++) for (const key of buckets[c] ?? []) {
+    if (cost.get(key) !== c) continue;
+    const t = key >> 2, was = (key & 3) as Dir;
+    if (t === to) {
+      const out: number[] = [];
+      for (let k: number | undefined = key; k !== undefined; k = came.get(k)) out.unshift(k >> 2);
+      return out;
+    }
+    // Lines cross each other and station walls only straight on.
+    const straight = t !== from && (railsAt(w, t).length > 0 || buildings(w).has(t));
+    for (let d = 0 as Dir; d < 4; d++) {
+      if ((d + 2) % 4 === was || (d !== was && (straight || (t === from && !!a)))) continue;
+      const o = neighbour(w, t, d);
+      if (o < 0 || !open(o, d)) continue;
+      reach(o * 4 + d, c + 4 + (d !== was ? 6 : 0) + (bridged(w, o) ? 6 : 0) + (beltAt(w, o) ? 1 : 0) + (w.ore[o] > 0 ? 2 : 0) + (railsAt(w, o).length ? 3 : 0), key);
+    }
+  }
+  return null;
+}
+const plots = new WeakMap<World, { stamp: string; at: Map<number, number> }>();
+function buildings(w: World): Map<number, number> {
+  const stamp = `${w.nextId},${w.buildings.length},${w.buildings[w.buildings.length - 1]?.id}`, old = plots.get(w);
+  if (old?.stamp === stamp) return old.at;
+  const at = new Map<number, number>();
+  for (const b of w.buildings) { const d = BUILDINGS[b.type]; for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) at.set(y * w.size + x, b.id); }
+  plots.set(w, { stamp, at });
+  return at;
+}
+
+/** Track through all these points in turn. The first has to be in a station, and so does the last for it to be laid. */
+export function planRail(w: World, points: number[]): RailPlan {
+  const none = (why: string, tiles: number[] = []): RailPlan => ({ tiles, ok: false, cost: 0, why });
+  const from = stationAt(w, points[0]);
+  if (!from) return none('Track starts at a train station');
+  const last = points[points.length - 1], to = stationAt(w, last);
+  if (points.length < 2 || (to === from && points.length === 2)) return none('Pick where the track goes');
+  if (to === from) return none('Track has to lead to another station');
+  let tiles = [middle(w, from)];
+  for (const [k, p] of points.slice(1).entries()) {
+    const goal = k === points.length - 2 && to ? middle(w, to) : p, at = tiles[tiles.length - 1];
+    if (goal === at) continue;
+    const used = new Set(tiles.slice(0, -1)), part = route(w, at, goal, used);
+    if (!part) return none('No way through here for track', tiles);
+    tiles = [...tiles, ...part.slice(1)];
+  }
+  // A corner may have been put on another line, where there can't be a bend.
+  if (tiles.slice(INSIDE, -1).some((t, i) => railsAt(w, t).length && Math.abs(tiles[i + INSIDE - 1] - tiles[i + INSIDE + 1]) % (2 * w.size) !== 0 && Math.abs(tiles[i + INSIDE - 1] - tiles[i + INSIDE + 1]) !== 2)) return none('Track can only cross other track straight on', tiles);
+  const cost = railCost(w, tiles);
+  if (!to) return { tiles, ok: false, cost };
+  if (linesAt(w, from).some((l) => linesAt(w, to).includes(l))) return none('These stations are already connected', tiles);
+  if (tiles.length < TRAIN.shortest + 2 * INSIDE) return none(`Too close. Track has to be at least ${TRAIN.shortest} tiles long`, tiles);
+  return { tiles, ok: true, cost };
+}
+
+export function layLine(w: World, tiles: number[]) {
+  // A new list, so that what was worked out for the old one is forgotten.
+  w.lines = [...linesOf(w), { id: w.nextId++, tiles, at: DOCK, way: 1, speed: 0, wait: TRAIN.wait * TICKS_PER_SECOND, load: {} }];
+  w.beltRev++;
+}
+/** Takes up a line. Returns what it was made of and what the train carried. */
+export function liftLine(w: World, l: Line): Amounts {
+  w.lines = linesOf(w).filter((o) => o !== l);
+  w.beltRev++;
+  return amounts({ ...l.load, plate: (l.load.plate ?? 0) + railCost(w, l.tiles) });
+}
+
+const onBoard = (l: Line) => RESOURCES.reduce((n, r) => n + (l.load[r] ?? 0), 0);
+/** Room for something that arrives, whether or not the station sends it on as well. */
+const berth = (b: Building, r: Res) => Math.max(0, BUILDINGS.stop.storage[r] - b.ore[r]);
+/** What a station has ready for another one: all that it sends, as long as the other doesn't send it too, and there is room for it. */
+const waitingFor = (from: Building, to: Building, r: Res) => (from.sends?.includes(r) && !to.sends?.includes(r) ? Math.min(from.ore[r], berth(to, r)) : 0);
+export const freight = (from: Building, to: Building) => RESOURCES.reduce((n, r) => n + waitingFor(from, to, r), 0);
+
+/** Fills the train with a fair share of everything that is ready. */
+function board(l: Line, from: Building, to: Building) {
+  let room = TRAIN.holds - onBoard(l);
+  const ready = new Map(RESOURCES.map((r) => [r, waitingFor(from, to, r) - (l.load[r] ?? 0)] as const).filter(([, n]) => n > 0));
+  while (room > 0 && ready.size) for (const [r, n] of ready) {
+    const k = Math.min(room, n, Math.max(1, Math.floor(room / ready.size)));
+    if (k <= 0) break;
+    from.ore[r] -= k;
+    l.load[r] = (l.load[r] ?? 0) + k;
+    room -= k;
+    if (n > k) ready.set(r, n - k); else ready.delete(r);
+  }
+}
+
+/** Where along a line something is, as a point on the map. */
+export function pointOn(w: World, l: { tiles: number[] }, at: number): { x: number; y: number } {
+  const i = Math.max(0, Math.min(l.tiles.length - 2, Math.floor(at))), f = Math.max(0, Math.min(1, at - i)), a = l.tiles[i], b = l.tiles[i + 1], n = w.size;
+  return { x: (a % n) * (1 - f) + (b % n) * f + 0.5, y: Math.floor(a / n) * (1 - f) + Math.floor(b / n) * f + 0.5 };
+}
+/** How far each car is from the middle of the train. */
+export const CARS = Array.from({ length: TRAIN.wagons + 2 }, (_, k) => (k - (TRAIN.wagons + 1) / 2) * (TRAIN.length / (TRAIN.wagons + 1)));
+
+export function stepTrains(w: World, ev: GameEvent[]) {
+  for (const l of linesOf(w)) {
+    const far = l.tiles.length - 1 - DOCK, goal = l.way > 0 ? far : DOCK, left = Math.abs(goal - l.at);
+    if (l.wait) {
+      // It stands at the station it will leave from.
+      const here = endOf(w, l, l.way < 0), there = endOf(w, l, l.way > 0);
+      if (l.wait > 1) l.wait--;
+      if (!here?.done) continue;
+      for (const r of RESOURCES) {
+        const n = Math.min(l.load[r] ?? 0, berth(here, r));
+        if (!n) continue;
+        here.ore[r] += n;
+        l.load[r]! -= n;
+      }
+      if (l.wait > 1 || !there?.done) continue;
+      // It leaves with a good load, or when there is a good load to fetch, or in the end with whatever there is.
+      const ready = freight(here, there), back = freight(there, here), most = Math.max(ready, back);
+      l.idle = (l.idle ?? 0) + 1;
+      if (!most || (most < TRAIN.worth && l.idle < TRAIN.patience * TICKS_PER_SECOND)) continue;
+      board(l, here, there);
+      l.wait = l.idle = 0;
+      l.speed = 0;
+      const p = pointOn(w, l, l.at);
+      ev.push({ type: 'train', id: l.id, leaves: true, x: p.x, y: p.y });
+    }
+    const gain = TRAIN.gain / TICKS_PER_SECOND;
+    l.speed = Math.min(l.speed + gain, TRAIN.speed, Math.sqrt(2 * TRAIN.gain * left) + 0.05);
+    const move = Math.min(left, l.speed / TICKS_PER_SECOND);
+    l.at += l.way * move;
+    if (l.speed > TRAIN.rams) ram(w, CARS.map((c) => pointOn(w, l, l.at + c)), ev);
+    if (left - move < 1e-3) {
+      l.at = goal;
+      l.speed = 0;
+      l.way = l.way > 0 ? -1 : 1;
+      l.wait = TRAIN.wait * TICKS_PER_SECOND;
+      const p = pointOn(w, l, l.at);
+      ev.push({ type: 'train', id: l.id, leaves: false, x: p.x, y: p.y });
+    }
+  }
+}
+
+/** In words, for the panel: what goes each way on the lines of a station. */
+export const cargoText = (l: Line) => RESOURCES.filter((r) => l.load[r]).map((r) => `${l.load[r]} ${NOUN[r]}`).join(', ');

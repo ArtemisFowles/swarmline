@@ -5,6 +5,7 @@ import { beltAt } from '../sim/belts';
 import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
 import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
 import { planShield } from '../sim/shields';
+import { linesOf, planRail, stationAt, type RailPlan } from '../sim/trains';
 import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
 import { Trace } from './trace';
@@ -20,13 +21,18 @@ export class Input {
   enemy: number | null = null;
   ghost: Ghost | null = null;
   /** The drawing tool in hand, the tile under the pointer, and the belt path being drawn. */
-  tool: 'belt' | 'shield' | 'remove' | null = null;
+  tool: 'belt' | 'shield' | 'rail' | 'remove' | null = null;
   hover: number | null = null;
   trace: Trace | null = null;
   /** Shield tool: the last corner placed. */
   corner: number | null = null;
   /** Remove tool: where the drag began. */
   private areaFrom: number | null = null;
+  /** Track tool: the points placed so far, the first of them in a station. */
+  private points: number[] = [];
+  private planned: { key: string; plan: RailPlan } | null = null;
+  /** Selected train line. */
+  line: number | null = null;
   /** Selected belt tile. */
   belt: number | null = null;
   /** Which ore new depots hold, once the player has chosen with Tab. */
@@ -35,7 +41,7 @@ export class Input {
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
   private start = { x: 0, y: 0 };
-  private mode: 'none' | 'click' | 'hold' | 'box' | 'pan' | 'paint' | 'belt' | 'area' = 'none';
+  private mode: 'none' | 'click' | 'hold' | 'box' | 'pan' | 'paint' | 'belt' | 'rail' | 'area' = 'none';
   private pinched = false;
   /** The middle button is down and has not been dragged: letting go picks what is under it. */
   private picking = false;
@@ -75,18 +81,19 @@ export class Input {
   cancelTool(): boolean {
     const had = !!this.ghost || !!this.tool;
     this.ghost = this.trace = this.tool = this.corner = this.areaFrom = null;
+    this.points = [];
     return had;
   }
 
   /** Passes on an order from a button. */
   tell(c: Command) { this.send(c); }
 
-  reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = this.enemy = null; }
+  reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = this.enemy = this.line = null; }
 
-  select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = this.enemy = null; }
+  select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = this.enemy = this.line = null; }
 
   /** Picks up a drawing tool, or puts it away if it is already in hand. */
-  use(tool: 'belt' | 'shield' | 'remove') {
+  use(tool: 'belt' | 'shield' | 'rail' | 'remove') {
     const on = this.tool !== tool;
     this.reset();
     if (on) this.tool = tool;
@@ -95,6 +102,33 @@ export class Input {
   /** The stretch of shield a click would place now. */
   plan() {
     return this.tool === 'shield' && this.hover !== null && this.hover >= 0 ? planShield(this.world(), this.corner, this.hover) : null;
+  }
+
+  /** The track that would be laid now, as far as the pointer. Null before the first station has been picked. */
+  rail(): RailPlan | null {
+    if (this.tool !== 'rail' || !this.points.length) return null;
+    const w = this.world(), last = this.points[this.points.length - 1];
+    const all = this.hover !== null && this.hover >= 0 && this.hover !== last ? [...this.points, this.hover] : this.points;
+    const key = `${all}:${w.beltRev}:${w.nextId}:${w.buildings.length}`;
+    if (this.planned?.key !== key) this.planned = { key, plan: planRail(w, all) };
+    return this.planned.plan;
+  }
+  /** Track tool: the next point of the track. In another station, that finishes it. */
+  private point(t: number) {
+    const w = this.world(), n = this.points.length;
+    if (t < 0 || t === this.points[n - 1]) return;
+    if (!n) { if (stationAt(w, t)) this.points = [t]; else this.send({ type: 'lay-rail', points: [t] }); return; }
+    const from = stationAt(w, this.points[0]), to = stationAt(w, t);
+    if (to && to === from) return;
+    const points = [...this.points, t];
+    if (!to) {
+      const plan = planRail(w, points);
+      if (plan.why) this.send({ type: 'lay-rail', points }); else this.points = points;
+      return;
+    }
+    const lines = linesOf(w).length;
+    this.send({ type: 'lay-rail', points });
+    if (linesOf(w).length > lines) this.points = [];
   }
 
   /** The area being dragged with the remove tool, or the tile under the pointer. */
@@ -147,6 +181,8 @@ export class Input {
 
   /** Chooses what the depot in hand, or the selected one, holds. */
   assignDepot(holds: Res) {
+    const b = this.building === null ? undefined : this.world().buildings.find((o) => o.id === this.building);
+    if (!this.ghost && b?.type === 'stop') { this.send({ type: 'ship', id: b.id, res: holds, on: !b.sends?.includes(holds) }); return; }
     if (this.ghost) this.depotFor = this.ghost.holds = holds;
     else if (this.building !== null) this.send({ type: 'assign-depot', id: this.building, holds });
   }
@@ -218,6 +254,7 @@ export class Input {
     else if (e.button === 2) {
       this.mode = 'none';
       if (this.trace) this.trace = null;
+      else if (this.points.length) this.points.pop();
       else if (this.corner !== null) this.corner = null;
       else if (!this.cancelTool()) this.order(e.clientX, e.clientY);
     } else if (this.touch && (this.tool === 'remove' || this.ghost?.type === 'block')) {
@@ -234,6 +271,11 @@ export class Input {
     } else if (this.tool === 'remove') {
       this.hover = this.areaFrom = this.tileAt(e.clientX, e.clientY);
       this.mode = 'area';
+    } else if (this.tool === 'rail' && !this.touch) {
+      // From station to station in one drag, or a click for each point.
+      this.mode = 'rail';
+      this.hover = this.tileAt(e.clientX, e.clientY);
+      this.point(this.hover);
     } else if (this.tool === 'belt') {
       const t = this.tileAt(e.clientX, e.clientY);
       this.mode = 'belt';
@@ -302,6 +344,11 @@ export class Input {
     this.mode = 'none';
     this.boxEl.hidden = true;
     if (mode === 'click') this.click(e);
+    if (mode === 'rail' && Math.hypot(e.clientX - this.start.x, e.clientY - this.start.y) > 5) {
+      const t = this.tileAt(e.clientX, e.clientY);
+      // A drag always begins in a station.
+      if (this.points.length && stationAt(this.world(), this.points[0]) !== stationAt(this.world(), t)) this.point(t);
+    }
     if (mode === 'paint' && this.touch) this.paint(e.clientX, e.clientY);
     if (mode === 'hold') {
       if (this.tool === 'remove') {
@@ -371,6 +418,7 @@ export class Input {
       if (this.touch) this.hover = null;
       return;
     }
+    if (this.tool === 'rail') { this.point(this.tileAt(x, y)); this.hover = null; return; }
     let drone: number | null = null, best = this.touch ? 30 : 22;
     for (const d of w.drones) {
       const s = this.r.droneOnScreen(d), dist = Math.hypot(s.x - x, s.y - y);
@@ -394,10 +442,12 @@ export class Input {
     // Creatures are small and on the move, so close is good enough.
     const foe = w.enemies.map((e) => { const s = this.r.toScreen(e.x, e.y, 0.3); return { e, far: Math.hypot(s.x - x, s.y - y) }; }).filter((o) => !o.e.under && o.far < (o.e.type === 'nest' ? 60 : this.touch ? 34 : 24)).sort((m, n) => m.far - n.far)[0]?.e;
     this.enemy = foe?.id ?? null;
+    this.line = null;
     if (foe) { this.building = this.belt = null; return; }
     this.building = b?.id ?? null;
     const t = this.tileAt(x, y);
     this.belt = !b && t >= 0 && beltAt(w, t) ? t : null;
+    if (!b && this.belt === null) this.line = this.r.rails.lineAt(w, p.x, p.y);
   }
 
   /** A heavy load near a point on the screen. */

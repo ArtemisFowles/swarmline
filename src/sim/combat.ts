@@ -1,5 +1,5 @@
 import { beltAt } from './belts';
-import { LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
+import { TRAIN, LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
@@ -315,6 +315,14 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
     delete e.hit; delete e.burn; delete e.poison;
   }
   return stopped + dealt / more;
+}
+/** A train at speed runs over whatever is on the track. `at`: where its cars are. */
+export function ram(w: World, at: { x: number; y: number }[], ev: GameEvent[]) {
+  for (const e of w.enemies) {
+    if (!open(e) || e.type === 'nest') continue;
+    const n = at.reduce((k, p) => k + +(Math.hypot(e.x - p.x, e.y - p.y) < 0.75), 0);
+    if (n) harm(w, e, n * TRAIN.ram, ev, true);
+  }
 }
 const around = (w: World, p: { x: number; y: number }, reach: number) => w.enemies.filter((e) => open(e) && Math.hypot(e.x - p.x, e.y - p.y) <= reach);
 

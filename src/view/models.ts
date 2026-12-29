@@ -391,6 +391,32 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     });
     return g;
   },
+  /** A shed that is open on all four sides, so that track can come in from anywhere, with a crane under its roof. */
+  stop() {
+    const k = new Kit();
+    pad(k, 3, 3);
+    k.add(box(2.5, 0.03, 2.5), 'dark', 0, 0.1, 0, flat3, false);
+    for (const [x, z] of CORNERS) {
+      k.add(block(0.72, 0.42, 0.72, 0.14, 0.06, 0.03), 'white', x * 1.06, 0.08, z * 1.06).add(block(0.74, 0.08, 0.74, 0.14, 0.02), 'slate', x * 1.06, 0.09, z * 1.06);
+      k.add(block(0.34, 1.02, 0.34, 0.09, 0.04, 0.02), 'slate', x * 1.12, 0.46, z * 1.12).add(block(0.4, 0.1, 0.4, 0.1, 0.03), 'amber', x * 1.12, 1.2, z * 1.12);
+      k.light(box(0.05, 0.4, 0.05), 'cyan', x * 1.12 + x * 0.16, 0.85, z * 1.12 - z * 0.05);
+    }
+    // Crates on the platforms, and what it sends on the signs.
+    crate(k, 0.98, 0.5, 0.86, 0.26, 'amber', 0.3);
+    crate(k, -0.9, 0.5, -0.94, 0.24, 'steel', 0.8);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => {
+      k.add(block(2.5, 0.16, 0.2, 0.05, 0.04), 'white', 0, 1.42, 1.2).add(box(1.1, 0.08, 0.04), 'amber', 0, 1.5, 1.31, flat3, false);
+      k.name('sign', block(0.5, 0.2, 0.08, 0.04, 0.03), M.plate, 0, 1.56, 1.24);
+      stripes(k, 0, 0.1, 1.36, 0.9, 0.1);
+    });
+    // The roof is a frame around glass, so that the train can be seen inside.
+    for (const s of [-1, 1]) k.add(block(2.5, 0.12, 0.16, 0.03, 0.03), 'slate', 0, 1.5, s * 0.45).add(block(0.16, 0.12, 2.5, 0.03, 0.03), 'slate', s * 0.45, 1.5, 0);
+    k.move({ how: 'sweep', rate: 0.6, far: 0.7 }, 0, 1.46, 0, (c) => c.add(tube(0.18, 0.22, 0.12, 12), 'amber').add(box(0.1, 0.07, 0.84), 'steel', 0, 0.02, 0).add(tube(0.02, 0.02, 0.3, 6), 'dark', 0, -0.28, 0.34).add(block(0.16, 0.08, 0.16, 0.03, 0.02), 'slate', 0, -0.34, 0.34));
+    antenna(k, 1.12, 1.3, -1.12, 0.5);
+    lamp(k, -1.4, 0.62);
+    lamp(k, 1.4, -0.62);
+    return k.done();
+  },
   beacon() {
     const k = new Kit();
     foot(k, 1, 'pink');
@@ -769,6 +795,43 @@ export function housing(w: number, h: number, open: (x: number, y: number, side:
 }
 
 /** Height of the moving part of a belt, and of what lies on it. */
+/** A short piece of track along z, and a trestle one tile tall. */
+export function trackPieces() {
+  const k = new Kit(), p = new Kit();
+  k.add(block(0.72, 0.07, 0.2, 0.02, 0.02), 'slate', 0, 0.01, 0, flat3, false);
+  for (const s of [-1, 1]) k.add(box(0.05, 0.07, 0.54), 'steel', s * 0.21, 0.11, 0, flat3, false);
+  k.add(box(0.1, 0.02, 0.5), 'amber', 0, 0.075, 0, flat3, false);
+  for (const s of [-1, 1]) p.add(box(0.1, 1, 0.12).translate(0, 0.5, 0), 'steel', s * 0.24, 0, 0, flat3, false);
+  p.add(box(0.5, 0.06, 0.08), 'slate', 0, 0.8, 0, flat3, false).add(box(0.5, 0.05, 0.08), 'slate', 0, 0.4, 0, flat3, false);
+  return { piece: k.merged(), post: p.merged() };
+}
+/** A car of a train. Engines are armoured, have nobody inside, and point along -z. */
+export function carModel(engine: boolean): THREE.Group {
+  const k = new Kit(), y = 0.16;
+  k.add(block(0.5, 0.1, 0.92, 0.05, 0.02), 'dark', 0, y, 0);
+  for (const s of [-1, 1]) for (const z of [-0.3, 0.3]) k.add(cyl(0.09, 0.09, 0.07, 12).rotateZ(PI / 2), 'steel', s * 0.21, y + 0.02, z, flat3, false);
+  k.add(box(0.12, 0.06, 0.16), 'steel', 0, y + 0.05, 0.5, flat3, false);
+  if (engine) {
+    k.add(block(0.62, 0.36, 0.72, 0.1, 0.09, 0.03), 'white', 0, y + 0.09, 0.08).add(block(0.64, 0.09, 0.74, 0.1, 0.02), 'amber', 0, y + 0.13, 0.08);
+    k.add(block(0.5, 0.24, 0.34, 0.1, 0.08, 0.05), 'slate', 0, y + 0.08, -0.36).add(box(0.34, 0.09, 0.03), 'glass', 0, y + 0.37, -0.29, [-0.25, 0, 0], false);
+    // A blade in front, to clear the track.
+    k.add(block(0.66, 0.2, 0.1, 0.03, 0.03, 0.03), 'steel', 0, y - 0.06, -0.55).add(box(0.6, 0.04, 0.03), 'amber', 0, y + 0.02, -0.61, flat3, false);
+    for (const s of [-1, 1]) k.light(box(0.1, 0.06, 0.03), 'amber', s * 0.17, y + 0.2, -0.53).light(box(0.03, 0.05, 0.4), 'cyan', s * 0.31, y + 0.28, 0.1);
+    vent(k, 0, y + 0.45, 0.2, 0.34, 0.26);
+    return k.done();
+  }
+  k.add(block(0.64, 0.12, 0.94, 0.05, 0.03), 'slate', 0, y + 0.08, 0);
+  for (const s of [-1, 1]) {
+    k.add(block(0.07, 0.24, 0.92, 0.02, 0.03), 'white', s * 0.29, y + 0.16, 0).add(block(0.6, 0.24, 0.07, 0.02, 0.03), 'white', 0, y + 0.16, s * 0.43);
+    k.add(box(0.03, 0.05, 0.8), 'amber', s * 0.33, y + 0.3, 0, flat3, false);
+  }
+  const g = k.done(), heap = new THREE.Mesh(mergeGeometries([[-0.13, -0.26], [0.12, -0.12], [-0.1, 0.06], [0.13, 0.22], [-0.12, 0.32]].map(([x, z], i) => new THREE.DodecahedronGeometry(0.17).rotateY(i).scale(1, 0.95, 1).translate(x, 0.1, z)))!, M.blue);
+  heap.name = 'load';
+  heap.position.y = y + 0.2;
+  heap.castShadow = true;
+  return g.add(heap);
+}
+
 export const BED = 0.15, ON_BELT = 0.31;
 /** Outlines stop at the edge of a tile, so belts in a row look like one. */
 const seam = (sides: string) => (x: number, _y: number, z: number, n: THREE.Vector3) => {

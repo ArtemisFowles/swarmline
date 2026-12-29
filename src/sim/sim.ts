@@ -3,6 +3,7 @@ import { MARKS, CRAFTS_HELD,
   amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
+import { INSIDE, layLine, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains } from './trains';
 import { sendGroup, stepCombat, surge } from './combat';
 import { nextMark, LAB, allowed, askLabs, asksFor, checkTasks, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
@@ -26,6 +27,11 @@ export type Target =
 export interface BeltPlan { tile: number; dir: Dir; split?: boolean }
 
 export type Command =
+  /** Lays track through these points, from station to station. */
+  | { type: 'lay-rail'; points: number[] }
+  | { type: 'lift-rail'; id: number }
+  /** Has a train station send an item, or keep it. */
+  | { type: 'ship'; id: number; res: Res; on: boolean }
   | { type: 'order'; drones: number[]; target: Target }
   | { type: 'place'; building: BuildingType; x: number; y: number; drones: number[]; holds?: Res }
   | { type: 'place-shield'; points: number[]; drones: number[] }
@@ -57,6 +63,8 @@ export type Command =
   | { type: 'cancel-drone' };
 
 export type GameEvent =
+  /** A train has left a station or come to a stop at one. */
+  | { type: 'train'; id: number; leaves: boolean; x: number; y: number }
   | { type: 'notice'; text: string }
   | { type: 'built'; id: number }
   /** A machine has reached its next version. */
@@ -110,8 +118,8 @@ export const billFor = (b: Building): [Res, number][] | undefined => (b.type ===
 export const canCharge = (b: Building) => b.type === 'gate' && b.done && !b.timer && !b.off && !!billFor(b)?.every(([r, n]) => b.ore[r] >= n);
 /** Once the Gate has started on its first stage, it stays where it is. */
 export const isFixed = (b: Building) => b.type === 'gate' ? !!b.stage : !BUILDINGS[b.type].buildable;
-export const isStore = (b: Building) => b.done && (b.type === 'core' || b.type === 'depot');
-export const accepts = (b: Building, r: Res) => isStore(b) && (b.type !== 'depot' || b.holds === r);
+export const isStore = (b: Building) => b.done && (b.type === 'core' || b.type === 'depot' || b.type === 'stop');
+export const accepts = (b: Building, r: Res) => isStore(b) && (b.type === 'stop' ? !!b.sends?.includes(r) : b.type !== 'depot' || b.holds === r);
 /** A depot that is being cleared shares its room between old and new contents. */
 export const space = (b: Building, r: Res) => {
   if (!accepts(b, r)) return 0;
@@ -128,9 +136,9 @@ export const lostBySwitch = (w: World, b: Building, to: Res) =>
 /** Whether a building uses things up to make something, so that it can be switched off. */
 export const switchable = (b: { type: BuildingType }) => !!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab || b.type === 'workshop' || b.type === 'cannon';
 /** What a machine or lab works with. */
-export const inputsOf = (b: Building): Res[] => (collects(b) ? billFor(b)?.map(([r]) => r) ?? [] : BUILDINGS[b.type].lab ? RESOURCES.filter((r) => b.asks?.[r]) : recipeOf(b)?.needs.map(([r]) => r) ?? []);
+export const inputsOf = (b: Building): Res[] => (b.type === 'stop' ? b.sends ?? [] : collects(b) ? billFor(b)?.map(([r]) => r) ?? [] : BUILDINGS[b.type].lab ? RESOURCES.filter((r) => b.asks?.[r]) : recipeOf(b)?.needs.map(([r]) => r) ?? []);
 /** Whether drones and belts may take an item from a building: anything in storage, and anything in a machine that it has no use for itself. */
-export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) || ((!!BUILDINGS[b.type].makes || b.type === 'rig') && !inputsOf(b).includes(r)));
+export const canTake = (b: Building, r: Res) => b.done && b.ore[r] > 0 && (isStore(b) ? b.type !== 'stop' || !b.sends?.includes(r) : ((!!BUILDINGS[b.type].makes || b.type === 'rig') && !inputsOf(b).includes(r)));
 /** How many of an item a workshop or the Gate needs for what it is making. */
 export const partNeed = (b: Building, r: Res) => billFor(b)?.find(([k]) => k === r)?.[1] ?? 0;
 /** How many of an ingredient one craft takes. */
@@ -139,6 +147,7 @@ export const perCraft = (b: Building, r: Res) => recipeOf(b)?.needs.find(([k]) =
 export function intake(b: Building, r: Res): number {
   const def = BUILDINGS[b.type];
   if (!b.done || b.paused || !inputsOf(b).includes(r)) return 0;
+  if (b.type === 'stop') return space(b, r);
   if (collects(b)) return Math.max(0, partNeed(b, r) - b.ore[r]);
   if (def.lab) return Math.max(0, Math.min(b.asks![r]!, LAB.room - RESOURCES.reduce((n, k) => n + b.ore[k], 0)));
   return Math.max(0, CRAFTS_HELD * perCraft(b, r) - b.ore[r]);
@@ -214,7 +223,7 @@ export function canPlace(w: World, type: BuildingType, x: number, y: number): bo
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
+      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || railBlocks(w, i, type === 'stop') || buildingAt(w, tx, ty) || reserved(w, i)) return false;
     }
   }
   return type !== 'rig' || !!underRig(w, x, y);
@@ -304,6 +313,28 @@ function assignBuild(d: Drone, site: number) {
   d.timer = 0;
 }
 
+/** Takes something out of storage, closest first. There has to be enough. */
+function pay(w: World, r: Res, cost: number, tile: number) {
+  for (let left = cost; left > 0;) {
+    const from = nearest(w, tile % w.size, Math.floor(tile / w.size), (b) => canTake(b, r))!, n = Math.min(left, from.ore[r]);
+    from.ore[r] -= n;
+    left -= n;
+  }
+}
+/** Puts things back wherever there is room. The rest is lost. */
+function putAway(w: World, back: Amounts) {
+  for (const r of RESOURCES) for (const b of w.buildings) {
+    const n = Math.min(back[r], space(b, r));
+    b.ore[r] += n;
+    back[r] -= n;
+  }
+}
+/** A station out in the field sends off the ore beside it until told otherwise. */
+function firstCargo(w: World, b: Building): Res[] {
+  const c = centre(b), home = centre(getCore(w)), r = nearestPatch(w, c.x, c.y);
+  return Math.hypot(c.x - home.x, c.y - home.y) > 20 && w.ore.some((o, i) => o > 0 && oreType(w, i) === r && Math.hypot((i % w.size) + 0.5 - c.x, Math.floor(i / w.size) + 0.5 - c.y) < 12) ? [r] : [];
+}
+
 export function command(w: World, c: Command): GameEvent[] {
   if (w.siege) return siegeCommand(w, c);
   const ev: GameEvent[] = [];
@@ -363,6 +394,7 @@ export function command(w: World, c: Command): GameEvent[] {
       if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : 'Can’t build there'); break; }
       const site = newSite(w, c.building, c.x, c.y);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
+      else if (c.building === 'stop') site.sends = firstCargo(w, site);
       else if (c.building === 'rig') site.holds = underRig(w, c.x, c.y)!.res;
       else if (c.holds && options(w, c.building).includes(c.holds)) site.holds = c.holds;
       // Selected drones switch to the new site. When it is done they move on to any other unfinished one.
@@ -418,6 +450,8 @@ export function command(w: World, c: Command): GameEvent[] {
     case 'demolish': {
       const b = getBuilding(w, c.id);
       if (!b || !BUILDINGS[b.type].buildable || isFixed(b)) break;
+      // Its track goes with it.
+      if (b.type === 'stop') for (const l of linesAt(w, b)) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
       const others = w.buildings.filter((o) => o !== b);
       const room = (r: Res) => others.reduce((n, o) => n + space(o, r), 0);
       if (RESOURCES.some((r) => room(r) < b.ore[r])) {
@@ -446,6 +480,7 @@ export function command(w: World, c: Command): GameEvent[] {
       const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
       const tiles = w.belts.map((b) => b.tile).filter((t) => inside(t % w.size, Math.floor(t / w.size)));
       if (tiles.length) ev.push(...command(w, { type: 'remove-belts', tiles }));
+      for (const l of linesOf(w)) if (l.tiles.slice(INSIDE, -INSIDE).some((t) => inside(t % w.size, Math.floor(t / w.size)))) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
       for (const b of inArea(w, x0, y0, x1, y1)) ev.push(...command(w, { type: 'demolish', id: b.id }));
       break;
     }
@@ -483,13 +518,7 @@ export function command(w: World, c: Command): GameEvent[] {
       if (!ok) { notice('Can’t lay a belt there'); break; }
       const cost = c.belts.filter((n) => !beltAt(w, n.tile)).length * BELT.cost;
       if (totalOre(w, 'blue') < cost) { notice(`That belt needs ${cost} ${NOUN.blue}. You have ${totalOre(w, 'blue')} in storage`); break; }
-      const x = c.belts[0].tile % w.size, y = Math.floor(c.belts[0].tile / w.size);
-      for (let left = cost; left > 0;) {
-        const from = nearest(w, x, y, (b) => canTake(b, 'blue'))!;
-        const n = Math.min(left, from.ore.blue);
-        from.ore.blue -= n;
-        left -= n;
-      }
+      pay(w, 'blue', cost, c.belts[0].tile);
       for (const { tile, dir, split } of c.belts) {
         const old = w.belts.find((b) => b.tile === tile);
         if (old && split) { if (!waysOut(old).includes(dir)) old.split = [...(old.split ?? []), dir]; }
@@ -497,6 +526,26 @@ export function command(w: World, c: Command): GameEvent[] {
         else w.belts.push({ tile, dir, items: [] });
       }
       w.beltRev++;
+      break;
+    }
+    case 'ship': {
+      const b = getBuilding(w, c.id);
+      if (b?.type !== 'stop') break;
+      b.sends = RESOURCES.filter((r) => (r === c.res ? c.on : b.sends?.includes(r)));
+      break;
+    }
+    case 'lay-rail': {
+      if (!unlocked(w, 'stop')) break;
+      const plan = planRail(w, c.points);
+      if (!plan.ok) { notice(plan.why ?? 'Track has to end at a station'); break; }
+      if (totalOre(w, 'plate') < plan.cost) { notice(`That track needs ${plan.cost} ${NOUN.plate}. You have ${totalOre(w, 'plate')} in storage`); break; }
+      pay(w, 'plate', plan.cost, plan.tiles[0]);
+      layLine(w, plan.tiles);
+      break;
+    }
+    case 'lift-rail': {
+      const l = linesOf(w).find((o) => o.id === c.id);
+      if (l) putAway(w, liftLine(w, l));
       break;
     }
     case 'remove-belts': {
@@ -514,11 +563,7 @@ export function command(w: World, c: Command): GameEvent[] {
       // Everything comes back: the belt itself and whatever it was carrying.
       const back = amounts({ blue: gone.length * BELT.cost });
       for (const b of gone) for (const i of b.items) back[i.res]++;
-      for (const r of RESOURCES) for (const b of w.buildings) {
-        const n = Math.min(back[r], space(b, r));
-        b.ore[r] += n;
-        back[r] -= n;
-      }
+      putAway(w, back);
       break;
     }
     case 'use-enemy':
@@ -725,7 +770,7 @@ function stepFeed(w: World, d: Drone, id: number) {
   }
   const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r));
   // A workshop and a lab take whatever is still missing. A machine takes a little of everything.
-  const lab = !!BUILDINGS[m.type].lab, shop = collects(m) || lab, several = !shop && needs.length > 1;
+  const lab = !!BUILDINGS[m.type].lab, shop = collects(m) || lab || m.type === 'stop', several = !shop && needs.length > 1;
   const crew = shop && !lab ? [] : w.drones.filter((o) => o !== d && o.job?.kind === 'feed' && o.job.machine === id);
   const held = (of: Drone[], r: Res) => of.reduce((n, o) => n + (o.cargoType === r ? o.cargo : 0), 0);
   const waiting = crew.filter((o) => o.cargo && Math.hypot(o.x - c.x, o.y - c.y) < 4);
@@ -1190,6 +1235,7 @@ export function step(w: World): GameEvent[] {
   for (const d of w.drones) stepDrone(w, d, ev);
   stepItems(w, ev);
   stepBelts(w);
+  stepTrains(w, ev);
   stepCombat(w, ev);
 
   if (w.lost) return ev;

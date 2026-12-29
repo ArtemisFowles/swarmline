@@ -69,6 +69,8 @@ export interface Building {
   /** The Gate: how many stages have been powered up, the one under way included. */
   stage?: number;
   raise?: Amounts;
+  /** Train station: the items it sends off. Anything else in it has arrived. */
+  sends?: Res[];
   /** Lab: what the current research still lacks. See askLabs. */
   asks?: Partial<Amounts>;
   /** Story machines: broken down until repaired. */
@@ -109,6 +111,21 @@ export interface Belt {
   items: BeltItem[];
   /** Damage taken so far. */
   worn?: number;
+}
+
+/** Track from one station to another, and the train on it. */
+export interface Line {
+  id: number;
+  /** Every tile it runs over, from the middle of one station to the middle of the other. */
+  tiles: number[];
+  /** The middle of the train, in tiles from the start, which way it goes or will go next, and tiles a second. */
+  at: number;
+  way: 1 | -1;
+  speed: number;
+  /** Ticks until it is ready to leave a station, at least 1 for as long as it stands there, and how long it has been ready. */
+  wait: number;
+  idle?: number;
+  load: Partial<Amounts>;
 }
 
 export interface Enemy {
@@ -234,6 +251,8 @@ export interface World {
   buildings: Building[];
   drones: Drone[];
   belts: Belt[];
+  /** Train lines, if there are any. */
+  lines?: Line[];
   /** Pairs of pylons with a shield between them. */
   links: [number, number][];
   /** Goes up whenever belts or shields change, so derived data can be cached. */

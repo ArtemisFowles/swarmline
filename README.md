@@ -68,6 +68,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
   - pointing into another belt, it merges: the lines take turns at the merger, and one tile too far still joins
   - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row
   - drawn on through a depot or machine, it goes in one side and comes out of the other with the finished product
+- Trains (researched, wide maps only) carry a lot between two stations, in both directions. Track costs plates and crosses belts, chasms and high ground. Each station sends what you choose; belts and drones fill it, and take away what arrived. The swarm attacks stations but not track.
   - it only picks up what its last stop can hold, so it does not jam itself
 - A smelter turns 2 cyrium into 1 plate, and an ammo factory turns 1 plate into 2 ammo. Turrets still accept raw cyrium, but ammo does twice the damage (the bar under a turret is yellow for ammo and blue for ore) and spare damage carries into the next enemy.
 - Shield walls stand between two pylons up to 8 tiles apart, at any angle. Every hit on a shield is split between its two pylons, and it falls when either is lost. Turret fire, drones and belts pass through.

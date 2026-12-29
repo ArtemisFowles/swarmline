@@ -96,6 +96,8 @@ export const SOUNDS = {
   spit: [() => { const a = band(111, (t) => 700 + t * 3000, 0.4); return finish(make(0.26, (t) => a(t) * Math.sin(Math.PI * Math.min(1, t / 0.26))), 0.4); }],
   // A quick whoosh that ends higher than it began.
   portal: [0, 1].map((k) => () => { const a = band(115 + k, (t) => 500 + t * 7000, 0.3), b = sweep(260 + k * 40, 900, 0.3, soft); return finish(make(0.34, (t) => (a(t) * 1.2 + b(t) * 0.4) * Math.sin(Math.PI * Math.min(1, t / 0.34))), 0.3); }),
+  // A low chord on two horns, then the rush of a train getting going.
+  train: [() => { const h = band(201, (t) => 300 + t * 500, 0.6), a = [233, 294, 349].map((p) => sweep(p * 0.985, p, 0.12, buzz)); return finish(make(1.5, (t) => a.reduce((s, f) => s + f(t), 0) * 0.22 * Math.min(1, t / 0.05) * Math.max(0, Math.min(1, (0.62 - t) / 0.2)) + h(t) * 1.1 * Math.sin(Math.PI * Math.min(1, t / 1.5)) * (0.7 + 0.3 * Math.sin(TAU * (3 + t * 5) * t))), 0.45); }],
   snap: [() => { const h = band(121, () => 2800, 0.7), a = sweep(700, 140, 0.05); return finish(make(0.22, (t) => h(t) * fall(t, 0.012) * 2 + a(t) * fall(t, 0.03) + clank(t, 520, 0.03) * 0.5), 0.5); }],
   destroyed: [0, 1].map((k) => () => finish(boom(1.5, 40 + k * 5, 131 + k * 7), 0.9)),
   broken: [() => { const a = sweep(330, 55, 0.7, soft), h = band(141, () => 900, 0.5); return finish(make(1, (t) => a(t) * fall(t, 0.28, 0.01) * (0.75 + 0.25 * Math.sin(TAU * 13 * t)) + h(t) * fall(t, 0.05)), 0.6); }],

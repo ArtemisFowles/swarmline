@@ -1,7 +1,8 @@
 import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
 import { GATE, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
-import { UPGRADES } from './sim/research';
+import { UPGRADES, allowed, unlocked } from './sim/research';
+import { INSIDE, linesOf } from './sim/trains';
 import { goalsOf } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
@@ -94,6 +95,12 @@ function handle(events: GameEvent[]) {
     }
   }
 }
+/** The first line the remove tool would take up, shown in red. */
+function doomedRail() {
+  const a = input.area(), n = world.size;
+  const l = a && linesOf(world).find((o) => o.tiles.slice(INSIDE, -INSIDE).some((t) => t % n >= a.x0 && t % n <= a.x1 && Math.floor(t / n) >= a.y0 && Math.floor(t / n) <= a.y1));
+  return l ? { tiles: l.tiles, ok: false } : null;
+}
 function send(c: Command) { handle(command(world, c)); }
 function setSpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
 const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) => d.id));
@@ -126,6 +133,7 @@ const flip = () => { const b = input.building === null ? undefined : getBuilding
 const raise = (all = false) => { if (input.building !== null) send(getBuilding(world, input.building)?.type === 'gate' ? { type: 'charge', id: input.building } : { type: 'raise', id: input.building, all }); };
 const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
 function removeBelts(all: boolean) {
+  if (input.line !== null) { send({ type: 'lift-rail', id: input.line }); input.line = null; return; }
   if (input.belt === null) return;
   send({ type: 'remove-belts', tiles: all ? wholeLine(world, input.belt) : [input.belt] });
   input.belt = null;
@@ -150,6 +158,9 @@ function onKey(k: string) {
   if (k === '4') input.startPlacing('heavy');
   if (k === '5') input.use('belt');
   if (k === '6') input.use('shield');
+  if ((k === 'j' || k === 'k') && !unlocked(world, 'stop')) hud.toast(allowed(world, 'lab') ? 'Trains have to be researched first' : 'There are no trains here');
+  else if (k === 'j') input.startPlacing('stop');
+  else if (k === 'k') input.use('rail');
   if (k === '7') input.startPlacing('smelter');
   if (k === '8') input.startPlacing('factory');
   if (k === 'tab') input.flipDepot();
@@ -170,7 +181,7 @@ function onKey(k: string) {
   // X only ever picks up the remove tool, so it can't destroy whatever happens to be selected.
   if (k === 'x') input.use('remove');
   if (k === 'delete') {
-    if (input.belt !== null) removeBelts(true);
+    if (input.belt !== null || input.line !== null) removeBelts(true);
     else demolish();
   }
   if (k === 'f') pickIdle();
@@ -216,7 +227,7 @@ for (const pick of ['power', 'rate', 'range'] as const) $(`up-${pick}`).onclick 
 $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
-for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
+for (const t of ['belt', 'shield', 'rail', 'remove'] as const) $(t).onclick = () => input.use(t);
 $('p-close').onclick = () => { if (!input.cancelTool()) input.reset(); };
 $('build-open').onclick = () => { hud.open = !hud.open; };
 $('more').onclick = () => { hud.more = !hud.more; };
@@ -307,7 +318,7 @@ function frame(now: number) {
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
   renderer.watched = input.enemy;
-  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area());
+  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area(), input.rail() ?? doomedRail());
   hud.update(world, speed, now / 1000);
   sound.update(speed > 0 && !world.lost && !waits);
   if ($<HTMLDialogElement>('shop').open) { if (waits || !world.siege) $<HTMLDialogElement>('shop').close(); else drawShop(); }

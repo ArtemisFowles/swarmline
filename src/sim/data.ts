@@ -38,7 +38,7 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | 'fabricator' | 'rig' | SpecialTurret
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | 'fabricator' | 'rig' | 'stop' | SpecialTurret
   /** The end of the open game. */
   | 'gate'
   /** Only in the story. */
@@ -156,6 +156,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     blurb: 'Builds the most advanced items, out of three others each. Slow, so build several.', makes: ['frame', 'processor', 'warhead', 'module'] },
   rig: { name: 'Mining rig', w: 3, h: 3, cost: amounts({ blue: 60, plate: 20, sprocket: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
     blurb: 'Stands on ore and digs up everything under and right beside it. Lead a belt out of it.' },
+  stop: { name: 'Train station', w: 3, h: 3, cost: amounts({ blue: 60, plate: 40, sprocket: 20, coil: 30 }), storage: each(200), droneCap: 0, hp: 400, buildable: true,
+    blurb: 'Lay track to another station and a train runs between them. It takes there whatever you choose here.' },
   mortar: { name: 'Mortar', w: 2, h: 2, cost: amounts({ blue: 50, plate: 15 }), storage: NONE, droneCap: 0, hp: 240, buildable: true,
     blurb: 'Lobs shells that hurt everything where they land. Cannot hit anything close.',
     turret: { kind: 'mortar', feeds: ['shell'], range: 14, damage: 20, shotsPerSecond: 0.5, shotsPerOre: 2, maxShots: 12 } },
@@ -287,6 +289,13 @@ export const BELT = {
   hp: 24,
 };
 
+/**
+ * Trains. Track costs plates, more of them where it needs a bridge. `length`: of a whole train in tiles. It pulls out once
+ * `worth` items are ready at either end, or after `patience` seconds with any at all. Above the speed `rams` it hurts whatever
+ * stands on the track, by `ram` a tick for each car.
+ */
+export const TRAIN = { track: 1, bridge: 3, shortest: 8, wagons: 3, holds: 150, length: 4.4, speed: 8, gain: 3, wait: 3, worth: 50, patience: 12, rams: 2, ram: 8 };
+
 export type EnemyType =
   | 'crawler' | 'runner' | 'splitter' | 'brute' | 'beetle' | 'spitter' | 'breaker' | 'raider' | 'bloater' | 'burrower' | 'brood'
   /** Never sent by themselves: what is left of a splitter, and what a brood mother lays. */
@@ -380,7 +389,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, rail: 0, cannon: 0, gate: 24, smelter: 6, factory: 6, assembler: 6, fabricator: 6, rig: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
+  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, rail: 0, cannon: 0, gate: 24, smelter: 6, factory: 6, assembler: 6, fabricator: 6, rig: 6, lab: 9, bay: 12, depot: 16, stop: 12, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,
