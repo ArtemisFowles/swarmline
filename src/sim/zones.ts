@@ -51,9 +51,9 @@ export const inNet = (w: World, d: Drone, b: Building) => !w.zones || homeOf(w, 
 export const together = (w: World, a: Building, b: Building) => !w.zones || zoneOf(w, a) === zoneOf(w, b);
 
 /** Whether something can be built here: inside a network, or for a mast outside all of them. */
-export function inReach(w: World, type: Building['type'], x: number, y: number): boolean {
+export function inReach(w: World, type: Building['type'], x: number, y: number, turned = false): boolean {
   if (!w.zones) return type !== 'net';
-  const c = centre({ type, x, y });
+  const c = centre({ type, x, y, turned });
   if (type !== 'net') return zoneAt(w, c.x, c.y) !== NOWHERE;
   // Sites count too, so that two are never planned for the same place.
   return zoneAt(w, c.x, c.y) === NOWHERE && !w.buildings.some((b) => { const o = centre(b); return b.type === 'net' && Math.hypot(o.x - c.x, o.y - c.y) < NETWORK.apart; });

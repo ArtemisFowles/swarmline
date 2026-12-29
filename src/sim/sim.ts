@@ -1,7 +1,6 @@
 import { MARKS, CRAFTS_HELD,
   AUTO_LOAD, BELT, GATE, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
-  amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
-} from './data';
+  amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId, canTurn, footprint } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { NOWHERE, inNet, homeOf, inReach, together, zoneAt, zoneOf, zoneOfTile, zones } from './zones';
 import { INSIDE, layLine, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains } from './trains';
@@ -36,7 +35,7 @@ export type Command =
   /** Has a train station send an item, or keep it. */
   | { type: 'ship'; id: number; res: Res; on: boolean }
   | { type: 'order'; drones: number[]; target: Target }
-  | { type: 'place'; building: BuildingType; x: number; y: number; drones: number[]; holds?: Res }
+  | { type: 'place'; building: BuildingType; x: number; y: number; turned?: boolean; drones: number[]; holds?: Res }
   | { type: 'place-shield'; points: number[]; drones: number[] }
   | { type: 'demolish'; id: number }
   /** Switches a machine or lab on or off. */
@@ -190,7 +189,7 @@ export const crewOf = (w: World, site: number) =>
 
 export function buildingAt(w: World, tx: number, ty: number): Building | undefined {
   return w.buildings.find((b) => {
-    const d = BUILDINGS[b.type];
+    const d = footprint(b);
     if (w.siege && fillsPad(b.type)) return covers(b, tx + 0.5, ty + 0.5);
     return tx >= b.x && ty >= b.y && tx < b.x + d.w && ty < b.y + d.h;
   });
@@ -200,7 +199,8 @@ export function buildingAt(w: World, tx: number, ty: number): Building | undefin
 export const inArea = (w: World, x0: number, y0: number, x1: number, y1: number) => w.buildings.filter((b) => {
   const d = BUILDINGS[b.type];
   if (w.siege) { const c = centre(b), r = PAD / 2; return fillsPad(b.type) && c.x - r < x1 + 1 && c.x + r > x0 && c.y - r < y1 + 1 && c.y + r > y0; }
-  return d.buildable && !isFixed(b) && b.x <= x1 && b.y <= y1 && b.x + d.w > x0 && b.y + d.h > y0;
+  const s = footprint(b);
+  return d.buildable && !isFixed(b) && b.x <= x1 && b.y <= y1 && b.x + s.w > x0 && b.y + s.h > y0;
 });
 
 /** Belts can run underneath anything that neither stores nor makes things. Turrets take what they need as it passes. */
@@ -215,19 +215,19 @@ const isOpen = (b: Building) => !b.done || !!b.raise;
 export const billOf = (b: Building): Partial<Amounts> => (b.raise ? MARKS.cost[b.type]![(b.mark ?? 1) - 1] : BUILDINGS[b.type].cost);
 export const broughtTo = (b: Building): Amounts => b.raise ?? b.delivered;
 
-export function canPlace(w: World, type: BuildingType, x: number, y: number): boolean {
+export function canPlace(w: World, type: BuildingType, x: number, y: number, turned = false): boolean {
   if (w.siege) return canBuildTower(w, type, x, y);
-  const d = BUILDINGS[type];
+  const d = footprint({ type, turned });
   if ((type === 'workshop' || type === 'gate') && w.buildings.some((b) => b.type === type)) return false;
-  if (!d.buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
-  if (!inReach(w, type, x, y)) return false;
+  if (!BUILDINGS[type].buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
+  if (!inReach(w, type, x, y, turned)) return false;
   // Never half on high ground, and shields need level ground all the way.
   const high = w.high?.[y * w.size + x];
   if (high && type === 'pylon') return false;
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || railBlocks(w, i, type === 'stop') || buildingAt(w, tx, ty) || reserved(w, i)) return false;
+      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || railBlocks(w, i, type === 'stop' ? { x, y, turned } : null) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
     }
   }
   return type !== 'rig' || !!underRig(w, x, y);
@@ -303,8 +303,9 @@ function findOre(w: World, tile: number, radius: number, me: Drone): number {
 
 // ---- Commands ----
 
-function newSite(w: World, type: BuildingType, x: number, y: number): Building {
+function newSite(w: World, type: BuildingType, x: number, y: number, turned = false): Building {
   const site = makeBuilding(w.nextId++, type, x, y);
+  if (turned) site.turned = true;
   site.hp *= SITE_HEALTH;
   w.buildings.push(site);
   return site;
@@ -411,7 +412,7 @@ export function command(w: World, c: Command): GameEvent[] {
           d.job = { kind: 'repair', building: b.id, post: true };
         } else if (b) {
           const p = centre(b);
-          if (!d.cargo) d.job = { kind: 'move', x: p.x + (k - (ds.length - 1) / 2) * 0.8, y: b.y + BUILDINGS[b.type].h + 0.7 };
+          if (!d.cargo) d.job = { kind: 'move', x: p.x + (k - (ds.length - 1) / 2) * 0.8, y: b.y + footprint(b).h + 0.7 };
         } else if (c.target.kind === 'ground') {
           // Spread a group over a small square so the drones do not stack.
           const side = Math.ceil(Math.sqrt(ds.length));
@@ -427,8 +428,9 @@ export function command(w: World, c: Command): GameEvent[] {
     }
     case 'place': {
       if (!unlocked(w, c.building)) break;
-      if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : inReach(w, c.building, c.x, c.y) ? 'Can’t build there' : c.building === 'net' ? 'There is a network here already. Masts go farther out' : 'No drone network here. Build a network mast first'); break; }
-      const site = newSite(w, c.building, c.x, c.y);
+      const turned = !!c.turned && canTurn(c.building);
+      if (!canPlace(w, c.building, c.x, c.y, turned)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : inReach(w, c.building, c.x, c.y, turned) ? 'Can’t build there' : c.building === 'net' ? 'There is a network here already. Masts go farther out' : 'No drone network here. Build a network mast first'); break; }
+      const site = newSite(w, c.building, c.x, c.y, turned);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
       else if (c.building === 'stop') site.sends = firstCargo(w, site);
       else if (c.building === 'rig') site.holds = underRig(w, c.x, c.y)!.res;

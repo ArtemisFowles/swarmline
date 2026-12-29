@@ -2,7 +2,8 @@ import { cellAt, spotAt } from '../sim/maze';
 import { onPad, padNear } from '../sim/siege';
 import { options, recipeOf, unlocked } from '../sim/research';
 import { beltAt } from '../sim/belts';
-import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
+import { lostStation } from '../sim/trains';
+import { BUILDINGS, type BuildingType, type Res, canTurn, footprint } from '../sim/data';
 import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
 import { planShield } from '../sim/shields';
 import { NOWHERE, homeOf, zoneAt, zones } from '../sim/zones';
@@ -176,12 +177,28 @@ export class Input {
     return x < 0 || y < 0 || x >= n || y >= n ? -1 : y * n + x;
   }
 
+  /** Kinds of buildings that were last placed turned. The next one of that kind starts out the same. */
+  private turned = new Set<BuildingType>();
+  /** Turns the building in hand by a quarter around its middle, if that makes any difference. */
+  turn(): boolean {
+    const g = this.ghost;
+    if (!g || !canTurn(g.type)) return false;
+    const c = centre(g), n = this.world().size;
+    if (this.turned.has(g.type)) this.turned.delete(g.type); else this.turned.add(g.type);
+    g.turned = this.turned.has(g.type);
+    const d = footprint(g);
+    g.x = Math.max(0, Math.min(n - d.w, Math.round(c.x - d.w / 2)));
+    g.y = Math.max(0, Math.min(n - d.h, Math.round(c.y - d.h / 2)));
+    g.ok = canPlace(this.world(), g.type, g.x, g.y, g.turned);
+    return true;
+  }
+
   startPlacing(type: BuildingType) {
     const same = this.ghost?.type === type;
     this.cancelTool();
     if (same) return;
     this.depotFor = null;
-    this.ghost = { type, x: 0, y: 0, ok: false, holds: 'blue' };
+    this.ghost = { type, x: 0, y: 0, ok: false, holds: 'blue', turned: this.turned.has(type) };
     this.moveGhost(innerWidth / 2, innerHeight / 2);
   }
 
@@ -196,6 +213,7 @@ export class Input {
     }
     if (!b || !BUILDINGS[b.type].buildable || !unlocked(w, b.type)) return;
     if (this.ghost?.type !== b.type) this.startPlacing(b.type);
+    if (this.ghost && !!this.ghost.turned !== !!b.turned) this.turn();
     this.building = this.belt = this.enemy = null;
     this.depotFor = options(w, b.type).length ? recipeOf(b)?.to ?? b.holds : null;
     this.moveGhost(sx, sy);
@@ -212,7 +230,7 @@ export class Input {
   confirmPlace(keep = false) {
     const g = this.ghost;
     if (!g) return;
-    this.send({ type: 'place', building: g.type, x: g.x, y: g.y, drones: [...this.selected], holds: g.holds });
+    this.send({ type: 'place', building: g.type, x: g.x, y: g.y, turned: g.turned, drones: [...this.selected], holds: g.holds });
     if (g.ok && !keep) this.ghost = null;
   }
 
@@ -225,7 +243,7 @@ export class Input {
     this.r.target.y += go.y;
     this.r.yaw += (held('e') - held('q')) * 0.6 * dt;
     if (this.ghost) {
-      this.ghost.ok = canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y);
+      this.ghost.ok = canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y, this.ghost.turned);
       // Without a mouse there is no place a wall is about to go, until a finger draws one.
       this.ghost.unseen = this.touch && this.ghost.type === 'block' && this.mode !== 'paint';
     }
@@ -234,13 +252,18 @@ export class Input {
   private moveGhost(sx: number, sy: number) {
     const g = this.ghost;
     if (!g) return;
-    const p = this.r.spotAt(sx, sy, true), d = BUILDINGS[g.type], n = this.world().size;
+    const p = this.r.spotAt(sx, sy, true), n = this.world().size;
+    // A station jumps to where a lost one was, to take over its track.
+    const lost = g.type === 'stop' ? lostStation(this.world(), p.x, p.y) : undefined;
+    g.turned = lost ? lost.turned : this.turned.has(g.type);
+    const d = footprint(g);
     g.x = Math.max(0, Math.min(n - d.w, Math.round(p.x - d.w / 2)));
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
+    if (lost) Object.assign(g, lost);
     // In tower defense turrets jump to the nearest pad.
     const pad = this.world().siege && padNear(this.world(), p.x, p.y);
     if (pad) Object.assign(g, onPad(g.type, pad), { spot: BUILDINGS[g.type].turret && spotAt(this.world(), pad.x, pad.y) });
-    g.ok = canPlace(this.world(), g.type, g.x, g.y);
+    g.ok = canPlace(this.world(), g.type, g.x, g.y, g.turned);
     const c = centre(g);
     g.holds = this.depotFor ?? (g.type === 'depot' ? nearestPatch(this.world(), c.x, c.y) : 'blue');
   }

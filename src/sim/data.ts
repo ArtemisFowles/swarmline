@@ -156,8 +156,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     blurb: 'Builds the most advanced items, out of three others each. Slow, so build several.', makes: ['frame', 'processor', 'warhead', 'module'] },
   rig: { name: 'Mining rig', w: 3, h: 3, cost: amounts({ blue: 60, plate: 20, sprocket: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
     blurb: 'Stands on ore and digs up everything under and right beside it. Lead a belt out of it.' },
-  stop: { name: 'Train station', w: 3, h: 3, cost: amounts({ blue: 40, plate: 20, sprocket: 10 }), storage: each(300), droneCap: 0, hp: 400, buildable: true,
-    blurb: 'Lay track to another station and a train runs between them. It takes there whatever you choose here.' },
+  stop: { name: 'Train station', w: 3, h: 4, cost: amounts({ blue: 40, plate: 20, sprocket: 10 }), storage: each(300), droneCap: 0, hp: 400, buildable: true,
+    blurb: 'Track leaves from its short ends. A train takes whatever you choose here to the other station.' },
   net: { name: 'Network mast', w: 2, h: 2, cost: amounts({ blue: 30, red: 10 }), storage: NONE, droneCap: 0, hp: 300, buildable: true,
     blurb: 'Drones can work around it, once you send some here to stay.' },
   mortar: { name: 'Mortar', w: 2, h: 2, cost: amounts({ blue: 50, plate: 15 }), storage: NONE, droneCap: 0, hp: 240, buildable: true,
@@ -296,11 +296,11 @@ export const NETWORK = { core: 26, mast: 16, apart: 12 };
 
 /**
  * Trains. Track costs plates for each tile, more of them where it needs a bridge. A train is a carriage with a locomotive at
- * each end. The locomotive in front folds from the length `engine` to `folded` to fit into a station. It pulls out once
+ * each end, and a `plough` sticks out in front of those. The locomotive in front folds from the length `engine` to `folded` to fit into a station. It pulls out once
  * `worth` items are ready at either end, or after `patience` seconds with any at all. Above the speed `rams` it hurts whatever
  * stands on the track, by `ram` a tick for each tile of its length. `clear` is the room it leaves on each side of a crossing.
  */
-export const TRAIN = { track: 0.5, bridge: 1, shortest: 8, holds: 150, engine: 2.6, folded: 1, carriage: 2.4, gap: 0.15, clear: 0.9, speed: 8, gain: 3, wait: 3, worth: 50, patience: 12, rams: 2, ram: 8 };
+export const TRAIN = { track: 0.5, bridge: 1, shortest: 8, holds: 150, engine: 2.6, folded: 1, plough: 0.4, carriage: 2.4, gap: 0.15, clear: 0.9, speed: 8, gain: 3, wait: 3, worth: 50, patience: 12, rams: 2, ram: 8 };
 
 export type EnemyType =
   | 'crawler' | 'runner' | 'splitter' | 'brute' | 'beetle' | 'spitter' | 'breaker' | 'raider' | 'bloater' | 'burrower' | 'brood'
@@ -547,3 +547,11 @@ export const HARD: Record<Hard, { name: string; text: string; more: number; iron
   nightmare: { name: 'Nightmare', text: '50% more creatures, and even more ironbacks. It may not be possible.', more: 1.5, ironbacks: true },
 };
 export const HARDS = Object.keys(HARD) as Hard[];
+
+/** How many tiles a building takes up, across and down. One that was turned lies the other way. */
+export const footprint = (b: { type: BuildingType; turned?: boolean }): { w: number; h: number } => {
+  const d = BUILDINGS[b.type];
+  return b.turned ? { w: d.h, h: d.w } : d;
+};
+/** Turning only makes a difference to a building that is longer one way. */
+export const canTurn = (type: BuildingType) => BUILDINGS[type].w !== BUILDINGS[type].h;

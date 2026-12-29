@@ -180,7 +180,7 @@ function onKey(k: string) {
   if (k === 'o') flip();
   if (k === 'u' && !world.siege && !input.tool && !input.ghost) raise();
   if (k === 'v') toggleRepair();
-  if (k === 'r') toggleAuto();
+  if (k === 'r' && !input.turn()) toggleAuto();
   // X only ever picks up the remove tool, so it can't destroy whatever happens to be selected.
   if (k === 'x') input.use('remove');
   if (k === 'delete') {
@@ -231,6 +231,7 @@ $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'rail', 'remove'] as const) $(t).onclick = () => input.use(t);
+$('p-turn').onclick = () => input.turn();
 $('p-zone').onclick = () => input.pickZone();
 $('p-close').onclick = () => { if (!input.cancelTool()) input.reset(); };
 $('build-open').onclick = () => { hud.open = !hud.open; };

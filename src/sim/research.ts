@@ -1,4 +1,4 @@
-import { WIDE_MAP, LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res } from './data';
+import { WIDE_MAP, LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, footprint } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
@@ -214,8 +214,8 @@ export function bonus(w: World): Bonus {
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
 export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / paceOf(w, b)));
 /** Whether any of a building stands on a heat vent. */
-export const onVent = (w: World, b: { type: BuildingType; x: number; y: number }) => {
-  const d = BUILDINGS[b.type];
+export const onVent = (w: World, b: { type: BuildingType; x: number; y: number; turned?: boolean }) => {
+  const d = footprint(b);
   return !!w.vents?.some((t) => { const x = (t % w.size) - b.x, y = Math.floor(t / w.size) - b.y; return x >= 0 && y >= 0 && x < d.w && y < d.h; });
 };
 /** How fast a machine works, compared with a new one on ordinary ground. */

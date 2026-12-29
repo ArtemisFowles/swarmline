@@ -1,5 +1,5 @@
 import { beltAt } from './belts';
-import { TRAIN, LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
+import { TRAIN, LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType, footprint } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
@@ -30,7 +30,7 @@ function fields(w: World): Fields {
   if (f?.key === key) { f.stamp = now; return f; }
   const owner = new Int32Array(w.size * w.size);
   for (const b of w.buildings) {
-    const d = BUILDINGS[b.type];
+    const d = footprint(b);
     for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) owner[y * w.size + x] = b.id;
   }
   const solid = owner.slice();
@@ -394,7 +394,7 @@ export function stepEffects(w: World, ev: GameEvent[]) {
 const size = (e: Enemy) => ENEMIES[e.type ?? 'crawler'].size;
 /** Distance from a creature to the edge of a building. */
 const gap = (e: Enemy, b: Building) => {
-  const d = BUILDINGS[b.type];
+  const d = footprint(b);
   return Math.hypot(Math.max(b.x - e.x, 0, e.x - b.x - d.w), Math.max(b.y - e.y, 0, e.y - b.y - d.h));
 };
 
@@ -505,7 +505,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     const shield = digs ? undefined : shieldAt(w, next);
     // For a shield, the thing to reach is the piece of it on that tile.
     const b = shield ? { x: next % n, y: Math.floor(next / n) } : w.buildings.find((o) => o.id === owner[next])!;
-    const d = shield ? { w: 1, h: 1 } : BUILDINGS[(b as Building).type];
+    const d = shield ? { w: 1, h: 1 } : footprint(b as Building);
     const nx = Math.max(b.x, Math.min(b.x + d.w, e.x)), ny = Math.max(b.y, Math.min(b.y + d.h, e.y));
     if (Math.hypot(nx - e.x, ny - e.y) < 0.35 + def.size * 0.1) {
       // It has to come up to bite.

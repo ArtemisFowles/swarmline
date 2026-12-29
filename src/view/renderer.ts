@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
 import { bonus, current, maxShots, paceOf, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res, footprint } from '../sim/data';
 import { billFor, canCharge, billOf, broughtTo, craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
 import { MAZE, cellAt, fillsPad, middleOf, stretches, wallAt } from '../sim/maze';
@@ -124,7 +124,7 @@ const RISE = 1.1;
 /** How deep chasms are. */
 const PIT = 5;
 
-export interface Ghost { /** In hand, but not to be drawn. */ unseen?: boolean; spot?: SpotKind; type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
+export interface Ghost { /** In hand, but not to be drawn. */ unseen?: boolean; spot?: SpotKind; type: BuildingType; x: number; y: number; turned?: boolean; ok: boolean; holds: Res }
 
 export class Renderer {
   readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 420);
@@ -663,7 +663,7 @@ export class Renderer {
     if (b.type !== 'gate') this.glow(at.x, at.y + 1.1, at.z, big * 0.72, lamps[0], k * 0.11, true);
     if (off && this.standbys < 300) {
       // One red lamp on a dark building.
-      const blink = this.still.matches ? 1 : 0.45 + 0.55 * Math.max(0, Math.sin(this.now * 2.6)), x = at.x + def.w * 0.5 - 0.28, z = at.z + def.h * 0.5 - 0.28;
+      const blink = this.still.matches ? 1 : 0.45 + 0.55 * Math.max(0, Math.sin(this.now * 2.6)), x = at.x + footprint(b).w * 0.5 - 0.28, z = at.z + footprint(b).h * 0.5 - 0.28;
       this.standby.setMatrixAt(this.standbys, this.glowAt.makeTranslation(x, at.y + 0.75, z));
       this.standby.setColorAt(this.standbys++, this.lampAt.set('#ff3040').multiplyScalar(0.4 + blink));
       this.glow(x, at.y + 0.75, z, 0.75, '#ff2030', blink * 0.95, true);
@@ -1026,9 +1026,10 @@ export class Renderer {
       if (!g) { g = modelOf(ghost.type); this.ghosts.set(ghost.type, g); this.things.add(g); }
       const c = centre(ghost);
       g.visible = true;
-      const { w: gw, h: gh } = BUILDINGS[ghost.type];
+      const { w: gw, h: gh } = footprint(ghost);
       const over = w.belts.some((t) => { const x = (t.tile % w.size) - ghost.x, y = Math.floor(t.tile / w.size) - ghost.y; return x >= 0 && y >= 0 && x < gw && y < gh; });
       g.position.set(c.x, over && passesUnder(ghost.type) ? LIFT : 0.03 + this.rise(ghost), c.y);
+      g.rotation.y = ghost.turned ? Math.PI / 2 : 0;
       g.scale.setScalar(this.grown(ghost));
       this.paint(g, ghost.ok ? M.ghostOk : M.ghostBad);
       // A depot shows its ore colour in solid, so blue and red cannot be confused.
@@ -1061,7 +1062,7 @@ export class Renderer {
       }
       this.outline.position.set(c.x, 0.05 + this.rise(o), c.y);
       if (w.siege && fillsPad(o.type)) this.outline.scale.set(PAD, 1, PAD);
-      else this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
+      else { const d = footprint(o); this.outline.scale.set(d.w + 0.15, 1, d.h + 0.15); }
     }
     for (const [m, n] of [[this.glowMesh, this.glows], [this.standby, this.standbys]] as const) {
       m.count = n;
@@ -1421,7 +1422,7 @@ export class Renderer {
   private drawVents(w: World) {
     this.vents.forEach((v, k) => {
       const { x, z } = v.position, calm = this.still.matches;
-      v.visible = !w.buildings.some((b) => x > b.x && z > b.y && x < b.x + BUILDINGS[b.type].w && z < b.y + BUILDINGS[b.type].h);
+      v.visible = !w.buildings.some((b) => x > b.x && z > b.y && x < b.x + footprint(b).w && z < b.y + footprint(b).h);
       this.glow(x, 0.08, z, v.visible ? 1.8 : 2.6, '#ff7a1c', 0.6 + (calm ? 0 : 0.14 * Math.sin(this.now * 2.1 + k)));
       if (!v.visible || calm || !this.played || this.puffs.length > 240) return;
       if (Math.random() < this.played * 2) this.puffs.push({ x, y: 0.3, z, born: this.now, size: 0.9 + Math.random() * 0.5 });
@@ -1434,7 +1435,7 @@ export class Renderer {
     if (key === this.decorKey) return;
     this.decorKey = key;
     const used = new Set(w.belts.map((b) => b.tile));
-    for (const b of w.buildings) for (let x = 0; x < BUILDINGS[b.type].w; x++) for (let y = 0; y < BUILDINGS[b.type].h; y++) used.add((b.y + y) * w.size + b.x + x);
+    for (const b of w.buildings) for (let x = 0; x < footprint(b).w; x++) for (let y = 0; y < footprint(b).h; y++) used.add((b.y + y) * w.size + b.x + x);
     for (const { mesh, slots } of this.decor) {
       let k = 0;
       for (const s of slots) if (!used.has(s.tile)) mesh.setMatrixAt(k++, s.at);
@@ -1521,6 +1522,7 @@ export class Renderer {
       const g = new THREE.Group(), model = modelOf(b.type), ghost = modelOf(b.type), c = centre(b);
       this.paint(ghost, M.site);
       g.position.set(c.x, this.rise(b), c.y);
+      g.rotation.y = b.turned ? Math.PI / 2 : 0;
       g.scale.setScalar(this.grown(b));
       g.add(model, ghost);
       this.things.add(g);
@@ -1720,7 +1722,7 @@ export class Renderer {
       if (craft !== undefined) meter = craft;
       if (!text && (health < 1 || craft !== undefined)) text = def.name;
       if (!text) return [];
-      const down = this.toGround(0, def.h * 0.68 + 0.35);
+      const down = this.toGround(0, footprint(b).h * 0.68 + 0.35);
       return [{ id: b.id, text, warn, health, meter, good, making: craft !== undefined, tone: def.turret && TONE[def.turret.feeds[0]], ...this.toScreen(c.x + down.x, c.y + down.y, this.land ? this.rise(b) : 0) }];
     }));
   }

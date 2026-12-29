@@ -406,29 +406,36 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     return k.done();
   },
   /** A shed that is open on all four sides, so that track can come in from anywhere, with a crane under its roof. */
+  /** Open at both short ends. The train goes through along z, and stands under a frame that lets the load be seen. */
   stop() {
     const k = new Kit();
-    pad(k, 3, 3);
-    k.add(box(2.5, 0.03, 2.5), 'dark', 0, 0.1, 0, flat3, false);
-    for (const [x, z] of CORNERS) {
-      k.add(block(0.72, 0.42, 0.72, 0.14, 0.06, 0.03), 'white', x * 1.06, 0.08, z * 1.06).add(block(0.74, 0.08, 0.74, 0.14, 0.02), 'slate', x * 1.06, 0.09, z * 1.06);
-      k.add(block(0.34, 1.02, 0.34, 0.09, 0.04, 0.02), 'slate', x * 1.12, 0.46, z * 1.12).add(block(0.4, 0.1, 0.4, 0.1, 0.03), 'amber', x * 1.12, 1.2, z * 1.12);
-      k.light(box(0.05, 0.4, 0.05), 'cyan', x * 1.12 + x * 0.16, 0.85, z * 1.12 - z * 0.05);
+    pad(k, 3, 4);
+    k.add(box(1.24, 0.03, 3.9), 'dark', 0, 0.1, 0, flat3, false);
+    for (let z = -1.75; z < 2; z += 0.5) k.light(box(0.26, 0.012, 0.07), 'azure', 0, 0.125, z);
+    for (const s of [-1, 1]) {
+      k.add(box(0.1, 0.03, 3.96), 'rust', s * 0.36, 0.12, 0, flat3, false).add(box(0.05, 0.04, 3.96), 'silver', s * 0.36, 0.15, 0, flat3, false);
+      // Platforms along both sides, with the sign and crates.
+      k.add(block(0.72, 0.42, 3.7, 0.12, 0.06, 0.03), 'white', s * 1.06, 0.08, 0).add(block(0.74, 0.08, 3.72, 0.12, 0.02), 'slate', s * 1.06, 0.09, 0);
+      k.light(box(0.02, 0.035, 3.3), 'azure', s * 0.7, 0.4, 0);
+      for (const z of [-1, 1]) {
+        k.add(block(0.34, 1.02, 0.34, 0.09, 0.04, 0.02), 'slate', s * 1.12, 0.46, z * 1.62).add(block(0.4, 0.1, 0.4, 0.1, 0.03), 'amber', s * 1.12, 1.2, z * 1.62);
+        k.light(box(0.05, 0.4, 0.05), 'azure', s * 0.93, 0.85, z * 1.62);
+      }
+      k.add(block(0.2, 0.16, 3.5, 0.05, 0.04), 'white', s * 1.12, 1.42, 0).add(box(0.04, 0.08, 1.7), 'amber', s * 1.23, 1.5, 0, flat3, false);
+      k.name('sign', block(0.08, 0.2, 0.5, 0.03, 0.03), M.plate, s * 1.2, 1.56, 0);
+      k.put(0, 0, 0, s * PI / 2, () => stripes(k, 0, 0.1, 1.36, 1.6, 0.1));
     }
-    // Crates on the platforms, and what it sends on the signs.
-    crate(k, 0.98, 0.5, 0.86, 0.26, 'amber', 0.3);
-    crate(k, -0.9, 0.5, -0.94, 0.24, 'steel', 0.8);
-    for (const a of SIDES) k.put(0, 0, 0, a, () => {
-      k.add(block(2.5, 0.16, 0.2, 0.05, 0.04), 'white', 0, 1.42, 1.2).add(box(1.1, 0.08, 0.04), 'amber', 0, 1.5, 1.31, flat3, false);
-      k.name('sign', block(0.5, 0.2, 0.08, 0.04, 0.03), M.plate, 0, 1.56, 1.24);
-      stripes(k, 0, 0.1, 1.36, 0.9, 0.1);
-    });
-    // The roof is a frame around glass, so that the train can be seen inside.
-    for (const s of [-1, 1]) k.add(block(2.5, 0.12, 0.16, 0.03, 0.03), 'slate', 0, 1.5, s * 0.45).add(block(0.16, 0.12, 2.5, 0.03, 0.03), 'slate', s * 0.45, 1.5, 0);
-    k.move({ how: 'sweep', rate: 0.6, far: 0.7 }, 0, 1.46, 0, (c) => c.add(tube(0.18, 0.22, 0.12, 12), 'amber').add(box(0.1, 0.07, 0.84), 'steel', 0, 0.02, 0).add(tube(0.02, 0.02, 0.3, 6), 'dark', 0, -0.28, 0.34).add(block(0.16, 0.08, 0.16, 0.03, 0.02), 'slate', 0, -0.34, 0.34));
-    antenna(k, 1.12, 1.3, -1.12, 0.5);
-    lamp(k, -1.4, 0.62);
-    lamp(k, 1.4, -0.62);
+    crate(k, 1.06, 0.5, 0.86, 0.26, 'amber', 0.3);
+    crate(k, 1.02, 0.5, 0.4, 0.2, 'steel', 0.9);
+    crate(k, -1.06, 0.5, -0.8, 0.24, 'steel', 0.8);
+    for (const z of [-1.62, 1.62]) {
+      k.add(block(2.5, 0.16, 0.2, 0.05, 0.04), 'white', 0, 1.42, z).light(box(0.8, 0.05, 0.03), 'azure', 0, 1.5, z + Math.sign(z) * 0.11);
+      k.name('sign', block(0.5, 0.2, 0.08, 0.04, 0.03), M.plate, 0, 1.56, z);
+    }
+    for (const z of [-0.55, 0.55]) k.add(block(2.3, 0.1, 0.12, 0.03, 0.03), 'slate', 0, 1.48, z);
+    // A crane arm reaches in from one side.
+    k.move({ how: 'sweep', rate: 0.6, far: 0.7 }, 1.12, 1.56, 0, (c) => c.add(tube(0.16, 0.2, 0.12, 12), 'amber').add(box(0.84, 0.07, 0.1), 'steel', -0.42, 0.04, 0).add(tube(0.02, 0.02, 0.24, 6), 'dark', -0.76, -0.16, 0).add(block(0.16, 0.08, 0.16, 0.03, 0.02), 'slate', -0.76, -0.24, 0));
+    antenna(k, 1.12, 1.3, -1.62, 0.5);
     return k.done();
   },
   beacon() {

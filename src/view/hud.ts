@@ -2,7 +2,7 @@ import { beltAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
 import { UPGRADES, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { TRAIN, EFFECTS, GATE, LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
+import { TRAIN, EFFECTS, GATE, LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
@@ -700,6 +700,7 @@ export class Hud {
     document.body.classList.toggle('busy', this.busy);
     $('p-close').hidden = !small || !!ghost || !!tool;
     $('place-ok').hidden = !ghost || !this.input.touch || ghost.type === 'block';
+    text('place-ok', ghost && canTurn(ghost.type) ? 'Place' : 'Place here');
     $('place-no').hidden = !ghost && !tool;
     text('place-no', tool || (ghost?.type === 'block' && this.input.touch) ? 'Done' : 'Cancel');
     $('remove-line').hidden = !!tool || !!ghost || (!belt && !line);
@@ -732,6 +733,7 @@ export class Hud {
     document.body.classList.toggle('aiming', small && aims);
     if (aims) for (const a of Object.keys(AIMS)) attr($(`aim-${a}`), 'aria-pressed', (b!.aim ?? 'first') === a);
     text('p-zone-text', small ? 'Move' : 'Move to another network');
+    $('p-turn').hidden = !ghost || !canTurn(ghost.type);
     $('p-zone').hidden = !w.zones || !!tool || !!ghost || !selected.size || zones(w).length < 2;
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'zone') {
@@ -772,7 +774,7 @@ export class Hud {
       text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
-      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y) ? (ghost.type === 'net' ? 'There is a drone network here already. Masts go farther out.' : 'No drone network here. Build a network mast first.') : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
+      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y, ghost.turned) ? (ghost.type === 'net' ? 'There is a drone network here already. Masts go farther out.' : 'No drone network here. Build a network mast first.') : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);
@@ -898,7 +900,7 @@ export class Hud {
     (w.siege?.maze?.portals ?? []).forEach((pair, k) => pair.forEach((cell) => { const c = middleOf(cell); g.strokeStyle = PORTALS[k]; g.lineWidth = 1.3; g.beginPath(); g.arc(c.x, c.y, 2, 0, 7); g.stroke(); }));
     if (w.siege?.maze) for (const o of w.siege.maze.spots) { const c = middleOf(o.cell); g.fillStyle = { range: '#4fdcff', power: '#ff6a5a', rate: '#ffc93c', learn: '#a8f05a' }[o.kind]; g.fillRect(c.x - 1, c.y - 1, 2, 2); }
     for (const b of w.buildings) {
-      const d = BUILDINGS[b.type];
+      const d = footprint(b);
       if (b.type === 'block') { g.fillStyle = '#c4a9c8'; g.fillRect(b.x - 1, b.y - 1, 3.05, 3.05); continue; }
       g.fillStyle = b.done ? '#ffffff' : '#ffffff88';
       g.fillRect(b.x, b.y, d.w, d.h);

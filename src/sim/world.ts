@@ -1,5 +1,5 @@
 import type { MissionId } from './missions';
-import { ENEMIES, MARKS, NEST, WIDE_MAP, ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim } from './data';
+import { ENEMIES, MARKS, NEST, WIDE_MAP, ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim, footprint, RESOURCES } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -49,6 +49,8 @@ export interface Building {
   /** Top-left tile. */
   x: number;
   y: number;
+  /** Turned by a quarter. Only for buildings that are not square. */
+  turned?: boolean;
   delivered: Amounts;
   done: boolean;
   ore: Amounts;
@@ -303,7 +305,7 @@ export interface World {
  */
 export const stamp = (w: World) => `${w.tick},${w.nextId},${w.buildings.length},${w.beltRev}`;
 
-export const WORLD_VERSION = 11;
+export const WORLD_VERSION = 12;
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -406,10 +408,18 @@ export function migrate(saved: any): World | null {
   if (saved?.version === 10) {
     // Version 10 had two kinds of items fewer, and the open game was over after ten waves. Now those are a step on the way to the Gate.
     const goesOn = !saved.mission && !saved.mode && !saved.siege && saved.red.includes(2);
-    return {
-      ...saved, version: WORLD_VERSION, mined: amounts(saved.mined), studied: amounts(saved.studied), tally: amounts(saved.tally), finishedTick: goesOn ? null : saved.finishedTick,
+    return migrate({
+      ...saved, version: 11, mined: amounts(saved.mined), studied: amounts(saved.studied), tally: amounts(saved.tally), finishedTick: goesOn ? null : saved.finishedTick,
       buildings: saved.buildings.map((b: Building) => ({ ...b, ore: amounts(b.ore), delivered: amounts(b.delivered), ...(b.raise ? { raise: amounts(b.raise) } : {}) })),
-    };
+    });
+  }
+  if (saved?.version === 11) {
+    // In version 11 train stations were smaller. They go, and everything in them and on the trains goes back to the Core.
+    const gone: Building[] = saved.buildings.filter((b: Building) => b.type === 'stop'), core: Building = saved.buildings[0], ore = { ...core.ore };
+    const back = (a: Partial<Amounts>) => { for (const r of RESOURCES) ore[r] += a[r] ?? 0; };
+    for (const b of gone) { back(b.done ? BUILDINGS.stop.cost : b.delivered); back(b.ore); }
+    for (const l of (saved.lines ?? []) as Line[]) { back(l.load); back({ plate: Math.ceil(l.tiles.length / 2) }); }
+    return { ...saved, version: WORLD_VERSION, lines: [], buildings: saved.buildings.filter((b: Building) => b.type !== 'stop').map((b: Building) => (b === core && gone.length ? { ...b, ore } : b)) };
   }
   return saved?.version === WORLD_VERSION ? saved : null;
 }
@@ -420,8 +430,8 @@ export function guarded(w: World, tile: number): boolean {
   const x = (tile % w.size) + 0.5, y = Math.floor(tile / w.size) + 0.5;
   return w.enemies.some((e) => e.type === 'nest' && e.hp > 0 && Math.hypot(e.x - x, e.y - y) <= NEST.wakes);
 }
-export function centre(b: { type: BuildingType; x: number; y: number }): { x: number; y: number } {
-  const d = BUILDINGS[b.type];
+export function centre(b: { type: BuildingType; x: number; y: number; turned?: boolean }): { x: number; y: number } {
+  const d = footprint(b);
   return { x: b.x + d.w / 2, y: b.y + d.h / 2 };
 }
 
@@ -455,7 +465,7 @@ function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
   const n = w.size, rand = rng(w.seed * 53 + (kind === 1 ? 7 : 31)), mid = n / 2;
   const built = new Set<number>(w.belts.map((b) => b.tile));
   for (const b of w.buildings) {
-    const d = BUILDINGS[b.type];
+    const d = footprint(b);
     for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) built.add(y * n + x);
   }
   if (w.vents) for (const t of keepClear(w)) built.add(t);
