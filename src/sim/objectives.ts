@@ -54,7 +54,7 @@ const HOLD: Objective[] = [
   { title: `Beat ${SIEGE.waves} waves`, goal: SIEGE.waves, progress: (w) => w.cleared, hint: 'Buy turrets below and put them on the raised ground. Every kill pays. Whatever reaches the Core costs lives.' },
   ...Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${SIEGE.waves + (k + 1) * 5}`, goal: SIEGE.waves + (k + 1) * 5, progress: (w: World) => w.cleared, hint: 'You have won. See how much longer you can hold.' })),
 ];
-const BASIN_HOLD: Objective[] = HOLD.map((g, k) => (k ? g : { ...g, hint: 'Walls are cheap. Make the way to the Core long and winding, and put turrets where it passes them twice. Glowing squares make a turret better.' }));
+const BASIN_HOLD: Objective[] = HOLD.map((g, k) => (k ? g : { ...g, hint: 'Walls are cheap. Make the way to the Core long and winding, and put turrets where it passes them twice. Lead them into a portal to send them back. Glowing squares make a turret better.' }));
 const MODE_GOALS: Record<Exclude<NonNullable<World['mode']>, SiegeId>, Objective[]> = {
   // A new milestone every five waves, for as long as you last.
   endless: Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${(k + 1) * 5}`, goal: (k + 1) * 5, progress: (w) => w.cleared, hint: 'Your score is the number of waves you beat before the Core falls.' })),

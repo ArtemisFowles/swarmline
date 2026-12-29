@@ -337,7 +337,7 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
       s.cash -= cost;
       if (wall) w.buildings.splice(w.buildings.indexOf(wall), 1);
       w.buildings.push(b);
-      if (s.maze) changed(w);
+      if (s.maze) changed(w, !!wall);
       ev.push({ type: 'bought', id: b.id });
     }
   }
@@ -417,7 +417,7 @@ export function stepSiege(w: World, ev: GameEvent[]) {
     const tight = squeeze(siegeMap(w)!, e.x, e.y) < 0.99 ? CHOKE.pace : 1;
     const far = (def.speed * pace * tight * (w.siege!.relic === 'march' ? RELIC.march : 1)) / TICKS_PER_SECOND;
     let there = false;
-    if (s.maze) there = walk(w, e, far);
+    if (s.maze) there = walk(w, e, far, ev);
     else e.gone! += far;
     if (e.type === 'brood' && (e.count ?? 0) < ENEMY.brood.young && (e.timer += pace) >= ENEMY.brood.everySeconds * TICKS_PER_SECOND) {
       e.timer = 0;

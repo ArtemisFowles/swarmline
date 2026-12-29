@@ -122,12 +122,16 @@ function removeBelts(all: boolean) {
 }
 
 /** Keys that only make sense with drones, ore or research. */
+/** Tower defense: upgrades the turret that is selected, if it has earned one. */
+const UPGRADE_KEYS: Record<string, 'power' | 'rate' | 'range' | undefined> = { r: 'power', t: 'rate', y: 'range' };
 const BASE_KEYS = ['0', 'tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
 function onKey(k: string) {
   if (world.siege) {
     const type = k === '0' && world.siege.maze ? 'block' : TOWER_TYPES[+k - 1];
     if (type) { input.startPlacing(type); return; }
     if (k === 'b') { drawShop(); return; }
+    const up = UPGRADE_KEYS[k];
+    if (up && input.building !== null && !input.tool && !input.ghost) send({ type: 'upgrade', id: input.building, pick: up });
     if (BASE_KEYS.includes(k)) return;
   }
   if (k === '1') input.startPlacing('depot');

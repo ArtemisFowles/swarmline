@@ -79,6 +79,8 @@ export type GameEvent =
   | { type: 'ranked'; id: number }
   /** The swarm heart has been won. */
   | { type: 'heart' }
+  /** A creature went through a portal. `pair`: which two. */
+  | { type: 'ported'; id: number; pair: number; x: number; y: number; toX: number; toY: number }
   | { type: 'leak'; lives: number; x: number; y: number }
   | { type: 'won' }
   | { type: 'lost' };

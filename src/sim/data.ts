@@ -349,6 +349,8 @@ export const SPOTS: Record<SpotKind, { name: string; gain: number; short: string
   rate: { name: 'Power vent', gain: 0.25, short: 'FIRE RATE +25%', text: '25% faster fire' },
   learn: { name: 'Proving ground', gain: 1, short: 'KILLS x2', text: 'every kill counts twice towards upgrades' },
 };
+/** The colour of each pair of portals. */
+export const PORTALS = ['#4a86ff', '#ff8c1a', '#ff4fd8'];
 export const SPOT_KINDS = Object.keys(SPOTS) as SpotKind[];
 /** How waves differ in the basin: more time to build before the first, a pause to build once each is dead, and how much tougher creatures get. */
 export const BASIN = { cash: 220, firstSeconds: 90, pause: 25, growth: 1.18 };

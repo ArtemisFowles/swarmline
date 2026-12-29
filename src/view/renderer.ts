@@ -3,10 +3,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
-import { MAZE, cellAt, fillsPad, middleOf, route, wallAt } from '../sim/maze';
+import { MAZE, cellAt, fillsPad, middleOf, stretches, wallAt } from '../sim/maze';
 import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
@@ -340,6 +340,7 @@ export class Renderer {
     this.maze = !!w.siege?.maze;
     this.wallKey = this.wayKey = '';
     this.walls.clear();
+    this.doors = [];
     this.map.add(this.walls);
     const n = w.size, rand = rng(w.seed + 99), site = siegeMap(w), high = this.high = site ? groundOf(site, n).high : null;
 
@@ -659,6 +660,16 @@ export class Renderer {
         this.beams.push({ from, to: mid, width: 0.1, color: HUE.acid, born: this.now, life: 0.3 }, { from: mid, to, width: 0.1, color: HUE.acid, born: this.now, life: 0.3 });
         for (let i = 0; i < 5; i++) this.spark({ x: e.x, y: 0.6, z: e.y }, (Math.random() - 0.5) * 3, 1 + Math.random() * 2, (Math.random() - 0.5) * 3, HUE.acid, 0.4);
       }
+      if (e.type === 'ported') {
+        // It is simply there: no sliding across the map.
+        const v = this.bugViews.get(e.id);
+        if (v) { v.px = v.x = e.toX; v.py = v.y = e.toY; }
+        const color = new THREE.Color(PORTALS[e.pair]);
+        for (const [x, y] of [[e.x, e.y], [e.toX, e.toY]]) {
+          this.rings.push({ x, y, reach: 1.7, color, born: this.now });
+          for (let i = 0; i < 6; i++) this.spark({ x, y: 0.3, z: y }, Math.random() * 2 - 1, 2 + Math.random() * 2, Math.random() * 2 - 1, color, 0.45);
+        }
+      }
       if (e.type === 'blast') {
         const color = e.kind === 'shell' ? HUE.fire : e.kind === 'goo' ? HUE.acid : HUE.toxic;
         this.rings.push({ x: e.x, y: e.y, reach: e.reach, color, born: this.now });
@@ -738,7 +749,9 @@ export class Renderer {
   private maze = false;
   private walls = new THREE.Group();
   private wallKey = '';
-  private wayMesh = new THREE.InstancedMesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0.45, 0, 0, -0.25, 0, -0.55, 0, 0, 0, 0.45, 0, 0, 0, 0, 0, -0.25, 0, 0.55], 3)), new THREE.MeshBasicMaterial({ color: '#ffe3b0', side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false }), 700);
+  private wayMesh = new THREE.InstancedMesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0.45, 0, 0, -0.25, 0, -0.55, 0, 0, 0, 0.45, 0, 0, 0, 0, 0, -0.25, 0, 0.55], 3)), new THREE.MeshBasicMaterial({ color: '#ffe3b0', side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false }), 2000);
+  /** The turning part of each portal. */
+  private doors: THREE.Object3D[] = [];
   private wayKey = '';
   /** Walls are drawn all at once, since there can be hundreds, and arrows show the way creatures will take. */
   private drawMaze(w: World, ghost: Ghost | null) {
@@ -758,15 +771,32 @@ export class Renderer {
         this.walls.add(mesh);
       }
     }
+    if (!this.doors.length) (w.siege!.maze!.portals ?? []).forEach((pair, k) => pair.forEach((cell) => {
+      const g = new THREE.Group(), c = middleOf(cell), glow = new THREE.MeshBasicMaterial({ color: PORTALS[k] }), swirl = new THREE.Group();
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.15, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(PORTALS[k]).multiplyScalar(0.22) }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.13, 8, 36).rotateX(Math.PI / 2), glow);
+      disc.position.y = 0.05;
+      ring.position.y = 0.12;
+      for (let a = 0; a < 3; a++) {
+        // An arm that winds in towards the middle.
+        const pts = Array.from({ length: 14 }, (_, i) => { const t = i / 13, r = 1.05 * (1 - t) + 0.08, turn = a * 2.094 + t * 3.6; return new THREE.Vector3(Math.cos(turn) * r, 0.09, Math.sin(turn) * r); });
+        swirl.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.06, 5), glow));
+      }
+      g.add(disc, ring, swirl);
+      g.position.set(c.x, 0, c.y);
+      this.map.add(g);
+      this.doors.push(swirl);
+    }));
+    if (!this.still.matches) for (const d of this.doors) d.rotation.y = this.now * 1.6;
     // With something in hand, the arrows already show the way around it.
     const c = ghost && centre(ghost), also = ghost?.ok && c && !wallAt(w, cellAt(c.x, c.y)) ? cellAt(c.x, c.y) : -1, key = `${w.seed},${rev},${also}`;
     if (key === this.wayKey) return;
     this.wayKey = key;
-    const way = route(w, also).map(middleOf), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
     let k = 0;
-    way.slice(1).forEach((b, i) => {
+    for (const way of stretches(w, also).map((l) => l.map(middleOf))) way.slice(1).forEach((b, i) => {
       const a = way[i], turn = q.setFromAxisAngle(up, -Math.atan2(b.y - a.y, b.x - a.x));
-      for (const t of [0.25, 0.75]) if (k < 700) this.wayMesh.setMatrixAt(k++, m4.compose(new THREE.Vector3(a.x + (b.x - a.x) * t, 0.07, a.y + (b.y - a.y) * t), turn, one));
+      for (const t of [0.25, 0.75]) if (k < 2000) this.wayMesh.setMatrixAt(k++, m4.compose(new THREE.Vector3(a.x + (b.x - a.x) * t, 0.07, a.y + (b.y - a.y) * t), turn, one));
     });
     this.wayMesh.count = k;
     this.wayMesh.instanceMatrix.needsUpdate = true;

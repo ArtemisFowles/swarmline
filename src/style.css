@@ -187,3 +187,5 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 /* Which creature a turret goes for. */
 #aims{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;padding:2px 2px 2px 10px;background:var(--raised);border-radius:8px}#aims[hidden]{display:none}#aims em{margin-right:8px;font-style:normal;color:var(--soft);font-size:15px}#aims button{padding:6px 10px;background:none}#aims button:hover{background:#573760}#aims button[aria-pressed=true]{background:var(--ore);color:#0b2136}
 @media(max-width:620px){#aims{padding:2px;display:grid;grid-template-columns:repeat(3,1fr);width:100%}#aims[hidden],#aims em{display:none}#aims button{padding:7px 4px;font-size:13px}}
+[id^=up-] kbd{position:static;margin-left:9px;color:inherit;opacity:.65}
+@media(min-width:1100px){#panel{max-width:min(760px,calc(100vw - 588px))}#aims button{padding-left:8px;padding-right:8px;font-size:14px}}

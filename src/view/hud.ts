@@ -2,7 +2,7 @@ import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, missionOf, type Goal } from '../sim/missions';
@@ -34,8 +34,10 @@ const KEYS = {
   siege: [
     ['1 to 9', 'Pick a turret, then click a square patch on high ground to place it. Hold Shift to place several'],
     ['0', 'In the Basin: walls. Drag to draw a row, and put turrets on top of walls whenever you like'],
+    ['Portals', 'In the Basin: a creature that walks into one comes out of the other of the same colour. Each portal works once for each creature'],
     ['Click a creature', 'See its health, what it is weak to and what it resists'],
     ['Click a turret', 'See its figures and kills, choose which creatures it shoots at, pick an upgrade once it has earned one, or sell it'],
+    ['R, T, Y', 'Upgrade the selected turret, once it has earned it: damage, fire rate or range'],
     ['Middle-click a turret', 'Build another one like it'],
     ['Delete', 'Sell the selected turret'],
     ['X', 'Sell tool: click a turret, or drag over several'],
@@ -481,7 +483,7 @@ export class Hud {
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
     text('demolish', w.siege && b && wareOf(b.type) ? `Sell for ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
-    for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}`, u.text); }
+    for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}-text`, u.text); }
     this.facts(w, ghost ?? (tool ? undefined : b), ups.map((u) => u.id));
     const aims = !!w.siege && !!b && !tool && !ghost && canAim(b.type);
     $('aims').hidden = !aims;
@@ -606,6 +608,7 @@ export class Hud {
       for (const l of lanes) { g.beginPath(); for (const p of l) g.lineTo(p.x, p.y); g.stroke(); }
     }
     const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
+    (w.siege?.maze?.portals ?? []).forEach((pair, k) => pair.forEach((cell) => { const c = middleOf(cell); g.strokeStyle = PORTALS[k]; g.lineWidth = 1.3; g.beginPath(); g.arc(c.x, c.y, 2, 0, 7); g.stroke(); }));
     if (w.siege?.maze) for (const o of w.siege.maze.spots) { const c = middleOf(o.cell); g.fillStyle = { range: '#4fdcff', power: '#ff6a5a', rate: '#ffc93c', learn: '#a8f05a' }[o.kind]; g.fillRect(c.x - 1, c.y - 1, 2, 2); }
     for (const b of w.buildings) {
       const d = BUILDINGS[b.type];

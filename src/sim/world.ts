@@ -110,6 +110,8 @@ export interface Enemy {
   timer: number;
   /** The basin: the square it is on its way to. */
   to?: number;
+  /** The basin: the portals it has walked into, as bits. Each works only once for it. */
+  ported?: number;
   /** An ordinary crawler if missing. */
   type?: EnemyType;
   /** The wave it belongs to. Creatures sent on demand belong to none. */
@@ -166,6 +168,8 @@ export type ModeId = 'endless' | 'rush' | 'order' | 'weekly' | 'switchback' | 'f
 export interface MazeState {
   start: number; end: number; rocks: number[];
   spots: { cell: number; kind: SpotKind }[];
+  /** Pairs of portals. Whoever walks into one comes out of the other. */
+  portals?: [number, number][];
   /** Goes up whenever something is built or sold. */
   rev: number;
 }

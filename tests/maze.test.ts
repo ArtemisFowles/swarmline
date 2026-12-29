@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BASIN, SIEGE, SPOTS, WALL, type Aim, type BuildingType } from '../src/sim/data';
-import { locked, MAZE, cellAt, middleOf, route, routeLength, wallAt, whyNot } from '../src/sim/maze';
+import { locked, MAZE, cellAt, fromEdge, leftToGo, middleOf, portalAt, route, routeLength, stretches, wallAt, whyNot } from '../src/sim/maze';
 import { reach, shotDamage, shotTicks } from '../src/sim/research';
 import { canBuildTower, createSiege, onPad } from '../src/sim/siege';
 import { makeEnemy } from '../src/sim/combat';
@@ -16,7 +16,7 @@ const free = (w: World) => Array.from({ length: N * N }, (_, c) => c).filter((c)
 
 describe('the basin', () => {
   it('is different every time, and always has a way through', () => {
-    const seen = new Set<string>();
+    const seen = new Set<string>(), pairs = new Set<number>();
     for (let seed = 1; seed <= 150; seed++) {
       const w = createSiege('maze', seed), m = w.siege!.maze!, a = middleOf(m.start), b = middleOf(m.end);
       expect(m.rocks.length).toBeGreaterThanOrEqual(50);
@@ -25,12 +25,19 @@ describe('the basin', () => {
       expect(centre(w.buildings[0])).toEqual(b);
       expect(m.spots.length).toBe(MAZE.spots);
       for (const s of m.spots) expect(m.rocks.includes(s.cell) || s.cell === m.start || s.cell === m.end).toBe(false);
+      // Nothing to put a turret on along the edge.
+      for (const s of m.spots) expect(fromEdge(s.cell)).toBeGreaterThanOrEqual(2);
+      const doors = m.portals!.flat(), taken = [m.start, m.end, ...m.rocks, ...m.spots.map((s) => s.cell)];
+      pairs.add(m.portals!.length);
+      expect(new Set(doors).size).toBe(doors.length);
+      expect(doors.some((c) => taken.includes(c))).toBe(false);
       const way = route(w);
       expect([way[0], way[way.length - 1]]).toEqual([m.start, m.end]);
       expect(way.some((c) => m.rocks.includes(c))).toBe(false);
       seen.add(`${m.start},${m.end}`);
     }
     expect(seen.size).toBeGreaterThan(100);
+    expect([...pairs].sort()).toEqual([1, 2, 3]);
   });
 
   it('lets walls make the way longer, but never closes it', () => {
@@ -94,6 +101,55 @@ describe('the basin', () => {
     expect(1e6 - w.siege!.lives).toBeGreaterThan(5);
   });
 
+  it('sends creatures through each portal once, and then lets them walk over it', () => {
+    const w = basin(33), m = w.siege!.maze!;
+    m.portals = [];
+    m.rev++;
+    // One portal right on the way, close to the Core, and the other close to the start.
+    const way = route(w), near = way[3], late = way[way.length - 5], plain = routeLength(w);
+    m.spots = [];
+    m.portals = [[late, near]];
+    m.rev++;
+    // It first meets the one near the start, is thrown forward, and never sees the start again.
+    expect(stretches(w).length).toBe(2);
+    expect(routeLength(w)).toBeLessThan(plain);
+    // With the first one out of the way it is thrown back, and then walks over both as if they were not there.
+    const back = free(w).find((c) => !way.includes(c) && Math.abs((c % N) - (near % N)) <= 3 && Math.abs(Math.floor(c / N) - Math.floor(near / N)) <= 3)!;
+    m.portals = [[late, back]];
+    m.rev++;
+    const e = Object.assign(makeEnemy(w, 'runner', middleOf(m.start).x, middleOf(m.start).y), { hp: 1e9, max: 1e9, wave: 1, side: 0 });
+    w.enemies = [e];
+    w.nextWave = 1e9;
+    const planned = routeLength(w), before = leftToGo(w, e);
+    expect(before).toBeCloseTo(planned, 0);
+    const went: number[] = [];
+    let walked = 0, last = before;
+    for (let k = 0; k < 4000 && w.enemies.length; k++) {
+      const x = e.x, y = e.y, ev = step(w), hop = ev.find((o) => o.type === 'ported');
+      if (hop?.type === 'ported') { went.push(cellAt(hop.x, hop.y)); expect([hop.toX, hop.toY]).toEqual([e.x, e.y]); }
+      else walked += Math.hypot(e.x - x, e.y - y);
+      if (w.enemies.length) { const now = leftToGo(w, e); expect(now, `tick ${k}`).toBeLessThanOrEqual(last + 1e-6); last = now; }
+    }
+    expect(w.enemies.length).toBe(0);
+    expect(new Set(went).size).toBe(went.length);
+    expect(went.length).toBe(stretches(w).length - 1);
+    expect(went).toContain(late);
+    expect(walked).toBeGreaterThan(planned * 0.8);
+  });
+
+  it('never lets anything be built on a portal, or seal one off', () => {
+    for (let seed = 1; seed < 12; seed++) {
+      const w = basin(seed), m = w.siege!.maze!, door = m.portals![0][0], at = onPad('block', middleOf(door));
+      expect(whyNot(w, 'block', at.x, at.y)).toBe('A portal is here');
+      expect(build(w, 'turret', door).b).toBeUndefined();
+      let sealed = '';
+      for (const c of [door - N, door + N, door - 1, door + 1, door - N - 1, door - N + 1, door + N - 1, door + N + 1]) { const p = onPad('block', middleOf(c)); sealed ||= /seal|close/.exec(whyNot(w, 'block', p.x, p.y) ?? '')?.[0] ?? ''; build(w, 'block', c); }
+      expect(sealed).not.toBe('');
+      expect(portalAt(m, door)!.exit).toBe(m.portals![0][1]);
+      expect(route(w).length).toBeGreaterThan(0);
+    }
+  });
+
   it('locks the maze while a wave is out, and only then counts down to the next', () => {
     const w = basin(), cells = free(w), on = cells[40], open = cells[60];
     build(w, 'block', on);
@@ -129,7 +185,7 @@ describe('the basin', () => {
 
   it('gives time to build first, and takes a good maze to win', () => {
     expect(createSiege('maze', 5).nextWave).toBe(BASIN.firstSeconds * 20);
-    const good = playMaze(33, MIX, { relic: 'overdrive' }).w, none = playMaze(33, MIX, { rows: 0, relic: 'overdrive' }).w;
+    const good = playMaze(55, MIX, { relic: 'overdrive' }).w, none = playMaze(55, MIX, { rows: 0, relic: 'overdrive' }).w;
     expect([good.cleared, good.lost]).toEqual([SIEGE.waves, false]);
     expect(none.lost).toBe(true);
   }, 20000);
