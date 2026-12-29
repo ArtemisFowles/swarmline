@@ -100,7 +100,7 @@ type Label = { id: number; text: string; warn: boolean; health: number; meter?: 
 /** How high the high ground of tower defense is. */
 const RISE = 1.1;
 
-export interface Ghost { spot?: SpotKind; type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
+export interface Ghost { /** In hand, but not to be drawn. */ unseen?: boolean; spot?: SpotKind; type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
 
 export class Renderer {
   readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 250);
@@ -827,6 +827,8 @@ export class Renderer {
 
   draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null,
     wall: { points: number[]; ok: boolean } | null, area: Area | null) {
+    const inHand = !!ghost;
+    if (ghost?.unseen) ghost = null;
     this.frame = Math.min(0.1, Math.max(0, time - this.now));
     this.now = time;
     const clock = (w.tick + alpha) / TICKS_PER_SECOND;
@@ -866,7 +868,7 @@ export class Renderer {
     this.routes.geometry.dispose();
     this.routes.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
 
-    (this.grid.material as THREE.LineBasicMaterial).opacity = ghost || plan || wall || area ? (w.siege ? 1 : 0.5) : w.siege ? 0.35 : 0.16;
+    (this.grid.material as THREE.LineBasicMaterial).opacity = inHand || plan || wall || area ? (w.siege ? 1 : 0.5) : w.siege ? 0.35 : 0.16;
     for (const g of this.ghosts.values()) g.visible = false;
     if (ghost) {
       let g = this.ghosts.get(ghost.type);

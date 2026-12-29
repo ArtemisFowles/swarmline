@@ -8,7 +8,7 @@ import { command, getBuilding, step, totalOre, type Command, type GameEvent } fr
 import { loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
 import { createWorld, migrate, type ModeId, type World } from './sim/world';
-import { $, Hud } from './view/hud';
+import { $, Hud, SMALL } from './view/hud';
 import { Sound } from './audio/sound';
 import { Input } from './view/input';
 import { Menu, type Slot } from './view/menu';
@@ -79,7 +79,7 @@ function handle(events: GameEvent[]) {
     if (e.type === 'broken') hud.toast(`${BUILDINGS[e.building].name} broke down. Drones have to repair it`);
     if (e.type === 'say') menu.say(e.lines);
     if (e.type === 'ranked') hud.toast(`${BUILDINGS[getBuilding(world, e.id)!.type].name} can be upgraded`);
-    if (e.type === 'heart') hud.toast('You got a swarm heart! Press B to spend it in the shop');
+    if (e.type === 'heart') hud.toast(`You got a swarm heart! ${input.touch ? 'Spend it' : 'Press B to spend it'} in the shop`);
     if (e.type === 'leak') { hud.leaked(); if (e.lives) hud.toast('One got through to the Core'); }
     if (e.type === 'won' || e.type === 'lost') {
       menu.ending(world, record(progress, world));
@@ -96,6 +96,8 @@ const pickAll = () => input.select(world.drones.map((d) => d.id));
 const toggleAuto = () => send({ type: 'auto-load', on: !world.autoLoad });
 const toggleRepair = () => send({ type: 'auto-repair', on: !world.autoRepair });
 const SHOW_KEY = 'swarmline-show';
+// Phones start with everything folded away.
+if (SMALL.matches) hud.folded = hud.shut = true;
 try { Object.assign(hud, JSON.parse(localStorage.getItem(SHOW_KEY) ?? '{}')); } catch { /* storage unavailable */ }
 function keepShown() {
   const { folded, shut, showLabels } = hud;
@@ -204,6 +206,9 @@ $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'remove'] as const) $(t).onclick = () => input.use(t);
+$('p-close').onclick = () => { if (!input.cancelTool()) input.reset(); };
+$('build-open').onclick = () => { hud.open = !hud.open; };
+$('more').onclick = () => { hud.more = !hud.more; };
 $('goal').onclick = () => { hud.folded = !hud.folded; keepShown(); };
 $('labels-on').onclick = toggleLabels;
 $('auto').onclick = toggleAuto;

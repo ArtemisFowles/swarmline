@@ -157,7 +157,6 @@ export function whyNot(w: World, type: BuildingType, x: number, y: number): stri
   const old = wallAt(w, cell);
   // A turret can take the place of a wall. The way stays the same.
   if (old) return old.type === 'block' && type !== 'block' ? null : 'Something already stands here';
-  if (locked(w)) return 'The maze is locked until this wave is gone. Turrets can still go on top of walls';
   if (w.enemies.some((e) => Math.abs(e.x - at.x) < MAZE.cell / 2 + 0.2 && Math.abs(e.y - at.y) < MAZE.cell / 2 + 0.2)) return 'A creature is in the way';
   const dist = spread(m.end, shutIn(w, cell));
   if (dist[m.start] === Infinity) return 'That would close the last way to the Core';

@@ -9,6 +9,9 @@ import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
 import { Trace } from './trace';
 
+/** How long a finger rests, in milliseconds, before it draws instead of moving the map. */
+const REST = 320;
+
 /** What the player has selected or is doing. Not part of the simulation and not saved. */
 export class Input {
   selected = new Set<number>();
@@ -32,7 +35,7 @@ export class Input {
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
   private start = { x: 0, y: 0 };
-  private mode: 'none' | 'click' | 'box' | 'pan' | 'paint' | 'belt' | 'area' = 'none';
+  private mode: 'none' | 'click' | 'hold' | 'box' | 'pan' | 'paint' | 'belt' | 'area' = 'none';
   private pinched = false;
   /** The middle button is down and has not been dragged: letting go picks what is under it. */
   private picking = false;
@@ -163,7 +166,11 @@ export class Input {
     this.r.target.x += go.x;
     this.r.target.y += go.y;
     this.r.yaw += (held('e') - held('q')) * 0.6 * dt;
-    if (this.ghost) this.ghost.ok = canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y);
+    if (this.ghost) {
+      this.ghost.ok = canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y);
+      // Without a mouse there is no place a wall is about to go, until a finger draws one.
+      this.ghost.unseen = this.touch && this.ghost.type === 'block' && this.mode !== 'paint';
+    }
   }
 
   private moveGhost(sx: number, sy: number) {
@@ -203,6 +210,7 @@ export class Input {
     try { this.r.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.start = { x: e.clientX, y: e.clientY };
+    clearTimeout(this.waiting);
     if (this.pointers.size > 1) { this.pinched = true; this.trace = this.areaFrom = null; return; }
     this.pinched = false;
     this.picking = e.button === 1;
@@ -212,6 +220,17 @@ export class Input {
       if (this.trace) this.trace = null;
       else if (this.corner !== null) this.corner = null;
       else if (!this.cancelTool()) this.order(e.clientX, e.clientY);
+    } else if (this.touch && (this.tool === 'remove' || this.ghost?.type === 'block')) {
+      // A finger that drags moves the map. One that rests first draws a row, or an area to clear.
+      this.mode = 'hold';
+      const { clientX: x, clientY: y } = e;
+      this.since = e.timeStamp;
+      this.waiting = window.setTimeout(() => {
+        if (this.mode !== 'hold' || this.pinched) return;
+        navigator.vibrate?.(15);
+        if (this.tool === 'remove') { this.mode = 'area'; this.hover = this.areaFrom = this.tileAt(x, y); }
+        else if (this.ghost) { this.mode = 'paint'; this.painted = -1; this.moveGhost(x, y); }
+      }, REST);
     } else if (this.tool === 'remove') {
       this.hover = this.areaFrom = this.tileAt(e.clientX, e.clientY);
       this.mode = 'area';
@@ -220,13 +239,17 @@ export class Input {
       this.mode = 'belt';
       this.trace = t < 0 ? null : new Trace(this.world(), t);
     } else if (this.ghost?.type === 'block') {
-      // Walls go down as the pointer is drawn along. A finger might be the first of two, so it waits until it moves.
+      // Walls go down as the mouse is drawn along.
       this.mode = 'paint';
       this.painted = -1;
-      if (!this.touch) this.paint(e.clientX, e.clientY);
+      this.paint(e.clientX, e.clientY);
     } else this.mode = 'click';
   }
 
+  /** Counts down while a finger rests on the map. */
+  private waiting = 0;
+  /** When that finger came down, until it has moved. */
+  private since = 0;
   /** The square a wall was drawn on last. */
   private painted = -1;
   private paint(sx: number, sy: number) {
@@ -249,12 +272,18 @@ export class Input {
       if (after > 10) this.zoom(before / after, (e.clientX + o.x) / 2, (e.clientY + o.y) / 2);
     } else if (!this.pinched) {
       const far = Math.hypot(e.clientX - this.start.x, e.clientY - this.start.y) > (this.touch ? 10 : 5);
+      if (this.mode === 'hold' && far) this.mode = 'pan';
+      // On a slow screen the news of a quick drag arrives after the wait is over. It was a drag all the same.
+      if (far && this.since) {
+        if ((this.mode === 'paint' || this.mode === 'area') && e.timeStamp - this.since < REST) { this.mode = 'pan'; this.areaFrom = null; }
+        this.since = 0;
+      }
       if (this.mode === 'click' && far) this.mode = this.touch ? 'pan' : this.ghost ? 'click' : 'box';
       if (this.mode === 'belt' && this.trace && this.hover !== null && this.hover >= 0) this.trace.to(this.hover);
       if (far) this.picking = false;
       if (this.mode === 'pan' && !this.picking) this.pan(x0, y0, e.clientX, e.clientY);
       if (this.mode === 'box') this.showBox(e.clientX, e.clientY);
-      if (this.mode === 'paint' && (far || !this.touch)) {
+      if (this.mode === 'paint') {
         // In small steps, so that a quick stroke leaves no gaps.
         const steps = Math.ceil(Math.hypot(e.clientX - x0, e.clientY - y0) / 8);
         for (let k = 1; k <= steps; k++) this.paint(x0 + ((e.clientX - x0) * k) / steps, y0 + ((e.clientY - y0) * k) / steps);
@@ -268,11 +297,24 @@ export class Input {
   private up(e: PointerEvent) {
     if (!this.pointers.delete(e.pointerId)) return;
     const mode = this.mode;
+    clearTimeout(this.waiting);
     if (this.pointers.size || this.pinched) { this.mode = 'none'; return; }
     this.mode = 'none';
     this.boxEl.hidden = true;
     if (mode === 'click') this.click(e);
     if (mode === 'paint' && this.touch) this.paint(e.clientX, e.clientY);
+    if (mode === 'hold') {
+      if (this.tool === 'remove') {
+        this.hover = this.tileAt(e.clientX, e.clientY);
+        const a = this.area();
+        if (a) this.send({ type: 'remove-area', ...a });
+        this.hover = null;
+      } else if (this.ghost) {
+        this.moveGhost(e.clientX, e.clientY);
+        // Sent even where it cannot go, to be told why.
+        this.confirmPlace(true);
+      }
+    }
     if (mode === 'pan' && this.picking) this.pick(e.clientX, e.clientY);
     if (mode === 'area') {
       const a = this.area();
@@ -298,6 +340,7 @@ export class Input {
 
   private cancel(e: PointerEvent) {
     this.pointers.delete(e.pointerId);
+    clearTimeout(this.waiting);
     this.mode = 'none';
     this.trace = this.areaFrom = null;
     this.boxEl.hidden = true;

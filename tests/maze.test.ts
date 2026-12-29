@@ -150,14 +150,18 @@ describe('the basin', () => {
     }
   });
 
-  it('locks the maze while a wave is out, and only then counts down to the next', () => {
+  it('takes walls but buys none back while a wave is out, and only then counts down to the next', () => {
     const w = basin(), cells = free(w), on = cells[40], open = cells[60];
     build(w, 'block', on);
     w.nextWave = w.tick;
     step(w); step(w);
     expect([w.wave, locked(w)]).toEqual([1, true]);
-    expect(build(w, 'block', open).b).toBeUndefined();
-    expect(build(w, 'turret', open).b).toBeUndefined();
+    expect(build(w, 'block', open).b!.type).toBe('block');
+    // The usual rules still hold: never where a creature stands.
+    const at = cells.find((c) => c !== on && c !== open)!, foe = makeEnemy(w, 'crawler', middleOf(at).x, middleOf(at).y);
+    w.enemies.push(foe);
+    expect(whyNot(w, 'block', middleOf(at).x - 0.5, middleOf(at).y - 0.5)).not.toBeNull();
+    w.enemies.pop();
     const cash = w.siege!.cash;
     command(w, { type: 'demolish', id: wallAt(w, on)!.id });
     command(w, { type: 'call-wave' });
@@ -172,7 +176,8 @@ describe('the basin', () => {
     w.enemies = [];
     for (let k = 0; k < BASIN.pause * 20 - 3; k++) step(w);
     expect([w.wave, locked(w)]).toEqual([1, false]);
-    expect(build(w, 'block', open).b!.type).toBe('block');
+    command(w, { type: 'demolish', id: wallAt(w, open)!.id });
+    expect(wallAt(w, open)).toBeUndefined();
     for (let k = 0; k < 6; k++) step(w);
     expect(w.wave).toBe(2);
   });

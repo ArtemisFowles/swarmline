@@ -50,9 +50,11 @@ const KEYS = {
     ['Esc', 'Cancel'],
   ],
   siegeTouch: [
-    ['Place a turret', 'Pick it below, tap a square patch on high ground, then press Place here'],
+    ['Place a turret', 'Press Build, pick one, tap a square patch on high ground, then press Place here'],
+    ['Walls', 'In the Basin: tap to place one. Hold a finger still for a moment, then drag, to draw a row'],
+    ['Sell', 'Tap what you want to sell. Hold, then drag, to sell everything in an area'],
     ['Tap a creature', 'See its health, what it is weak to and what it resists'],
-    ['Tap a turret', 'See its figures and kills, choose which creatures it shoots at, pick an upgrade once it has earned one, or sell it'],
+    ['Tap a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it. The signs down the side choose which creatures it shoots at'],
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
   ],
@@ -88,9 +90,9 @@ const KEYS = {
     ['Tap with drones selected', 'Send them to ore, a site, a depot or a turret'],
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
-    ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger'],
+    ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger. Two fingers move the map'],
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
-    ['Remove', 'Pick Remove below, then drag over an area'],
+    ['Remove', 'Pick Remove below, then tap things. Hold a finger still for a moment, then drag, to clear an area'],
     ['Switch off', 'Tap a machine or lab, then Switch off, to stop it using anything'],
     ['Labels', 'Shows or hides ammo and stock on every building'],
     ['More room', 'Tap the wave timer to shrink it, and tap an open menu tab to fold it away'],
@@ -124,7 +126,30 @@ function shopText(b: Building): string {
   return `${BUILDINGS[b.part].name}: ${b.timer ? 'putting it together.' : `${list}. Feed it by belt, or send drones to it.`}`;
 }
 
+/** Phones and small tablets, which get a layout of their own: see `.small` in the styles. */
+export const SMALL = matchMedia('(max-width:620px),(max-height:500px),(pointer:coarse) and (max-width:1000px)');
+
+/** Signs for which creature a turret shoots at, for screens without room for words. Each has its own colour. */
+const AIM_SIGNS: Record<Aim, [colour: string, drawing: string]> = {
+  first: ['#5fe08a', '<path d="M3 12h11M9.5 7l5 5-5 5M20 4v16"/>'],
+  last: ['#5cc8ff', '<path d="M4 4v16M9 12h11M15.500 7l5 5-5 5"/>'],
+  strong: ['#ff6b7d', '<path fill="currentColor" d="M12 20C5 15 3 11.500 3 8.500a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3-2 6.500-9 11.500z"/>'],
+  weak: ['#ff9d4d', '<path d="M12 20C5 15 3 11.500 3 8.500a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3-2 6.500-9 11.500zM12 7.500l-2 4 4 1.500-2 4"/>'],
+  fast: ['#ffd84a', '<path fill="currentColor" d="M13.500 2L5 13.500h5.500L9 22l9-12h-6z"/>'],
+  slow: ['#c79bff', '<path d="M6 3h12M6 21h12M7.500 3c0 5 9 6 9 9s-9 4-9 9M16.500 3c0 5-9 6-9 9s9 4 9 9"/>'],
+};
+/** A figure in as few letters as possible. */
+const brief = (v: string) => v.replace(/ \([^)]*\)/g, '').replace(/ a (hit|shell|bolt)\b/, '').replace(/ a second/g, '/s').replace(/ seconds?\b/g, ' s').replace(/ tiles?\b/g, '').replace(/ times the damage/, 'x').replace(/ times$/, 'x').replace(/ gets through/, '').replace(/ to each/, ' each').replace(/every /, '');
+/** Figures left out on small screens. They never change, or are told elsewhere. */
+const SKIP = ['Hits', 'Then', 'If slowed', 'Stands on', 'Costs you', 'Pays'];
+
 export class Hud {
+  /** Small screens: the turrets to buy are unfolded, and so are the lesser buttons of the build menu. */
+  open = false;
+  more = false;
+  /** Small screens: something is in hand or selected, which takes the place of the build menu. */
+  private busy = false;
+  private get tight() { return this.folded || this.busy; }
   private labels = new Map<number, HTMLElement>();
   private miniAt = 0;
   /** The open part of the build menu. */
@@ -137,8 +162,18 @@ export class Hud {
     $('aims').append(...(Object.keys(AIMS) as Aim[]).map((aim) => {
       const b = document.createElement('button');
       b.id = `aim-${aim}`;
-      b.textContent = AIMS[aim];
-      b.onclick = () => { if (this.input.building !== null) this.input.tell({ type: 'aim', id: this.input.building, aim }); };
+      const [colour, drawing] = AIM_SIGNS[aim], name = document.createElement('span');
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${drawing}</svg>`;
+      b.style.setProperty('--sign', colour);
+      b.setAttribute('aria-label', AIMS[aim]);
+      name.textContent = AIMS[aim];
+      b.append(name);
+      b.onclick = () => {
+        if (this.input.building === null) return;
+        this.input.tell({ type: 'aim', id: this.input.building, aim });
+        // The sign alone does not say what it means.
+        if (SMALL.matches) this.toast(`Target: ${AIMS[aim].toLowerCase()}`);
+      };
       return b;
     }));
   }
@@ -150,7 +185,7 @@ export class Hud {
       const type = b.dataset.build as BuildingType, d = BUILDINGS[type], t = siege ? wareOf(type) : undefined, key = b.querySelector('kbd');
       if (key) { key.dataset.key ??= key.textContent!; key.textContent = t && type !== 'block' ? `${TOWER_TYPES.indexOf(type) + 1}` : key.dataset.key; }
       b.style.order = t ? `${TOWER_TYPES.indexOf(type)}` : '';
-      if (t) { b.querySelector('span')!.replaceChildren(`${t.cost} credits`); b.title = t.text; b.setAttribute('aria-disabled', 'false'); continue; }
+      if (t) { const i = document.createElement('i'), em = document.createElement('em'); i.className = 'cost coin'; em.textContent = ' credits'; i.append(`${t.cost}`, em); b.querySelector('span')!.replaceChildren(i); b.title = t.text; b.setAttribute('aria-disabled', 'false'); continue; }
       b.removeAttribute('aria-disabled');
       // Phones show a coloured gem in place of each name.
       b.querySelector('span')!.replaceChildren(...RESOURCES.filter((r) => d.cost[r]).map((r) => {
@@ -228,16 +263,24 @@ export class Hud {
 
   /** The figures of the turret that is selected or in hand, and what each upgrade on offer would make of them. */
   private facts(w: World, b: { type: BuildingType; ups?: Upgrade3[]; spot?: SpotKind } | undefined, ups: Upgrade3[]) {
-    const box = $('facts'), foe = b ? undefined : w.enemies.find((e) => e.id === this.input.enemy), on = !!foe || (!!w.siege && !!b && !!TOWERS[b.type]);
+    const box = $('facts'), small = SMALL.matches, foe = b ? undefined : w.enemies.find((e) => e.id === this.input.enemy), on = !!foe || (!!w.siege && !!b && !!TOWERS[b.type]);
     document.body.classList.toggle('told', on);
-    if (box.hidden === on) box.hidden = !on;
+    if (box.hidden !== (!on || small)) box.hidden = !on || small;
+    if ($('p-stats').hidden !== (!on || !small)) $('p-stats').hidden = !on || !small;
     if (!on) { this.factKey = ''; return; }
     const now = foe ? foeFacts(w, foe) : factsOf(w, b!), then = foe ? [] : ups.map((u) => factsOf(w, { type: b!.type, spot: b!.spot, ups: [...(b!.ups ?? []), u] }));
     // The total changes with more than one of the choices, so it only shows what it is now.
     const rows = now.map((f, k) => [f.name, f.value, f.name === 'Total' ? '' : then.map((t) => t[k].value).find((v) => v !== f.value) ?? '']);
-    const name = foe ? ENEMIES[foe.type ?? 'crawler'].name : BUILDINGS[b!.type].name, key = JSON.stringify([name, rows]);
+    const name = foe ? ENEMIES[foe.type ?? 'crawler'].name : BUILDINGS[b!.type].name, key = JSON.stringify([small, name, rows]);
     if (key !== this.factKey) {
       this.factKey = key;
+      if (small) $('p-stats').replaceChildren(...rows.filter(([n]) => !SKIP.includes(n)).map(([n, value, next]) => {
+        const e = document.createElement('span'), i = document.createElement('i');
+        i.textContent = n;
+        e.append(i, ` ${brief(value)}`);
+        if (next) { const u = document.createElement('u'); u.textContent = ` ${brief(next)}`; e.append(u); }
+        return e;
+      }));
       text('f-name', name);
       $('f-list').replaceChildren(...rows.flatMap(([name, value, next]) => {
         const dt = document.createElement('dt'), dd = document.createElement('dd');
@@ -324,7 +367,8 @@ export class Hud {
   showLabels = true;
 
   update(w: World, speed: number, time: number) {
-    const siege = w.siege;
+    const siege = w.siege, small = SMALL.matches;
+    document.body.classList.toggle('small', small);
     if (!!siege !== this.siege) {
       this.siege = !!siege;
       document.body.classList.toggle('siege', this.siege);
@@ -358,8 +402,8 @@ export class Hud {
     attr($('mend'), 'aria-pressed', w.autoRepair);
     text('mend-n', w.autoRepair ? 'on' : 'off');
     const ready = BRANCHES.flatMap((b) => b.upgrades).filter((u) => !blocked(w, u)).length;
-    text('tree-n', innerWidth <= 900 ? (ready ? `${ready}` : '') : ready ? `${ready} to choose` : `${w.points} points`);
-    text('idle-n', innerWidth <= 900 ? (idle ? `${idle}` : '') : `${idle} idle`);
+    text('tree-n', small || innerWidth <= 900 ? (ready ? `${ready}` : '') : ready ? `${ready} to choose` : `${w.points} points`);
+    text('idle-n', small || innerWidth <= 900 ? (idle ? `${idle}` : '') : `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
     const secs = Math.ceil(core.timer / TICKS_PER_SECOND);
     text('drone-n', core.queue ? (core.timer ? `${secs} s, ${core.queue} queued` : `waiting for ${DRONE.cost} ${NOUN.blue}`)
@@ -371,11 +415,17 @@ export class Hud {
     $('shield').hidden = !allowed(w, 'pylon');
     $('tree-open').hidden = !allowed(w, 'lab');
     document.querySelector<HTMLElement>('[data-tab=production]')!.hidden = !allowed(w, 'smelter');
-    text('tab-belts', allowed(w, 'belt') ? 'Belts and storage' : 'Storage');
+    text('tab-belts', allowed(w, 'belt') ? (small ? 'Belts' : 'Belts and storage') : 'Storage');
     if (this.tab === 'production' && !allowed(w, 'smelter')) this.tab = 'drones';
     for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) attr(t, 'aria-selected', t.dataset.tab === this.tab);
-    for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) g.hidden = this.shut || g.dataset.group !== this.tab;
-    $('build').classList.toggle('shut', this.shut);
+    const shut = siege ? small && !this.open : this.shut;
+    for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) g.hidden = shut || g.dataset.group !== this.tab;
+    $('build').classList.toggle('shut', shut);
+    attr($('build-open'), 'aria-expanded', this.open);
+    $('build-open').classList.toggle('main', !this.open);
+    $('tabs').classList.toggle('more', this.more);
+    attr($('more'), 'aria-expanded', this.more);
+    $('more').classList.toggle('main', !this.more && ready > 0);
     attr($('labels-on'), 'aria-pressed', this.showLabels);
     // Whoever selects the Core most likely wants a drone.
     const onCore = this.input.building === core.id;
@@ -385,29 +435,30 @@ export class Hud {
     const inHand = this.input.ghost ? `[data-build=${this.input.ghost.type}]` : this.input.tool && this.input.tool !== 'remove' ? `#${this.input.tool}` : '';
     if (inHand !== this.inHand) {
       this.inHand = inHand;
+      if (inHand) this.open = false;
       const group = inHand && document.querySelector<HTMLElement>(inHand)?.closest<HTMLElement>('[data-group]');
-      if (group) { this.tab = group.dataset.group!; if (innerWidth > 620) this.shut = false; }
+      if (group) { this.tab = group.dataset.group!; if (!small) this.shut = false; }
     }
     text('s-stock', siege ? '' : RESOURCES.filter((r) => r !== 'blue' && r !== 'red').map((r) => [totalOre(w, r), r] as const).filter(([n]) => n).map(([n, r]) => `${n} ${NOUN[r]}`).join('\n'));
 
+    this.panel(w);
     this.wave(w);
     this.goal(w);
-    this.panel(w);
     this.drawLabels(w);
     if (time - this.miniAt > 0.15) { this.miniAt = time; this.minimap(w); }
   }
 
   private wave(w: World) {
     const s = Math.max(0, Math.ceil((w.nextWave - w.tick) / TICKS_PER_SECOND));
-    const small = innerWidth <= 620 || innerHeight <= 500;
-    $('goal').classList.toggle('folded', this.folded);
-    attr($('wave'), 'aria-expanded', !this.folded);
+    const small = SMALL.matches;
+    $('goal').classList.toggle('folded', this.tight);
+    attr($('wave'), 'aria-expanded', !this.tight);
     // On a phone, messages appear under the goal, however tall it is.
     $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
     const last = lastStand(w), busy = !last && locked(w), left = w.enemies.length + (w.siege?.queue.length ?? 0);
-    text('w-next', last ? (this.folded ? 'Last' : 'Last wave') : busy ? `Wave ${w.wave}` : `${this.folded ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+    text('w-next', last ? (this.tight ? 'Last' : 'Last wave') : busy ? `Wave ${w.wave}` : `${this.tight ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
     text('w-mix', last ? `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.` : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
-    text('w-now', w.enemies.length ? `${w.enemies.length}${this.folded && small ? '' : ' attacking'}` : '');
+    text('w-now', w.enemies.length ? `${w.enemies.length}${this.tight && small ? '' : ' attacking'}` : '');
 
     $('w-call').hidden = last || busy;
     text('w-call', w.siege && earlyPay(w) ? `Call it now: +${earlyPay(w)}` : 'Call it now');
@@ -421,7 +472,7 @@ export class Hud {
       e.hidden = !p || w.lost;
       if (!p) return;
       // On a phone, keep clear of the boxes along the top.
-      const top = innerWidth <= 620 ? Math.max($('goal').getBoundingClientRect().bottom, $('side').getBoundingClientRect().bottom) + 36 : $('top').offsetHeight + 40, bottom = $('comm').hidden ? innerHeight - $('build').offsetHeight - 56 : $('comm').getBoundingClientRect().top - 30, side = 70;
+      const top = innerWidth <= 620 ? Math.max($('goal').getBoundingClientRect().bottom, $('side').getBoundingClientRect().bottom) + 36 : $('top').offsetHeight + 40, bottom = $('comm').hidden ? innerHeight - Math.max($('build').offsetHeight, $('panel').offsetHeight) - 56 : $('comm').getBoundingClientRect().top - 30, side = 70;
       const v = this.r.toView(p.x - this.r.target.x, p.y - this.r.target.y);
       // Follow the direction out from the middle of the screen until it meets the edge.
       const cx = innerWidth / 2, cy = (top + bottom) / 2, len = Math.hypot(v.x, v.y) || 1, dx = v.x / len, dy = v.y / len;
@@ -468,10 +519,15 @@ export class Hud {
     const { ghost, selected, building, tool, trace } = this.input;
     const belt = this.input.belt === null ? undefined : beltAt(w, this.input.belt);
     const b = building === null ? undefined : getBuilding(w, building);
-    $('panel').hidden = !ghost && !tool && !selected.size && !b && !belt;
-    $('place-ok').hidden = !ghost || !this.input.touch;
+    const small = SMALL.matches, foe = small && !b && !ghost && !tool ? w.enemies.find((e) => e.id === this.input.enemy) : undefined;
+    $('panel').hidden = !ghost && !tool && !selected.size && !b && !belt && !foe;
+    // The Core and drones need the build menu beside them.
+    this.busy = small && (!!ghost || !!tool || !!belt || !!foe || (!!b && (b.type !== 'core' || !!w.siege)));
+    document.body.classList.toggle('busy', this.busy);
+    $('p-close').hidden = !small || !!ghost || !!tool;
+    $('place-ok').hidden = !ghost || !this.input.touch || ghost.type === 'block';
     $('place-no').hidden = !ghost && !tool;
-    text('place-no', tool ? 'Done' : 'Cancel');
+    text('place-no', tool || (ghost?.type === 'block' && this.input.touch) ? 'Done' : 'Cancel');
     $('remove-line').hidden = $('remove-tile').hidden = !!tool || !!ghost || !belt;
     const pick = ghost ?? (tool ? null : b), choices = pick ? options(w, pick.type) : [];
     $('holds').hidden = !choices.length;
@@ -481,12 +537,13 @@ export class Hud {
     $('switch').hidden = !machine;
     if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
-    text('demolish', w.siege && b && wareOf(b.type) ? `Sell for ${sellPrice(b.type)}` : 'Remove');
+    text('demolish', w.siege && b && wareOf(b.type) ? `Sell${small ? '' : ' for'} ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
     for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}-text`, u.text); }
     this.facts(w, ghost ?? (tool ? undefined : b), ups.map((u) => u.id));
     const aims = !!w.siege && !!b && !tool && !ghost && canAim(b.type);
     $('aims').hidden = !aims;
+    document.body.classList.toggle('aiming', small && aims);
     if (aims) for (const a of Object.keys(AIMS)) attr($(`aim-${a}`), 'aria-pressed', (b!.aim ?? 'first') === a);
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
@@ -499,7 +556,7 @@ export class Hud {
       const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;
       const belts = a ? w.belts.filter((t) => { const x = t.tile % w.size, y = Math.floor(t.tile / w.size); return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1; }).length : 0;
       text('p-title', w.siege ? 'Sell' : 'Remove');
-      text('p-text', w.siege ? (n ? `${n} ${w.siege.maze ? (n === 1 ? 'square' : 'squares') : n === 1 ? 'turret' : 'turrets'}` : 'Click a turret, or drag over several, to sell them.') : n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : 'Drag over an area to clear everything in it except the Core.');
+      text('p-text', w.siege ? (n ? `${n} ${w.siege.maze ? (n === 1 ? 'square' : 'squares') : n === 1 ? 'turret' : 'turrets'}` : this.input.touch ? (w.siege.maze && locked(w) ? 'Nothing can be sold until this wave is gone.' : 'Tap to sell. Hold, then drag, for an area.') : 'Click a turret, or drag over several, to sell them.') : n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : this.input.touch ? 'Tap to remove. Hold, then drag, for an area.' : 'Drag over an area to clear everything in it except the Core.');
     } else if (tool === 'belt') {
       const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
@@ -509,11 +566,11 @@ export class Hud {
     } else if (ghost && w.siege) {
       const t = wareOf(ghost.type)!, short = Math.ceil(t.cost - w.siege.cash);
       text('p-title', BUILDINGS[ghost.type].name);
-      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? (ghost.spot ? `On this square: ${SPOTS[ghost.spot].text}. ` : '') + t.text : w.siege.maze ? `${whyNot(w, ghost.type, ghost.x, ghost.y) ?? ''}.` : 'Turrets stand on the square patches on high ground. Each patch holds one.');
+      text('p-text', short > 0 ? `${short} more credits needed` : ghost.type === 'block' && this.input.touch ? 'Tap to place. Hold, then drag, for a row.' : ghost.ok && small ? (ghost.spot ? SPOTS[ghost.spot].text : `${t.cost} credits. Tap where it goes.`) : ghost.ok ? (ghost.spot ? `On this square: ${SPOTS[ghost.spot].text}. ` : '') + t.text : w.siege.maze ? `${whyNot(w, ghost.type, ghost.x, ghost.y) ?? ''}.` : small ? 'Tap a free patch on high ground.' : 'Turrets stand on the square patches on high ground. Each patch holds one.');
     } else if (b && w.siege && TOWERS[b.type]) {
       const next = nextRank(b), n = b.kills ?? 0, rank = b.ups?.length ?? 0;
       text('p-title', `${BUILDINGS[b.type].name}${rank ? ` ${'★'.repeat(rank)}` : ''}`);
-      text('p-text', `${n} ${n === 1 ? 'kill' : 'kills'}, assists included. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${TOWERS[b.type]!.text}` : `Fully upgraded. ${TOWERS[b.type]!.text}`}`);
+      text('p-text', small ? `${n} ${n === 1 ? 'kill' : 'kills'}, ${canRank(b) ? 'pick an upgrade' : next ? `upgrade at ${next}` : 'fully upgraded'}` : `${n} ${n === 1 ? 'kill' : 'kills'}, assists included. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${TOWERS[b.type]!.text}` : `Fully upgraded. ${TOWERS[b.type]!.text}`}`);
     } else if (b && w.siege) {
       text('p-title', BUILDINGS[b.type].name);
       text('p-text', wareOf(b.type)?.text ?? `Keep them away from it. ${w.siege.lives} lives left.`);
@@ -532,6 +589,9 @@ export class Hud {
       const d = destination(w, belt);
       text('p-title', belt.split ? 'Splitter' : merges(w, belt) ? 'Merger' : 'Belt');
       text('p-text', d ? `Carries up to ${per(beltRate(w))} items a second. Delivers to: ${d.type === 'depot' ? `${RES_NAMES[d.holds].toLowerCase()} depot` : BUILDINGS[d.type].name}` : 'Leads nowhere. Extend it into a building.');
+    } else if (foe) {
+      text('p-title', ENEMIES[foe.type ?? 'crawler'].name);
+      text('p-text', '');
     } else if (selected.size) {
       const n = new Map<string, number>();
       for (const d of w.drones) if (selected.has(d.id)) n.set(STATUS[d.status], (n.get(STATUS[d.status]) ?? 0) + 1);
@@ -541,7 +601,7 @@ export class Hud {
   }
 
   private drawLabels(w: World) {
-    const seen = new Set<number>(), small = innerWidth <= 620 || innerHeight <= 500, taken: { x: number; y: number; w: number; h: number }[] = [];
+    const seen = new Set<number>(), small = SMALL.matches, taken: { x: number; y: number; w: number; h: number }[] = [];
     // Labels never cover each other. The important ones are placed first, and one that finds no room nearby is left out.
     const rank = (l: { id: number; warn: boolean; health: number; meter?: number }) => (l.id === this.input.building ? 0 : l.id < 0 ? 3 : l.warn ? 1 : l.health < 1 ? 2 : l.meter !== undefined ? 4 : 5);
     // Nor do they cover the tags that show where a wave comes from.
