@@ -181,7 +181,7 @@ export function pointOn(w: World, l: { tiles: number[] }, at: number): { x: numb
   return { x: (a % n) * (1 - f) + (b % n) * f + 0.5, y: Math.floor(a / n) * (1 - f) + Math.floor(b / n) * f + 0.5 };
 }
 /** Points along the train, from its middle, that hit whatever is on the track. */
-const ALONG = [-3, -2, -1, 0, 1, 2, 3];
+const ALONG = [-3.6, -2.4, -1.2, 0, 1.2, 2.4, 3.6];
 
 const crossed = new WeakMap<Line[], Map<number, number[][]>>();
 /** Where other lines cross this one, as places along it. Those too close together to stop in between are in one group. */

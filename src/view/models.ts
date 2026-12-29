@@ -809,50 +809,104 @@ export function housing(w: number, h: number, open: (x: number, y: number, side:
 }
 
 /** Height of the moving part of a belt, and of what lies on it. */
-/** A short piece of track along z, and a trestle one tile tall. */
+/** A short piece of track along z, with the lights in its sleeper, and a trestle one tile tall. */
 export function trackPieces() {
   const k = new Kit(), p = new Kit();
-  k.add(block(0.9, 0.07, 0.2, 0.02, 0.02), 'slate', 0, 0.01, 0, flat3, false);
-  for (const s of [-1, 1]) k.add(box(0.06, 0.07, 0.54), 'steel', s * 0.28, 0.11, 0, flat3, false);
-  k.add(box(0.1, 0.02, 0.5), 'amber', 0, 0.075, 0, flat3, false);
+  k.add(block(1.16, 0.05, 0.5, 0.01, 0.03), 'grit', 0, 0, 0, flat3, false);
+  for (const [x, z, r] of [[-0.46, 0.1, 0.045], [0.45, -0.14, 0.05], [-0.4, -0.19, 0.035], [0.41, 0.18, 0.04], [0.12, 0.2, 0.04], [-0.14, -0.2, 0.035]]) k.add(new THREE.DodecahedronGeometry(r), 'grit', x, 0.045, z, [x * 9, z * 7, 0], false);
+  k.add(block(1.04, 0.08, 0.2, 0.02, 0.02), 'dark', 0, 0.02, 0, flat3, false);
+  k.light(box(0.26, 0.012, 0.07), 'azure', 0, 0.1, 0);
+  for (const s of [-1, 1]) {
+    k.add(box(0.1, 0.05, 0.54), 'rust', s * 0.36, 0.11, 0, flat3, false).add(box(0.05, 0.05, 0.54), 'silver', s * 0.36, 0.145, 0, flat3, false);
+    k.light(box(0.06, 0.012, 0.08), 'azure', s * 0.47, 0.1, 0);
+  }
   for (const s of [-1, 1]) p.add(box(0.11, 1, 0.13).translate(0, 0.5, 0), 'steel', s * 0.3, 0, 0, flat3, false);
   p.add(box(0.62, 0.06, 0.08), 'slate', 0, 0.8, 0, flat3, false).add(box(0.62, 0.05, 0.08), 'slate', 0, 0.4, 0, flat3, false);
-  return { piece: k.merged(), post: p.merged() };
+  return { piece: k.merged(), light: k.shining(), post: p.merged() };
 }
 /** Where a train rests on its rails. */
 const DECK = 0.17;
-const wheels = (k: Kit, ...at: number[]) => { for (const z of at) { for (const s of [-1, 1]) k.add(cyl(0.12, 0.12, 0.08, 14).rotateZ(PI / 2), 'steel', s * 0.29, DECK + 0.1, z, flat3, false); k.add(box(0.56, 0.05, 0.05), 'dark', 0, DECK + 0.1, z, flat3, false); } };
+const wheels = (k: Kit, ...at: number[]) => { for (const z of at) { for (const s of [-1, 1]) k.add(cyl(0.12, 0.12, 0.08, 14).rotateZ(PI / 2), 'steel', s * 0.36, DECK + 0.1, z, flat3, false); k.add(box(0.72, 0.05, 0.05), 'dark', 0, DECK + 0.1, z, flat3, false); } };
+/** The front of a locomotive leans back, so that the lamp can be seen from above. */
+const TILT: [number, number, number] = [0.6, 0, 0];
+/** Radius of the big wheels of a locomotive, and how far from their middle the rods hold on to them. */
+export const DRIVER = { r: 0.24, pin: 0.12 };
+/** A pair of big spoked wheels on an axle. They are turned by whoever moves the train. */
+function drivers(x: number, z: number): THREE.Group {
+  const k = new Kit();
+  for (const s of [-1, 1]) {
+    k.add(new THREE.TorusGeometry(DRIVER.r - 0.025, 0.028, 6, 22).rotateY(PI / 2), 'silver', s * x, 0, 0, flat3, false);
+    for (let i = 0; i < 4; i++) k.add(box(0.025, 0.42, 0.028), 'steel', s * x, 0, 0, [(i * PI) / 4, 0, 0], false);
+    k.add(cyl(0.055, 0.055, 0.06, 10).rotateZ(PI / 2), 'gun', s * x, 0, 0, flat3, false);
+    k.light(cyl(0.034, 0.034, 0.09, 10).rotateZ(PI / 2), 'azure', s * (x + 0.045), DRIVER.pin, 0);
+  }
+  k.add(box(2 * x, 0.05, 0.05), 'dark', 0, 0, 0, flat3, false);
+  const g = k.done();
+  g.name = 'wheel';
+  g.position.set(0, DECK + DRIVER.r, z);
+  return g;
+}
+/** The rods from one pair of wheels to the next, one tile long until they are fitted. */
+function rods(x: number, z: number): THREE.Group {
+  const k = new Kit();
+  for (const s of [-1, 1]) {
+    k.add(box(0.03, 0.065, 1), 'silver', s * x, 0, -0.5, flat3, false);
+    k.light(box(0.012, 0.022, 0.8), 'azure', s * (x + 0.017), 0, -0.5);
+  }
+  const g = k.done();
+  g.name = 'rod';
+  g.position.set(0, DECK + DRIVER.r, z);
+  g.userData = { z };
+  return g;
+}
 /**
- * A locomotive that points along -z, from its coupling at the origin. Folded up it is one tile long: the sleeve and the
- * nose slide out of the body, and the wheels under the nose go with it.
+ * A steam-age locomotive with light in its veins. It points along -z, from its coupling at the origin. Folded up it is one
+ * tile long: the boiler is a telescope of two parts, `sleeve` and `nose`, that slide into the cab and take their wheels along.
  */
 export function engineModel(): THREE.Group {
-  const k = new Kit(), sleeve = new Kit(), nose = new Kit(), y = DECK + 0.12;
-  // The body, open in front as far as anybody can see.
-  wheels(k, -0.24, -0.72);
-  k.add(block(0.7, 0.14, 0.98, 0.05, 0.03), 'dark', 0, y - 0.05, -0.5);
-  k.add(block(0.88, 0.72, 0.96, 0.13, 0.12, 0.04), 'white', 0, y + 0.06, -0.5).add(block(0.9, 0.12, 0.98, 0.12, 0.03), 'amber', 0, y + 0.12, -0.5);
-  k.add(block(0.8, 0.1, 0.1, 0.06, 0.03), 'slate', 0, y + 0.72, -0.9);
+  const k = new Kit(), sleeve = new Kit(), nose = new Kit(), y = 0.82, along = (r: number, long: number) => cyl(r, r, long, 24).rotateX(PI / 2);
+  // The cab, under a rounded silver roof.
+  k.add(block(0.62, 0.12, 0.9, 0.04, 0.02), 'dark', 0, 0.36, -0.46);
+  k.add(block(0.84, 0.56, 0.84, 0.07, 0.03), 'gun', 0, 0.55, -0.46);
+  k.add(block(0.96, 0.2, 1, 0.08, 0.1, 0.03), 'silver', 0, 1.07, -0.47).add(block(0.5, 0.05, 0.6, 0.06, 0.03), 'steel', 0, 1.265, -0.45).add(box(0.32, 0.02, 0.4), 'dark', 0, 1.315, -0.45, flat3, false);
+  k.light(box(0.5, 0.02, 0.05), 'azure', 0, 1.265, -0.84);
   for (const s of [-1, 1]) {
-    k.light(box(0.03, 0.06, 0.6), 'cyan', s * 0.435, y + 0.42, -0.5);
-    k.add(box(0.03, 0.12, 0.5), 'slate', s * 0.43, y + 0.56, -0.5, flat3, false);
+    k.light(box(0.02, 0.22, 0.2), 'azure', s * 0.425, 0.92, -0.24).light(box(0.02, 0.22, 0.17), 'azure', s * 0.425, 0.92, -0.53, [0.25, 0, 0]);
+    k.add(box(0.02, 0.2, 0.12), 'dark', s * 0.422, 0.92, -0.75, [0.25, 0, 0], false).add(box(0.03, 0.07, 0.84), 'silver', s * 0.425, 0.75, -0.46, [0.12, 0, 0], false);
+    for (const i of [0, 1, 2]) k.light(box(0.02, 0.028, 0.24 - i * 0.04), 'azure', s * 0.427, 0.69 - i * 0.05, -0.22);
   }
-  vent(k, 0, y + 0.76, -0.36, 0.5, 0.36);
-  fan(k, 0, y + 0.77, -0.7, 0.13);
-  k.add(box(0.14, 0.08, 0.2), 'steel', 0, y - 0.02, 0.04, flat3, false);
-  // The sleeve, with the ribs of a telescope.
-  sleeve.add(block(0.76, 0.6, 0.62, 0.12, 0.1, 0.03), 'slate', 0, y + 0.06, -0.68);
-  for (const z of [-0.48, -0.66, -0.84]) sleeve.add(block(0.79, 0.63, 0.05, 0.12, 0.1, 0.03), 'steel', 0, y + 0.06, z, flat3, false);
-  sleeve.light(box(0.3, 0.02, 0.4), 'amber', 0, y + 0.665, -0.66);
-  // The nose: a sloping armoured front, a visor where a cab would be, and a blade to clear the track.
-  wheels(nose, -0.72);
-  nose.add(block(0.68, 0.5, 0.6, 0.14, 0.12, 0.06), 'white', 0, y + 0.06, -0.68).add(block(0.7, 0.1, 0.62, 0.14, 0.02), 'amber', 0, y + 0.1, -0.68);
-  nose.add(box(0.48, 0.14, 0.05), 'glass', 0, y + 0.42, -0.95, [-0.35, 0, 0]);
-  nose.add(block(0.78, 0.2, 0.12, 0.04, 0.04, 0.04), 'steel', 0, y - 0.1, -1.0).add(box(0.7, 0.05, 0.03), 'amber', 0, y - 0.01, -1.06, flat3, false);
-  for (const s of [-1, 1]) nose.light(box(0.13, 0.09, 0.04), 'amber', s * 0.2, y + 0.22, -0.985);
+  k.add(box(0.14, 0.08, 0.22), 'steel', 0, 0.36, 0.05, flat3, false);
+  // The back of the boiler.
+  sleeve.add(along(0.35, 0.9), 'gun', 0, y, -0.5).add(block(0.4, 0.1, 0.9, 0.02, 0.02), 'dark', 0, 0.4, -0.5, flat3, false);
+  for (const z of [-0.93, -0.12]) sleeve.add(along(0.365, 0.05), 'silver', 0, y, z, flat3, false);
+  for (const z of [-0.34, -0.7]) sleeve.light(along(0.358, 0.03), 'azure', 0, y, z);
+  sleeve.add(block(0.26, 0.05, 0.7, 0.04, 0.02), 'dark', 0, y + 0.325, -0.52);
+  for (const s of [-1, 1]) sleeve.add(box(0.1, 0.04, 0.9), 'steel', s * 0.31, 0.68, -0.5, flat3, false).light(box(0.02, 0.025, 0.88), 'azure', s * 0.365, 0.69, -0.5);
+  // The front of it: a silver collar around the lamp, and an armoured plough.
+  nose.add(along(0.31, 0.86), 'gun', 0, y, -0.52).add(block(0.38, 0.1, 0.86, 0.02, 0.02), 'dark', 0, 0.4, -0.52, flat3, false);
+  nose.light(along(0.318, 0.03), 'azure', 0, y, -0.56);
+  for (let i = 0; i < 3; i++) for (const s of [-1, 1]) nose.light(box(0.012, 0.03, 0.09), 'azure', s * 0.312, y - 0.06 + i * 0.06, -0.66);
+  nose.add(block(0.2, 0.1, 0.2, 0.04, 0.03), 'gun', 0, y + 0.28, -0.56).light(box(0.11, 0.03, 0.12), 'azure', 0, y + 0.385, -0.56);
+  nose.add(along(0.37, 0.26), 'silver', 0, y, -0.92).add(along(0.34, 0.2), 'gun', 0, y, -1.02, TILT).add(along(0.27, 0.04), 'dark', 0, y + 0.055, -1.115, TILT, false);
+  nose.light(new THREE.TorusGeometry(0.2, 0.032, 8, 26), 'azure', 0, y + 0.065, -1.135, TILT).light(along(0.135, 0.03), 'ice', 0, y + 0.065, -1.135, TILT);
+  nose.light(along(0.376, 0.025), 'azure', 0, y, -0.85);
+  nose.add(block(0.14, 0.1, 0.16, 0.03, 0.03), 'silver', 0, y + 0.35, -0.88).light(box(0.08, 0.02, 0.1), 'azure', 0, y + 0.45, -0.88);
+  nose.add(block(0.96, 0.2, 0.44, 0.18, 0.05, 0.03), 'gun', 0, 0.2, -1.12).add(block(0.86, 0.1, 0.44, 0.2, 0.06, 0.05), 'silver', 0, 0.39, -1.12);
+  nose.add(block(1.06, 0.1, 0.52, 0.22, 0.03, 0.03), 'silver', 0, 0.16, -1.14);
+  nose.light(box(0.4, 0.03, 0.07), 'azure', 0, 0.475, -1.27, [0.6, 0, 0]);
+  for (const s of [-1, 1]) {
+    nose.light(box(0.18, 0.05, 0.03), 'azure', s * 0.4, 0.32, -1.25, [0, -s * PI / 4, 0]);
+    nose.add(box(0.1, 0.04, 0.8), 'steel', s * 0.3, 0.68, -0.52, flat3, false).light(box(0.02, 0.025, 0.78), 'azure', s * 0.355, 0.69, -0.52);
+    // The cylinders that drive the rods, and small wheels under the front.
+    nose.add(cyl(0.085, 0.085, 0.26, 12).rotateX(PI / 2), 'gun', s * 0.42, 0.42, -0.72).add(cyl(0.02, 0.02, 0.3, 8).rotateX(PI / 2), 'silver', s * 0.44, 0.42, -0.5, flat3, false);
+    nose.add(cyl(0.11, 0.11, 0.06, 14).rotateZ(PI / 2), 'steel', s * 0.36, DECK + 0.11, -0.62, flat3, false);
+  }
   const g = k.done(), a = sleeve.done(), b = nose.done();
   a.name = 'sleeve';
   b.name = 'nose';
+  g.add(drivers(0.4, -0.5), rods(0.47, -0.5));
+  a.add(drivers(0.395, -0.3), rods(0.475, -0.3));
+  b.add(drivers(0.39, -0.1));
   return g.add(a, b);
 }
 /** The carriage: one long armoured hold in three bays, open above so that the load shows. */
@@ -861,11 +915,12 @@ export function carriageModel(): THREE.Group {
   wheels(k, -0.95, -0.6, 0.6, 0.95);
   k.add(block(0.74, 0.16, L - 0.1, 0.05, 0.03), 'dark', 0, y - 0.05, 0).add(box(0.62, 0.05, L - 0.2), 'slate', 0, y + 0.12, 0, flat3, false);
   for (const s of [-1, 1]) {
-    k.add(block(0.1, 0.56, L, 0.03, 0.04), 'white', s * 0.39, y + 0.06, 0).add(box(0.03, 0.1, L - 0.1), 'amber', s * 0.45, y + 0.2, 0, flat3, false);
-    k.add(block(0.86, 0.6, 0.12, 0.04, 0.05), 'white', 0, y + 0.06, s * (L / 2 - 0.06)).add(box(0.1, 0.08, 0.12), 'steel', 0, y - 0.02, s * (L / 2 + 0.03), flat3, false);
-    for (const z of [-0.8, 0, 0.8]) k.light(box(0.03, 0.05, 0.42), 'cyan', s * 0.45, y + 0.42, z);
-    // Ribs outside, and the walls between the bays.
-    for (const z of [-0.4, 0.4]) k.add(block(0.14, 0.64, 0.12, 0.03, 0.04), 'slate', s * 0.4, y + 0.04, z);
+    k.add(block(0.1, 0.56, L, 0.03, 0.02), 'gun', s * 0.39, y + 0.06, 0).add(block(0.15, 0.07, L + 0.02, 0.04, 0.03), 'silver', s * 0.39, y + 0.6, 0);
+    k.light(box(0.02, 0.05, L - 0.12), 'azure', s * 0.443, y + 0.2, 0);
+    k.add(block(0.86, 0.6, 0.12, 0.04, 0.03), 'gun', 0, y + 0.06, s * (L / 2 - 0.06)).add(block(0.92, 0.07, 0.16, 0.05, 0.03), 'silver', 0, y + 0.63, s * (L / 2 - 0.07)).add(box(0.1, 0.08, 0.12), 'steel', 0, y - 0.02, s * (L / 2 + 0.03), flat3, false);
+    k.light(box(0.36, 0.02, 0.04), 'azure', 0, y + 0.7, s * (L / 2 - 0.07));
+    // Ribs outside, with a light in each, and the walls between the bays.
+    for (const z of [-1.1, -0.4, 0.4, 1.1]) k.add(block(0.12, 0.6, 0.12, 0.03, 0.03), 'silver', s * 0.41, y + 0.04, z).light(box(0.02, 0.24, 0.035), 'azure', s * 0.472, y + 0.4, z);
     k.add(block(0.74, 0.5, 0.07, 0.02, 0.03), 'slate', 0, y + 0.06, s * 0.4);
   }
   const g = k.done();

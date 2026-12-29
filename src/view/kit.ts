@@ -9,16 +9,17 @@ const PAINT = {
   white: ['#b9b6cc', '#dcd9ea'], shade: ['#9c9cb4', '#c6c5d8'], steel: ['#6d7088', '#9a9db4'], slate: ['#34364a', '#5a5d75'], dark: ['#20212f', '#343648'],
   amber: ['#f08a00', '#ffc02e'], glass: ['#1450a8', '#4fc3ff'], blue: ['#1d5fc4', '#3f94f0'], pad: ['#4c4c60', '#5b5b70'],
   plum: ['#4a2490', '#b88cff'], red: ['#c4203a', '#ff5a68'], orange: ['#c84a10', '#ff8a3c'], green: ['#1f8a48', '#6fe894'], violet: ['#6a35b8', '#c08aff'], teal: ['#0f8a80', '#6ff5e0'], pink: ['#b81c84', '#ff7ad4'], ice: ['#2fa4ee', '#a8eeff'],
+  gun: ['#1f2230', '#626880'], silver: ['#767b90', '#b9bdcc'], rust: ['#5a3a30', '#96694f'], grit: ['#54505f', '#7f7a8a'],
 } satisfies Record<string, [string, string]>;
 export type Paint = keyof typeof PAINT | 'plum';
 /** How glossy and how metallic each paint is, from 0 to 1. */
 const FINISH: Partial<Record<Paint, [gloss: number, metal: number]>> = {
-  white: [0.62, 0], shade: [0.45, 0.1], steel: [0.95, 0.75], slate: [0.6, 0.45], dark: [0.35, 0.3], amber: [0.8, 0.12], pad: [0.22, 0.1], glass: [1, 0], plum: [1, 0], ice: [1, 0],
+  white: [0.62, 0], shade: [0.45, 0.1], steel: [0.95, 0.75], slate: [0.6, 0.45], dark: [0.35, 0.3], amber: [0.8, 0.12], pad: [0.22, 0.1], glass: [1, 0], plum: [1, 0], ice: [1, 0], gun: [1, 0.5], silver: [0.9, 0.6], rust: [0.6, 0.4], grit: [0.1, 0],
 };
 /** Paints that are windows: they light up from inside while the building works. */
 const PANES: Paint[] = ['glass', 'plum'];
 /** Things that shine, whatever the light. */
-export const LIGHT = { cyan: '#4fdcff', amber: '#ffc23c', fire: '#ff9a3c', red: '#ff4a52', green: '#6dff9a', violet: '#c99aff', teal: '#6ffff0', pink: '#ff7ad8', ice: '#d8f8ff' };
+export const LIGHT = { cyan: '#4fdcff', amber: '#ffc23c', fire: '#ff9a3c', red: '#ff4a52', green: '#6dff9a', violet: '#c99aff', teal: '#6ffff0', pink: '#ff7ad8', ice: '#d8f8ff', azure: '#35b2ff' };
 export type Light = keyof typeof LIGHT;
 
 /** Seconds of game time, for legs that walk. */

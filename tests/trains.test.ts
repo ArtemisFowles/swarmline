@@ -195,8 +195,8 @@ describe('trains', () => {
 });
 
 describe('crossings', () => {
-  /** Whether part of a train of 6.5 tiles is on a tile. */
-  const on = (l: Line, t: number) => l.tiles.includes(t) && Math.abs(l.tiles.indexOf(t) - l.at) < 3.25;
+  /** Whether part of a train of 7.9 tiles is on a tile. */
+  const on = (l: Line, t: number) => l.tiles.includes(t) && Math.abs(l.tiles.indexOf(t) - l.at) < 3.95;
   const line = (w: World, a: Building, z: Building, ...via: number[]) => { const plates = put(w, 'depot', 100, 100); plates.holds = 'plate'; plates.ore.plate = 100; command(w, { type: 'lay-rail', points: [middle(w, a), ...via, middle(w, z)] }); return linesOf(w)[linesOf(w).length - 1]; };
   function check(w: World, seconds: number, waits = true) {
     let waited = 0;

@@ -3,14 +3,16 @@ import { beltAt } from '../sim/belts';
 import { RESOURCES, TRAIN } from '../sim/data';
 import { DOCK, INSIDE, linesOf, pointOn } from '../sim/trains';
 import type { Line, World } from '../sim/world';
-import { box, solid } from './kit';
-import { M, carriageModel, engineModel, trackPieces } from './models';
+import { box, inkMany, shine, solid } from './kit';
+import { DRIVER, M, carriageModel, engineModel, trackPieces } from './models';
 
 // Track and trains. The rules keep a line as a row of tiles. Here it becomes a smooth curve that climbs over
 // belts and high ground, with trestles wherever it leaves the ground, and the cars follow the same curve.
 
 /** Over how many tiles a locomotive folds up. */
-const FOLDS = 3;
+const FOLDS = 4;
+/** Height of the top of the rails. */
+const RAIL = 0.17;
 const PIECE = 0.5, HALF = 1.4, OVER_BELT = 0.62, SLOPE = 0.34, DEEP = 5, MOST = 8192;
 type Way = { tiles: number[]; high: number[] };
 interface Pose { x: number; y: number; z: number }
@@ -20,7 +22,7 @@ export class Rails {
   private pieces: THREE.InstancedMesh;
   private posts: THREE.InstancedMesh;
   private plan: THREE.InstancedMesh;
-  private trains = new Map<number, { cars: THREE.Group[]; slides: THREE.Object3D[][]; heaps: THREE.Object3D[]; was: number }>();
+  private trains = new Map<number, { cars: THREE.Group[]; slides: THREE.Object3D[][]; wheels: THREE.Object3D[][]; rods: THREE.Object3D[][]; heaps: THREE.Object3D[]; was: number }>();
   private ways = new Map<number, Way>();
   private key = '';
   private planned: { tiles: number[] | null; way: Way | null } = { tiles: null, way: null };
@@ -36,6 +38,9 @@ export class Rails {
     };
     const t = trackPieces();
     this.pieces = many(t.piece, solid);
+    const lights = inkMany(this.pieces, t.light);
+    lights.material = shine;
+    this.group.add(lights);
     this.posts = many(t.post, solid);
     this.plan = many(box(0.62, 0.06, PIECE * 0.9), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthWrite: false }));
   }
@@ -133,7 +138,8 @@ export class Rails {
     if (!t) {
       const box = carriageModel(), engines = [engineModel(), engineModel()], cars = [engines[0], box, engines[1]];
       this.group.add(...cars);
-      this.trains.set(l.id, t = { cars, slides: engines.map((e) => ['sleeve', 'nose'].map((n) => e.getObjectByName(n)!)), heaps: box.children.filter((o) => o.name === 'load'), was: l.at });
+      const all = (name: string) => engines.map((e) => { const found: THREE.Object3D[] = []; e.traverse((o) => { if (o.name === name) found.push(o); }); return found; });
+      this.trains.set(l.id, t = { cars, wheels: all('wheel'), rods: all('rod'), slides: engines.map((e) => ['sleeve', 'nose'].map((n) => e.getObjectByName(n)!)), heaps: box.children.filter((o) => o.name === 'load'), was: l.at });
     }
     const way = this.ways.get(l.id)!, at = t.was + (l.at - t.was) * alpha, end = way.tiles.length - 1, back = TRAIN.carriage / 2 + TRAIN.gap;
     this.pose(w, way, at, TRAIN.carriage * 0.36).decompose(t.cars[1].position, t.cars[1].quaternion, t.cars[1].scale);
@@ -147,9 +153,16 @@ export class Rails {
       const out = long - TRAIN.folded;
       t.slides[k][0].position.z = -out / 2;
       t.slides[k][1].position.z = -out;
+      // The wheels turn as far as the train goes, and the rods go round with them.
+      const turn = (-side * at) / DRIVER.r;
+      for (const o of t.wheels[k]) o.rotation.x = turn;
+      for (const o of t.rods[k]) {
+        o.position.set(0, RAIL + DRIVER.r + Math.cos(turn) * DRIVER.pin, o.userData.z + Math.sin(turn) * DRIVER.pin);
+        o.scale.z = Math.max(0.05, out / 2 - 0.2);
+      }
     }
     if (!l.wait) {
-      const front = t.cars[l.way > 0 ? 2 : 0], p = new THREE.Vector3(0, 0.05, -2.7).applyQuaternion(front.quaternion).add(front.position);
+      const front = t.cars[l.way > 0 ? 2 : 0], p = new THREE.Vector3(0, 0.05, -3.5).applyQuaternion(front.quaternion).add(front.position);
       glow(p.x, p.y + 0.06, p.z);
     }
     // Each bay of the carriage shows one of the things on board, piled as high as the train is full.

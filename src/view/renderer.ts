@@ -991,7 +991,7 @@ export class Renderer {
     this.drawDecor(w);
     this.drawVents(w);
     this.drawBelts(w, alpha, plan, planOk);
-    this.rails.draw(w, alpha, rail, (x, y, z) => this.glow(x, y, z, 1.5, '#ffd890', 0.55));
+    this.rails.draw(w, alpha, rail, (x, y, z) => this.glow(x, y, z, 1.5, '#7fd0ff', 0.5));
     this.drawShields(w, wall);
     this.drawArea(w, area);
     this.flyBullets();

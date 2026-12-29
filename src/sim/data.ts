@@ -300,7 +300,7 @@ export const NETWORK = { core: 26, mast: 16, apart: 12 };
  * `worth` items are ready at either end, or after `patience` seconds with any at all. Above the speed `rams` it hurts whatever
  * stands on the track, by `ram` a tick for each tile of its length. `clear` is the room it leaves on each side of a crossing.
  */
-export const TRAIN = { track: 0.5, bridge: 1, shortest: 8, holds: 150, engine: 1.9, folded: 1, carriage: 2.4, gap: 0.15, clear: 0.9, speed: 8, gain: 3, wait: 3, worth: 50, patience: 12, rams: 2, ram: 8 };
+export const TRAIN = { track: 0.5, bridge: 1, shortest: 8, holds: 150, engine: 2.6, folded: 1, carriage: 2.4, gap: 0.15, clear: 0.9, speed: 8, gain: 3, wait: 3, worth: 50, patience: 12, rams: 2, ram: 8 };
 
 export type EnemyType =
   | 'crawler' | 'runner' | 'splitter' | 'brute' | 'beetle' | 'spitter' | 'breaker' | 'raider' | 'bloater' | 'burrower' | 'brood'
