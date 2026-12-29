@@ -1,4 +1,4 @@
-import { doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
+import { LAST_SEED, readSeed, doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
 import { ORDER } from '../sim/objectives';
 import { BASIN, MEDALS, medalFor, points, HARD, HARDS, type Hard, NOUN, SIEGE, WALL, TICKS_PER_SECOND, WAVES } from '../sim/data';
 import { MISSIONS, hardOf, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
@@ -56,9 +56,44 @@ export interface Actions {
   /** The saved game of that kind, if one is under way. */
   saved: (s: Slot) => World | null;
   resume: (s: Slot) => void;
-  begin: (s: Slot) => void;
+  /** `seed`: which basin to make. */
+  begin: (s: Slot, seed?: number) => void;
   close: () => void;
   slot: () => Slot | null;
+  /** The seed of the basin being played, if that is the game. */
+  basin: () => number | null;
+}
+
+/** Puts text on the clipboard. Where the browser does not allow that directly, it goes by way of a text box beside the button. */
+async function copy(text: string, beside: HTMLElement): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* not allowed here */ }
+  const box = document.createElement('textarea');
+  box.value = text;
+  box.className = 'unseen';
+  beside.append(box);
+  box.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* not allowed either */ }
+  box.remove();
+  return ok;
+}
+const copier = (label: string, text: string) => {
+  const b = el('button', '', label) as HTMLButtonElement;
+  b.type = 'button';
+  b.onclick = async () => {
+    const ok = await copy(text, b.parentElement!);
+    b.textContent = ok ? 'Copied' : 'Select it to copy';
+    b.focus();
+    setTimeout(() => { b.textContent = label; }, 1800);
+  };
+  return b;
+};
+/** The seed of a basin, to pass on. */
+function seedRow(seed: number, score?: number): HTMLElement {
+  const row = el('div', 'seed');
+  row.append(el('span', '', 'Seed of this basin'), el('b', '', `${seed}`), copier('Copy seed', `${seed}`));
+  if (score) row.append(copier('Copy with score', `I got ${points(score)} points in Swarmline, The Basin, seed ${seed}. Can you beat that?`));
+  return row;
 }
 
 const HARD_KEY = 'swarmline-hard';
@@ -122,6 +157,8 @@ export class Menu {
 
   open() {
     this.levels();
+    const basin = this.act.basin();
+    $('m-seed').replaceChildren(...(basin === null ? [] : [seedRow(basin)]));
     const p = this.progress, first = nextMission(p, this.hard), slot = this.act.slot();
     $('menu-back').hidden = !slot;
     const last = $('menu-go');
@@ -202,22 +239,49 @@ export class Menu {
     $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
     $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a new map, with ${WAVES.goal} waves to survive. Every map is different. You can carry on for as long as you like afterwards.`)]),
       ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : []));
-    $('brief-goals').replaceChildren(...(m ? [...this.bonus(m.id, this.progress.missions[doneKey(m.id, this.hard)]?.got ?? []), el('h2', '', 'Difficulty'), ...this.hards(() => this.brief(id, false))] : []));
+    $('brief-goals').replaceChildren(...(m ? [...this.bonus(m.id, this.progress.missions[doneKey(m.id, this.hard)]?.got ?? []), el('h2', '', 'Difficulty'), ...this.hards(() => this.brief(id, false))] : id === 'maze' ? this.seeds(w) : []));
     const go = $('brief-go'), fresh = $('brief-new');
     go.textContent = w ? `Continue from ${clock(w.tick)}${m ? `, ${HARD[hardOf(w)].name}` : ''}` : m ? 'Begin mission' : 'Start';
-    go.onclick = () => (w ? this.act.resume(id) : this.act.begin(id));
+    // A seed that has been typed in counts, whichever button starts the game.
+    const begin = () => { if (id === 'maze' && $<HTMLInputElement>('seed').value.trim()) this.playSeed(); else this.act.begin(id); };
+    go.onclick = () => (w ? this.act.resume(id) : begin());
     go.hidden = false;
     // From a tower defense map, back leads to the choice of maps.
     $('brief-back').onclick = () => (isSiege(id) ? this.sieges() : d.close());
     fresh.hidden = !w;
-    fresh.textContent = id === 'open' ? 'New map' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
-    fresh.onclick = () => this.act.begin(id);
+    fresh.textContent = id === 'open' ? 'New map' : id === 'maze' ? 'New basin' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
+    fresh.onclick = begin;
     if (!d.open) d.showModal();
     if (!read) { $('brief-goals').querySelector<HTMLElement>('[aria-pressed=true]')?.focus(); return; }
     d.scrollTop = 0;
     go.focus();
     this.stopReading();
     if (m) this.readAloud($('brief-text'), m.brief);
+  }
+  /** The basin: the seed of the game under way, and a place to enter one from somebody else. */
+  private seeds(w: World | null): HTMLElement[] {
+    const form = el('form', 'seed') as HTMLFormElement, label = el('label', '', 'Play a seed') as HTMLLabelElement, box = document.createElement('input'), go = el('button', '', 'Play this seed') as HTMLButtonElement, note = el('p', 'seed-note');
+    box.id = label.htmlFor = 'seed';
+    box.placeholder = 'Type or paste it';
+    box.autocomplete = 'off';
+    box.setAttribute('aria-describedby', 'seed-note');
+    note.id = 'seed-note';
+    note.setAttribute('role', 'status');
+    const usual = 'Everyone who plays the same seed gets the same basin and the same waves.';
+    note.textContent = usual;
+    box.oninput = () => {
+      const seed = readSeed(box.value), best = seed && this.progress.basins?.[seed];
+      note.textContent = best ? `Your best in this basin: ${points(best)} points.` : usual;
+    };
+    form.onsubmit = (e) => { e.preventDefault(); this.playSeed(); };
+    form.append(label, box, go);
+    return [...(w ? [seedRow(w.seed)] : []), form, note];
+  }
+  private playSeed() {
+    const box = $<HTMLInputElement>('seed'), seed = readSeed(box.value);
+    if (seed) { this.act.begin('maze', seed); return; }
+    $('seed-note').textContent = `A seed is a number from 1 to ${LAST_SEED.toLocaleString('en')}.`;
+    box.focus();
   }
   private bonus(id: MissionId, got: boolean[]) {
     return [el('h2', '', 'Extra stars'), ...MISSIONS.find((m) => m.id === id)!.bonus.map((b, k) => { const e = el('p', `extra${got[k] ? ' got' : ''}`); e.append(el('i', got[k] ? 'on' : ''), b.title); return e; })];
@@ -240,6 +304,8 @@ export class Menu {
       title = medal ? `${medal} medal` : `${points(score)} points`;
       add(`${points(score)} points, from ${points(Math.round(w.siege.dealt ?? 0))} damage and ${points(w.kills)} kills.`);
       if (next) add(`${next.name} starts at ${points(next.score)}.`);
+      const here = this.progress.basins?.[w.seed] ?? 0;
+      if (here > score) add(`Your best in this basin: ${points(here)} points.`);
     } else if (w.siege) {
       title = won ? `${mode!.name} held` : beaten(w.cleared);
       add(won ? `${SIEGE.waves} waves beaten with ${w.siege.lives} of ${SIEGE.lives} lives left, and ${w.kills} kills. You can play on for a higher score.` : `Too many got through. You lasted ${time}, with ${w.kills} kills.`);
@@ -250,7 +316,7 @@ export class Menu {
     $('end-title').textContent = title;
     $('end-text').replaceChildren(...says);
     const got = m && won ? m.bonus.map((b) => b.test(w)) : [];
-    $('end-goals').replaceChildren(...(m && won ? [stars(1 + got.filter(Boolean).length), ...this.bonus(m.id, got).slice(1)] : []));
+    $('end-goals').replaceChildren(...(m && won ? [stars(1 + got.filter(Boolean).length), ...this.bonus(m.id, got).slice(1)] : w.siege?.maze ? [seedRow(w.seed, scoreOf(w))] : []));
     const next = $('end-next'), follow = MISSIONS[k + 1];
     next.hidden = !m || !won;
     next.textContent = follow ? `Next: ${follow.name}` : 'Play endless';

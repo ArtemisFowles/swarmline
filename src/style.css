@@ -230,3 +230,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 .small #panel #aims button[aria-pressed=true]{background:var(--sign);color:#2a1730}
 @media(max-height:500px){.small #aims:not([hidden]){top:50px}.small #panel #aims button{min-height:36px}.small .group{max-height:46vh}.small #p-text:has(~#p-stats:not([hidden])){flex:0 1 auto}.small #p-stats:not([hidden]){flex:1 1 0;min-width:300px;order:0}.small #place-ok,.small #place-no{margin-left:auto}.small #place-ok:not([hidden])+#place-no{margin-left:0}}
 .trial .lives b{color:var(--hot)}.trial .cash b{color:#5fe08a}
+/* Seeds of basins, to pass on and to play. */
+.seed{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.seed b{font-size:21px;color:var(--hot);font-variant-numeric:tabular-nums;user-select:text;-webkit-user-select:text}.seed>span{color:var(--soft)}
+.seed label{font-weight:600}.seed input{font:inherit;font-size:17px;width:170px;flex:0 1 170px;min-height:44px;padding:6px 12px;color:var(--ink);background:#1f1024;border:2px solid var(--line);border-radius:6px;user-select:text;-webkit-user-select:text}.seed input:focus{outline:0;border-color:var(--ore)}.seed input::placeholder{color:#a88fad}
+#brief .seed-note{margin:0;font-size:15px}.unseen{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0}#m-seed:not(:empty){margin-top:14px}

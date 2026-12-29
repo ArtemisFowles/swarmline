@@ -14,6 +14,16 @@ export interface Progress {
   missions: Partial<Record<DoneKey, { got: boolean[]; time: number }>>;
   /** Waves beaten, or ticks for the games against the clock. Weekly scores belong to one week's map. */
   best: Partial<Record<ModeId, { score: number; seed?: number; /** Scores in the basin from before it was a trial counted waves. */ trial?: boolean }>>;
+  /** The best score in each basin, by its seed. */
+  basins?: Record<number, number>;
+}
+
+/** Seeds go from 1 to this. The same seed always makes the same basin, with the same waves and the same offers for a swarm heart. */
+export const LAST_SEED = 1e6;
+/** Finds a seed in whatever was typed or pasted, which may be a whole message from a friend. */
+export function readSeed(typed: string): number | null {
+  const digits = /seed\D{0,3}(\d+)/i.exec(typed)?.[1] ?? /^\D{0,3}(\d+)\D*$/.exec(typed.trim())?.[1], n = Number(digits);
+  return digits && n >= 1 && n <= LAST_SEED ? n : null;
 }
 
 /** Whole weeks, starting on Mondays at midnight UTC, so that everyone changes map together. */
@@ -24,7 +34,7 @@ export function loadProgress(): Progress {
   const none: Progress = { missions: {}, best: {} };
   try {
     const p = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Progress> | null;
-    return { missions: p?.missions ?? {}, best: p?.best ?? {} };
+    return { missions: p?.missions ?? {}, best: p?.best ?? {}, basins: p?.basins ?? {} };
   } catch { return none; }
 }
 function keep(p: Progress) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage unavailable */ } }
@@ -42,6 +52,7 @@ export function record(p: Progress, w: World): boolean {
     // A weekly game finished after its week is over does not replace the new week's score.
     const same = w.mode !== 'weekly' || old?.seed === w.seed, later = w.mode === 'weekly' && !!old && old.seed! > w.seed;
     if (score === null || (!clock && !score) || later) return false;
+    if (w.siege?.maze) (p.basins ??= {})[w.seed] = Math.max(p.basins[w.seed] ?? 0, score);
     better = !old || !same || (clock ? score < old.score : score > old.score);
     if (better) p.best[w.mode] = w.mode === 'weekly' ? { score, seed: w.seed } : w.siege?.maze ? { score, trial: true } : { score };
   }

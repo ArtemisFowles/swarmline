@@ -7,6 +7,7 @@ import { scoreOf, canBuildTower, createSiege, onPad } from '../src/sim/siege';
 import { makeEnemy } from '../src/sim/combat';
 import { command, step } from '../src/sim/sim';
 import { centre, migrate, type World } from '../src/sim/world';
+import { readSeed, record, type Progress } from '../src/progress';
 import { playMaze } from './siegeRobot';
 
 const MIX: BuildingType[] = ['turret', 'turret', 'turret', 'heavy', 'frost', 'heavy', 'venom', 'arc', 'mortar', 'heavy', 'beacon', 'arc', 'laser', 'heavy', 'flame', 'arc', 'laser', 'venom'];
@@ -204,6 +205,22 @@ describe('the basin', () => {
     expect([pops, bug.hp, w.enemies.length, w.kills]).toEqual([1, 20, 1, 1]);
     expect(w.siege!.cash).toBeGreaterThan(cash);
     expect(scoreOf(w)).toBe(20 + BASIN.kill);
+  });
+
+  it('makes the same game from the same seed, and keeps a best score for each', () => {
+    const play = () => playMaze(4711, MIX, { waves: 3 }).w, a = play();
+    expect(JSON.stringify(play())).toBe(JSON.stringify(a));
+    const p: Progress = { missions: {}, best: {} };
+    record(p, a);
+    expect(p.basins).toEqual({ 4711: scoreOf(a) });
+    a.siege!.dealt = 0; a.kills = 1;
+    record(p, a);
+    expect(p.basins![4711]).toBeGreaterThan(scoreOf(a));
+  });
+
+  it('finds a seed in what somebody pastes', () => {
+    for (const t of ['482913', ' 482913 ', '#482913', 'Seed: 482913', 'I got 420,762 points in Swarmline, The Basin, seed 482913. Can you beat that?', 'I got 1.25 million points in Swarmline, The Basin, seed 482913.']) expect(readSeed(t), t).toBe(482913);
+    for (const t of ['', 'hello', '0', '1000001', '12 34']) expect(readSeed(t), t).toBeNull();
   });
 
   it('is a trial of twenty waves that nobody can lose, and rewards the better maze', () => {

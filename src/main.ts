@@ -5,7 +5,7 @@ import { UPGRADES } from './sim/research';
 import { goalsOf } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
-import { loadProgress, onClock, record, weekSeed } from './progress';
+import { LAST_SEED, loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
 import { createWorld, migrate, type ModeId, type World } from './sim/world';
 import { $, Hud, SMALL } from './view/hud';
@@ -43,7 +43,7 @@ function save() {
   } catch { /* storage unavailable: play without saving */ }
 }
 
-const newSeed = () => 1 + Math.floor(Math.random() * 1e6);
+const newSeed = () => 1 + Math.floor(Math.random() * LAST_SEED);
 /** The kind of game being played, or null while the menu is waiting for a choice. */
 let slot: Slot | null = null;
 let world = createWorld(newSeed());
@@ -58,14 +58,15 @@ renderer.onDeath = (x, y) => sound.play('splat', { x, y });
 const menu = new Menu(progress, sound, {
   saved: (s) => { const w = s === slot ? world : loadSave(s); return w && !over(w) ? w : null; },
   resume: (s) => { if (s === slot) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
-  begin: (s) => {
+  begin: (s, seed) => {
     // A scored game given up partway still counts for the waves it beat.
     const old = s === slot ? world : loadSave(s);
     if (old?.mode && !onClock(old.mode)) record(progress, old);
-    play(s, fresh(s));
+    play(s, s === 'maze' && seed ? createSiege('maze', seed) : fresh(s));
   },
   close: () => $<HTMLDialogElement>('menu').close(),
   slot: () => slot,
+  basin: () => (slot === 'maze' ? world.seed : null),
 });
 
 function handle(events: GameEvent[]) {
