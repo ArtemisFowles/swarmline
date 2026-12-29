@@ -142,6 +142,8 @@ export interface Enemy {
   by?: Partial<Record<'burn' | 'poison' | 'chill' | 'mark', { id: number; power: number }>>;
   side?: number;
   max?: number;
+  /** The basin: how often it has been killed. */
+  pops?: number;
 }
 
 /** Something heavy that drones carry together to a set place. `x` and `y` are its middle. */
@@ -186,6 +188,8 @@ export interface SiegeState {
   pads?: number;
   /** Set in the open basin, which has no lanes. */
   maze?: MazeState;
+  /** The basin: damage done so far. */
+  dealt?: number;
   queue: { type: EnemyType; wave: number; lane: number; at: number; side: number }[] }
 
 export interface World {

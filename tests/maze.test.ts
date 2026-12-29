@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { BASIN, SIEGE, SPOTS, WALL, type Aim, type BuildingType } from '../src/sim/data';
+import { BASIN, MEDALS, SPOTS, WALL, type Aim, type BuildingType } from '../src/sim/data';
 import { locked, MAZE, cellAt, fromEdge, leftToGo, middleOf, portalAt, route, routeLength, stretches, wallAt, whyNot } from '../src/sim/maze';
 import { reach, shotDamage, shotTicks } from '../src/sim/research';
-import { canBuildTower, createSiege, onPad } from '../src/sim/siege';
+import { won } from '../src/sim/objectives';
+import { scoreOf, canBuildTower, createSiege, onPad } from '../src/sim/siege';
 import { makeEnemy } from '../src/sim/combat';
 import { command, step } from '../src/sim/sim';
 import { centre, migrate, type World } from '../src/sim/world';
@@ -90,15 +91,16 @@ describe('the basin', () => {
 
   it('keeps creatures out of walls and rocks', () => {
     const { w } = playMaze(33, MIX, { waves: 3 }), m = w.siege!.maze!;
-    w.siege!.lives = 1e6;
+    const seen = new Set<number>();
     w.buildings = w.buildings.filter((b) => b.type === 'core' || b.type === 'block');
     m.rev++;
     w.nextWave = w.tick;
     for (let k = 0; k < 5000; k++) {
       step(w);
-      for (const e of w.enemies) { const c = cellAt(e.x, e.y); expect(m.rocks.includes(c) || !!wallAt(w, c), `tick ${k}`).toBe(false); }
+      for (const e of w.enemies) { seen.add(e.id); const c = cellAt(e.x, e.y); expect(m.rocks.includes(c) || !!wallAt(w, c), `tick ${k}`).toBe(false); }
     }
-    expect(1e6 - w.siege!.lives).toBeGreaterThan(5);
+    // They all get through.
+    expect(seen.size - w.enemies.length).toBeGreaterThan(5);
   });
 
   it('sends creatures through each portal once, and then lets them walk over it', () => {
@@ -171,7 +173,7 @@ describe('the basin', () => {
     // One that never dies keeps the next wave away.
     w.siege!.queue = [];
     w.enemies = [Object.assign(makeEnemy(w, 'crawler', middleOf(w.siege!.maze!.start).x, middleOf(w.siege!.maze!.start).y), { hp: 1e9, max: 1e9, wave: 1, side: 0 })];
-    for (let k = 0; k < 300; k++) step(w);
+    for (let k = 0; k < 60; k++) step(w);
     expect(w.wave).toBe(1);
     w.enemies = [];
     for (let k = 0; k < BASIN.pause * 20 - 3; k++) step(w);
@@ -188,11 +190,32 @@ describe('the basin', () => {
     expect([copy.kills, copy.siege!.cash, copy.enemies.map((e) => [e.x, e.y])]).toEqual([w.kills, w.siege!.cash, w.enemies.map((e) => [e.x, e.y])]);
   });
 
-  it('gives time to build first, and takes a good maze to win', () => {
+  it('brings whatever is killed straight back, and counts the damage', () => {
+    const w = basin(), cell = free(w).find((c) => c % N > 5 && c % N < 14)!, gun = build(w, 'heavy', cell).b!, c = centre(gun);
+    w.nextWave = 1e9;
+    const cash = w.siege!.cash, bug = Object.assign(makeEnemy(w, 'splitter', c.x + 2.4, c.y), { hp: 20, max: 20, wave: 1, side: 0 });
+    let pops = 0, was = { x: bug.x, y: bug.y };
+    for (let k = 0; k < 20 && !pops; k++) {
+      for (const e of step(w)) if (e.type === 'killed') { pops++; expect([e.id, e.back]).toEqual([bug.id, true]); }
+      // It never jumps, and it never splits.
+      expect(Math.hypot(bug.x - was.x, bug.y - was.y)).toBeLessThan(0.6);
+      was = { x: bug.x, y: bug.y };
+    }
+    expect([pops, bug.hp, w.enemies.length, w.kills]).toEqual([1, 20, 1, 1]);
+    expect(w.siege!.cash).toBeGreaterThan(cash);
+    expect(scoreOf(w)).toBe(20 + BASIN.kill);
+  });
+
+  it('is a trial of twenty waves that nobody can lose, and rewards the better maze', () => {
     expect(createSiege('maze', 5).nextWave).toBe(BASIN.firstSeconds * 20);
-    const good = playMaze(55, MIX, { relic: 'overdrive' }).w, none = playMaze(55, MIX, { rows: 0, relic: 'overdrive' }).w;
-    expect([good.cleared, good.lost]).toEqual([SIEGE.waves, false]);
-    expect(none.lost).toBe(true);
+    const good = playMaze(5, MIX, { rows: 0, think: true }).w, none = playMaze(5, MIX, { rows: 0 }).w, idle = createSiege('maze', 5);
+    for (const w of [good, none]) expect([w.cleared, w.lost, won(w)]).toEqual([BASIN.waves, false, true]);
+    expect(scoreOf(good)).toBeGreaterThan(scoreOf(none) * 2);
+    expect(scoreOf(good)).toBeGreaterThan(MEDALS[0].score);
+    // Without a single turret it still runs its course, and then stops.
+    while (idle.cleared < BASIN.waves && idle.tick < 1e5) step(idle);
+    for (let k = 0; k < 2000; k++) step(idle);
+    expect([idle.wave, idle.lost, scoreOf(idle), idle.enemies.length]).toEqual([BASIN.waves, false, 0, 0]);
   }, 20000);
 });
 

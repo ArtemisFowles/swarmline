@@ -24,12 +24,14 @@ const progress = loadProgress();
 function loadSave(s: Slot): World | null {
   try {
     const w = migrate(JSON.parse(localStorage.getItem(saveKey(s)) ?? 'null'));
+    // The basin used to be another game.
+    if (w?.siege?.maze && w.siege.dealt === undefined) return null;
     // Last week's map is over.
     return w && s === 'weekly' && w.seed !== weekSeed(Date.now()) ? null : w;
   } catch { return null; }
 }
-// Tower defense can be played on after it is won.
-const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode) && !w.siege);
+// Tower defense can be played on after it is won, except for the trial in the basin.
+const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode) && (!w.siege || !!w.siege.maze));
 function save() {
   try {
     localStorage.setItem(YAW_KEY, String(renderer.yaw));
@@ -239,9 +241,9 @@ $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
 $('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resumeSpeed); };
 $('end-same').onclick = () => {
   if (world.mission) menu.setHard(hardOf(world));
-  play(slot!, slot === 'open' ? createWorld(world.seed) : fresh(slot!));
+  play(slot!, slot === 'open' ? createWorld(world.seed) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!));
 };
-$('end-new').onclick = () => play('open', fresh('open'));
+$('end-new').onclick = () => (slot === 'maze' ? play('maze', fresh('maze')) : play('open', fresh('open')));
 $('end-menu').onclick = () => menu.open();
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });

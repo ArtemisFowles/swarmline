@@ -1,5 +1,6 @@
 import type { Hard } from './sim/data';
 import { MISSIONS, hardOf, missionOf, type MissionId } from './sim/missions';
+import { scoreOf } from './sim/siege';
 import type { ModeId, World } from './sim/world';
 
 // What is kept on this device besides the saved games: finished missions and best scores.
@@ -12,7 +13,7 @@ export interface Progress {
   /** `got`: which optional goals have ever been met. `time`: fastest finish, in ticks. */
   missions: Partial<Record<DoneKey, { got: boolean[]; time: number }>>;
   /** Waves beaten, or ticks for the games against the clock. Weekly scores belong to one week's map. */
-  best: Partial<Record<ModeId, { score: number; seed?: number }>>;
+  best: Partial<Record<ModeId, { score: number; seed?: number; /** Scores in the basin from before it was a trial counted waves. */ trial?: boolean }>>;
 }
 
 /** Whole weeks, starting on Mondays at midnight UTC, so that everyone changes map together. */
@@ -37,12 +38,12 @@ export function record(p: Progress, w: World): boolean {
     better = !old || w.finishedTick < old.time;
     p.missions[key] = { got, time: Math.min(old?.time ?? Infinity, w.finishedTick) };
   } else if (w.mode) {
-    const clock = onClock(w.mode), score = clock ? w.finishedTick : w.cleared, old = p.best[w.mode];
+    const clock = onClock(w.mode), score = clock ? w.finishedTick : w.siege?.maze ? scoreOf(w) : w.cleared, kept = p.best[w.mode], old = w.siege?.maze && !kept?.trial ? undefined : kept;
     // A weekly game finished after its week is over does not replace the new week's score.
     const same = w.mode !== 'weekly' || old?.seed === w.seed, later = w.mode === 'weekly' && !!old && old.seed! > w.seed;
     if (score === null || (!clock && !score) || later) return false;
     better = !old || !same || (clock ? score < old.score : score > old.score);
-    if (better) p.best[w.mode] = w.mode === 'weekly' ? { score, seed: w.seed } : { score };
+    if (better) p.best[w.mode] = w.mode === 'weekly' ? { score, seed: w.seed } : w.siege?.maze ? { score, trial: true } : { score };
   }
   keep(p);
   return better;

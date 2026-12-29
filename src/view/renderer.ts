@@ -82,7 +82,14 @@ const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; bank: number; hold: number; angle: number; ring0?: { x: number; y: number; r: number }; px: number; py: number; x: number; y: number; h: number }
 interface BuildingView { reach: number; type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; unlit?: boolean; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string; lit?: { power: number; pane: THREE.MeshStandardMaterial; shine: THREE.MeshBasicMaterial; body: THREE.MeshStandardMaterial } }
 /** `hp` is what its health bar shows: damage counts when the bullet lands. `hit` is when the last one did. */
-interface BugView { x: number; y: number; px: number; py: number; turn: number; hp: number; coming: number; hit: number }
+/** The size of a creature that bursts and comes back: it swells, then springs up again from nothing. Runs from 0 to 1. */
+function popped(t: number): number {
+  if (t >= 1 || t < 0) return 1;
+  if (t < 0.22) return 1 + t * 2.4;
+  const k = (t - 0.22) / 0.78 - 1;
+  return 0.1 + 0.9 * (1 + 2.7 * k * k * k + 1.7 * k * k);
+}
+interface BugView { /** When it last burst and came back. */ pop?: number; x: number; y: number; px: number; py: number; turn: number; hp: number; coming: number; hit: number }
 /** A bullet on its way. The rules decide the hit at the moment of firing, and this lets you see it get there. Times are game time. */
 interface Bullet { from: THREE.Vector3; to: THREE.Vector3; enemy: number; hp: number; born: number; lands: number; kind: 'light' | 'heavy' | 'venom'; good: boolean }
 /** Tiles a second. */
@@ -127,6 +134,8 @@ export class Renderer {
   private bullets: Bullet[] = [];
   private bulletMesh: THREE.InstancedMesh;
   /** Creatures that are already dead, but whose last bullet has not reached them yet. */
+  /** Creatures of the basin that burst and come straight back, once the bullet that did it lands. */
+  private pops: { id: number; type: EnemyType; x: number; y: number; at: number }[] = [];
   private dying = new Map<number, { type: EnemyType; x: number; y: number; at: number }>();
   /** Told when a bullet lands and when a creature is seen to die, for the sounds. */
   onHit = (_x: number, _y: number) => {};
@@ -279,6 +288,7 @@ export class Renderer {
     this.sparks = [];
     this.bullets = [];
     this.dying.clear();
+    this.pops = [];
     this.beams = [];
     this.rings = [];
     this.puffs = [];
@@ -677,7 +687,8 @@ export class Renderer {
         }
       }
       if (e.type === 'killed') {
-        if (landing !== null) this.dying.set(e.id, { type: e.enemy, x: e.x, y: e.y, at: landing });
+        if (e.back) this.pops.push({ id: e.id, type: e.enemy, x: e.x, y: e.y, at: landing ?? clock });
+        else if (landing !== null) this.dying.set(e.id, { type: e.enemy, x: e.x, y: e.y, at: landing });
         else this.burst(e.enemy, e.x, e.y);
       }
       if (e.type === 'destroyed' || e.type === 'belt-cut') {
@@ -726,6 +737,18 @@ export class Renderer {
     this.bulletMesh.count = n;
     this.bulletMesh.instanceMatrix.needsUpdate = true;
     if (this.bulletMesh.instanceColor) this.bulletMesh.instanceColor.needsUpdate = true;
+    let shown = 0;
+    this.pops = this.pops.filter((d) => {
+      if (clock < d.at) return true;
+      const v = this.bugViews.get(d.id);
+      if (v) { v.pop = this.now; v.hp = Infinity; }
+      // Enough is enough when a whole crowd bursts at once.
+      if (++shown > 12) return false;
+      const x = v?.x ?? d.x, y = v?.y ?? d.y;
+      this.burst(d.type, x, y);
+      this.rings.push({ x, y, reach: 0.7 + ENEMIES[d.type].size * 0.5, color: new THREE.Color(BLOOD[d.type]), born: this.now });
+      return false;
+    });
     for (const [id, d] of this.dying) if (clock >= d.at) { this.dying.delete(id); this.bugViews.delete(id); this.burst(d.type, d.x, d.y); }
   }
 
@@ -1111,8 +1134,8 @@ export class Renderer {
       // Ordinary crawlers turn orange. Others keep their own colours, so you can tell them apart.
       // A blink for every hit.
       const skin = e.chill ? COLD_BUG : e.target !== undefined && type === 'crawler' ? ANGRY_BUG : CALM_BUG;
-      mesh.setColorAt(n[type], this.now - v.hit < 0.06 ? tint.copy(skin).multiplyScalar(2.2) : skin);
-      mesh.setMatrixAt(n[type]++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), size.setScalar(big)));
+      mesh.setColorAt(n[type], this.now - v.hit < 0.06 || (v.pop !== undefined && this.now - v.pop < 0.09) ? tint.copy(skin).multiplyScalar(2.2) : skin);
+      mesh.setMatrixAt(n[type]++, m4.compose(at.set(v.x, hop, v.y), q.setFromAxisAngle(up, v.turn), size.setScalar(big * (v.pop === undefined || this.still.matches ? 1 : popped((this.now - v.pop) / 0.32)))));
       if (v.hp < full - 0.01 && bar < 2998) {
         // Small and thin on the small ones, so that a crowd stays readable.
         const len = Math.max(0.42, 0.5 * big), thin = def.hp >= 60 ? 1 : 0.62, share = Math.max(0.001, v.hp / full), shift = this.toGround((-len * (1 - share)) / 2, 0), top = 0.85 * big + 0.15;
@@ -1436,10 +1459,10 @@ export class Renderer {
 
   labels(w: World): Label[] {
     // Turrets never run dry here, so all they show is their rank.
-    if (w.siege) { const c = centre(w.buildings[0]); return [...w.buildings.flatMap((b) => {
+    if (w.siege) { const c = centre(w.buildings[0]), maze = !!w.siege.maze; return [...w.buildings.flatMap((b) => {
       const up = canRank(b), ranks = b.ups?.length ?? 0, m = centre(b), down = this.toGround(0, PAD * 0.5 + 0.1);
       return up || ranks ? [{ id: b.id, text: up ? 'Upgrade' : '★'.repeat(ranks), warn: up, health: 1, ...this.toScreen(m.x + down.x, m.y + down.y, this.rise(b)) }] : [];
-    }), { id: w.buildings[0].id, text: `${w.siege.lives} ${w.siege.lives === 1 ? 'life' : 'lives'} left`, warn: w.siege.lives <= 5, health: 1, ...this.toScreen(c.x, c.y + 2.2) }]; }
+    }), { id: w.buildings[0].id, text: maze ? 'Way out' : `${w.siege.lives} ${w.siege.lives === 1 ? 'life' : 'lives'} left`, warn: !maze && w.siege.lives <= 5, health: 1, ...this.toScreen(c.x, c.y + 2.2) }]; }
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
     const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
       id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,

@@ -229,3 +229,4 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 .small #panel #aims button{display:grid;place-items:center;width:40px;min-height:40px;padding:0;color:var(--sign);background:var(--raised)}
 .small #panel #aims button[aria-pressed=true]{background:var(--sign);color:#2a1730}
 @media(max-height:500px){.small #aims:not([hidden]){top:50px}.small #panel #aims button{min-height:36px}.small .group{max-height:46vh}.small #p-text:has(~#p-stats:not([hidden])){flex:0 1 auto}.small #p-stats:not([hidden]){flex:1 1 0;min-width:300px;order:0}.small #place-ok,.small #place-no{margin-left:auto}.small #place-ok:not([hidden])+#place-no{margin-left:0}}
+.trial .lives b{color:var(--hot)}.trial .cash b{color:#5fe08a}

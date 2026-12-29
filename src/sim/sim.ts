@@ -63,7 +63,7 @@ export type GameEvent =
   | { type: 'shot'; turret: number; x: number; y: number; enemy: number; hp: number; good: boolean; hits?: { x: number; y: number }[] }
   /** Something that spreads out from a point: a shell landing, or a poisoned creature blowing up. */
   | { type: 'blast'; x: number; y: number; reach: number; kind: 'shell' | 'toxic' | 'goo' }
-  | { type: 'killed'; id: number; enemy: EnemyType; x: number; y: number }
+  | { type: 'killed'; id: number; enemy: EnemyType; x: number; y: number; /** It came straight back, and what the kill paid. */ back?: boolean; pay?: number }
   | { type: 'attacked'; id: number }
   | { type: 'destroyed'; building: BuildingType; x: number; y: number }
   /** A spitter hitting something from afar. */

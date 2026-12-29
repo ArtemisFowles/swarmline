@@ -2,9 +2,9 @@ import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
-import { lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
+import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre } from '../sim/sim';
@@ -319,6 +319,7 @@ export class Hud {
     // Taking a button out and putting it back would also lose the click.
     const fill = (id: string, cards: HTMLElement[]) => { const at = $(id); if (at.children.length !== cards.length || cards.some((c, i) => at.children[i] !== c)) at.replaceChildren(...cards); };
     text('shop-cash', `${Math.floor(s.cash)} credits`);
+    $('shop-lives').hidden = !!s.maze;
     text('shop-lives', `${s.lives} ${s.lives === 1 ? 'life' : 'lives'}`);
     fill('goods', (Object.keys(GOODS) as GoodId[]).map((g) => {
       const have = s.goods[g], cost = goodPrice(w, g), full = have >= SHOP.most;
@@ -327,7 +328,7 @@ export class Hud {
     text('shop-heart', s.relic ? 'Swarm heart used' : s.hearts ? '1 swarm heart' : 'No swarm heart yet');
     $('shop-heart').classList.toggle('has', s.hearts > 0);
     text('relic-title', s.relic ? 'Bought with your swarm heart' : s.hearts ? 'You have a swarm heart: pick one' : 'You don’t have a swarm heart yet');
-    text('relic-text', s.relic ? '' : s.hearts ? 'It buys one of these, and there will not be another. This cannot be undone.' : w.wave < SIEGE.heartAfter ? `Kill the hive warden that comes with wave ${SIEGE.heartAfter} to win one. It buys one of these four, which differ from game to game.` : 'Kill the hive warden to win it. If it gets through, it comes back with the next wave.');
+    text('relic-text', s.relic ? '' : s.hearts ? 'It buys one of these, and there will not be another. This cannot be undone.' : w.wave < heartAfter(w) ? `Kill the hive warden that comes with wave ${heartAfter(w)} to win one. It buys one of these four, which differ from game to game.` : 'Kill the hive warden to win it. If it gets through, it comes back with the next wave.');
     fill('relics', offered(w).filter((r) => !s.relic || s.relic === r).map((r) =>
       card(`relic-${r}`, RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : s.hearts ? 'Take this one' : 'Costs one swarm heart', !!s.relic || !s.hearts, () => take(r))));
     const d = $<HTMLDialogElement>('shop');
@@ -382,7 +383,10 @@ export class Hud {
     }
     if (siege) {
       this.tab = 'defense';
-      text('s-lives', String(siege.lives));
+      const score = scoreOf(w);
+      text('s-lives', siege.maze ? (score < 1e6 ? points(score) : `${(score / 1e6).toFixed(2)}M`) : String(siege.lives));
+      text('s-lives-is', siege.maze ? 'points' : 'lives');
+      document.body.classList.toggle('trial', !!siege.maze);
       text('s-cash', String(Math.floor(siege.cash)));
       text('shop-n', siege.hearts ? 'Swarm heart ready' : '');
       $('shop-open').classList.toggle('main', siege.hearts > 0);
@@ -455,20 +459,20 @@ export class Hud {
     attr($('wave'), 'aria-expanded', !this.tight);
     // On a phone, messages appear under the goal, however tall it is.
     $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
-    const last = lastStand(w), busy = !last && locked(w), left = w.enemies.length + (w.siege?.queue.length ?? 0);
-    text('w-next', last ? (this.tight ? 'Last' : 'Last wave') : busy ? `Wave ${w.wave}` : `${this.tight ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-    text('w-mix', last ? `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.` : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
-    text('w-now', w.enemies.length ? `${w.enemies.length}${this.tight && small ? '' : ' attacking'}` : '');
+    const last = lastStand(w), done = !!w.siege?.maze && w.cleared >= wavesOf(w), busy = !last && locked(w), left = w.enemies.length + (w.siege?.queue.length ?? 0);
+    text('w-next', last ? (this.tight ? 'Last' : 'Last wave') : done ? 'Done' : busy ? `Wave ${w.wave}${w.siege?.maze && !(this.tight && small) ? ` of ${wavesOf(w)}` : ''}` : `${this.tight ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+    text('w-mix', done ? 'All waves are through.' : last ? (w.siege?.maze ? `The last wave. ${left} still running.` : `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.`) : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
+    text('w-now', w.enemies.length ? `${w.enemies.length}${this.tight && small ? '' : (w.siege?.maze ? ' running' : ' attacking')}` : '');
 
-    $('w-call').hidden = last || busy;
+    $('w-call').hidden = last || busy || done;
     text('w-call', w.siege && earlyPay(w) ? `Call it now: +${earlyPay(w)}` : 'Call it now');
 
     // Markers at the edge of the screen: where the next wave will come from.
-    const points = last ? [] : origins(w, w.wave + 1);
+    const from = last || done ? [] : origins(w, w.wave + 1);
     const marks = $('marks');
-    while (marks.children.length < points.length) marks.append(document.createElement('span'));
+    while (marks.children.length < from.length) marks.append(document.createElement('span'));
     [...marks.children].forEach((el, i) => {
-      const e = el as HTMLElement, p = points[i];
+      const e = el as HTMLElement, p = from[i];
       e.hidden = !p || w.lost;
       if (!p) return;
       // On a phone, keep clear of the boxes along the top.
@@ -501,6 +505,13 @@ export class Hud {
     $('g-show').hidden = !this.goalAt(w);
     if (!o) {
       const s = Math.floor((w.finishedTick ?? 0) / TICKS_PER_SECOND);
+      if (w.siege?.maze) {
+        text('g-title', 'Every medal won');
+        text('g-count', points(scoreOf(w)));
+        text('g-hint', 'How far can you push it?');
+        $('g-bar').style.width = '100%';
+        return;
+      }
       text('g-title', 'All goals complete');
       text('g-count', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
       text('g-hint', 'The waves keep coming and growing. Start another game from the menu when you like.');
@@ -510,7 +521,7 @@ export class Hud {
     const p = Math.min(o.goal, o.progress(w));
     text('g-title', o.title);
     const time = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-    text('g-count', o.show === 'time' ? `${time(p)} of ${time(o.goal)}` : o.show === 'percent' ? `${p}%` : `${p}/${o.goal}`);
+    text('g-count', o.show === 'time' ? `${time(p)} of ${time(o.goal)}` : o.show === 'points' ? `${points(p)} of ${points(o.goal)}` : o.show === 'percent' ? `${p}%` : `${p}/${o.goal}`);
     text('g-hint', (this.input.touch && o.touchHint) || o.hint);
     $('g-bar').style.width = `${(p / o.goal) * 100}%`;
   }
@@ -573,7 +584,7 @@ export class Hud {
       text('p-text', small ? `${n} ${n === 1 ? 'kill' : 'kills'}, ${canRank(b) ? 'pick an upgrade' : next ? `upgrade at ${next}` : 'fully upgraded'}` : `${n} ${n === 1 ? 'kill' : 'kills'}, assists included. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${TOWERS[b.type]!.text}` : `Fully upgraded. ${TOWERS[b.type]!.text}`}`);
     } else if (b && w.siege) {
       text('p-title', BUILDINGS[b.type].name);
-      text('p-text', wareOf(b.type)?.text ?? `Keep them away from it. ${w.siege.lives} lives left.`);
+      text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? `${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : 'Blocked here. Find clear ground.');

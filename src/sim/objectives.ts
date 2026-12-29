@@ -1,7 +1,7 @@
-import { SIEGE, WAVES } from './data';
+import { BASIN, MEDALS, SIEGE, WAVES } from './data';
 import { UPGRADES } from './research';
 import { missionOf } from './missions';
-import type { SiegeId } from './siege';
+import { scoreOf, wavesOf, type SiegeId } from './siege';
 import type { World } from './world';
 
 export interface Objective {
@@ -9,7 +9,7 @@ export interface Objective {
   hint: string;
   touchHint?: string;
   /** How to write the count: plain numbers if missing. */
-  show?: 'time' | 'percent';
+  show?: 'time' | 'percent' | 'points';
   goal: number;
   progress: (w: World) => number;
 }
@@ -54,7 +54,8 @@ const HOLD: Objective[] = [
   { title: `Beat ${SIEGE.waves} waves`, goal: SIEGE.waves, progress: (w) => w.cleared, hint: 'Buy turrets below and put them on the raised ground. Every kill pays. Whatever reaches the Core costs lives.' },
   ...Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${SIEGE.waves + (k + 1) * 5}`, goal: SIEGE.waves + (k + 1) * 5, progress: (w: World) => w.cleared, hint: 'You have won. See how much longer you can hold.' })),
 ];
-const BASIN_HOLD: Objective[] = HOLD.map((g, k) => (k ? g : { ...g, hint: 'Walls are cheap. Make the way to the Core long and winding, and put turrets where it passes them twice. Lead them into a portal to send them back. Glowing squares make a turret better.' }));
+const BASIN_HOLD: Objective[] = MEDALS.map((m) => ({ title: `${m.name} medal`, goal: m.score, show: 'points', progress: scoreOf,
+  hint: `Damage and kills over ${BASIN.waves} waves are your score. Nothing stays dead, so make the way long and winding, and put turrets where it passes them twice. Lead them into a portal to send them back.` }));
 const MODE_GOALS: Record<Exclude<NonNullable<World['mode']>, SiegeId>, Objective[]> = {
   // A new milestone every five waves, for as long as you last.
   endless: Array.from({ length: 40 }, (_, k) => ({ title: `Beat wave ${(k + 1) * 5}`, goal: (k + 1) * 5, progress: (w) => w.cleared, hint: 'Your score is the number of waves you beat before the Core falls.' })),
@@ -65,7 +66,7 @@ const MODE_GOALS: Record<Exclude<NonNullable<World['mode']>, SiegeId>, Objective
 export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.siege ? (w.siege.maze ? BASIN_HOLD : HOLD) : w.mode ? MODE_GOALS[w.mode as keyof typeof MODE_GOALS] : OBJECTIVES);
 /** Whether the game has just been won. Endless games never are. */
 export function won(w: World): boolean {
-  if (w.siege) return w.cleared >= SIEGE.waves;
+  if (w.siege) return w.cleared >= wavesOf(w);
   if (w.mission || w.mode === 'order') return w.objective >= goalsOf(w).length;
   return w.mode !== 'endless' && w.mode !== 'weekly' && w.cleared >= WAVES.goal;
 }

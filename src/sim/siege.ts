@@ -148,11 +148,19 @@ export const laneLength = (w: World, lane: number) => (groundOf(siegeMap(w)!, w.
 /** Whether a tile is high ground, where turrets can stand. */
 export const isHigh = (w: World, tile: number) => { const m = siegeMap(w); return !!m && !!groundOf(m, w.size).high[tile]; };
 
+/** How many waves there are to beat, and the one that brings the warden. */
+export const wavesOf = (w: World) => (w.siege?.maze ? BASIN.waves : SIEGE.waves);
+export const heartAfter = (w: World) => (w.siege?.maze ? BASIN.heartAfter : SIEGE.heartAfter);
+/** The score of a game in the basin, which has no lives to lose. */
+export const scoreOf = (w: World) => Math.round((w.siege?.dealt ?? 0) + w.kills * BASIN.kill);
+/** In tiles a second. */
+export const speedOf = (w: World, type: EnemyType) => (w.siege?.maze ? BASIN.speed(ENEMIES[type].speed) : ENEMIES[type].speed);
+
 /** The share of its usual speed that a creature has. */
 const paceOf = (e: Enemy) => (e.chill ? 1 - (e.by?.chill?.power || 1 - EFFECTS.chill.pace) : 1);
 /** The order in which a turret picks its target: the lowest goes first. Among equals, whichever is closest to getting through. */
 export function choice(w: World, b: Building, e: Enemy): number {
-  const left = toGo(w, e), speed = ENEMIES[e.type ?? 'crawler'].speed * paceOf(e);
+  const left = toGo(w, e), speed = speedOf(w, e.type ?? 'crawler') * paceOf(e);
   switch (b.aim) {
     case 'last': return -left;
     case 'strong': return -e.hp * 1e4 + left;
@@ -174,7 +182,7 @@ function stand(w: World, e: Enemy) {
 export const toGo = (w: World, e: Enemy) => w.siege!.maze ? leftToGo(w, e) : laneLength(w, e.lane ?? 0) - (e.gone ?? 0);
 
 function join(w: World, e: Enemy, lane: number, gone: number, side: number, tough: number) {
-  e.max = e.hp = Math.round(ENEMIES[e.type ?? 'crawler'].hp * tough * (w.siege!.relic === 'march' ? RELIC.tough : 1));
+  e.max = e.hp = Math.round(ENEMIES[e.type ?? 'crawler'].hp * tough * (w.siege!.maze ? BASIN.tough : 1) * (w.siege!.relic === 'march' ? RELIC.tough : 1));
   e.lane = lane;
   if (w.siege!.maze) { e.side = side; return; }
   e.gone = Math.max(0, gone);
@@ -191,9 +199,9 @@ export function follow(w: World, young: Enemy, parent: Enemy, k: number) {
 /** The first four, for games from before there were more to draw from. */
 const FIRST: RelicId[] = ['longshot', 'overdrive', 'siege', 'toxic'];
 export const offered = (w: World): RelicId[] => w.siege!.offer ?? FIRST;
-function offerOf(luck: number): RelicId[] {
+function offerOf(luck: number, without?: RelicId): RelicId[] {
   if (!luck) return FIRST;
-  const pool = Object.keys(RELICS) as RelicId[], rand = rng(luck);
+  const pool = (Object.keys(RELICS) as RelicId[]).filter((r) => r !== without), rand = rng(luck);
   return Array.from({ length: OFFER }, () => pool.splice(Math.floor(rand() * pool.length), 1)[0]);
 }
 /** `luck`: which of the big changes this game offers. */
@@ -222,7 +230,7 @@ export function createSiege(id: SiegeId, luck = 0): World {
 function createBasin(seed: number): World {
   const maze = createMaze(rng(seed)), c = middleOf(maze.end), w = bareWorld(seed, c.x - 1.5, c.y - 1.5);
   w.mode = 'maze';
-  w.siege = { cash: BASIN.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: PADS, offer: offerOf(seed), maze };
+  w.siege = { cash: BASIN.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: PADS, offer: offerOf(seed, 'stand'), maze, dealt: 0 };
   w.nextWave = BASIN.firstSeconds * TICKS_PER_SECOND;
   w.buildings[0].ore.blue = 0;
   for (const r of maze.rocks) { const m = middleOf(r); for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) w.rocks[Math.floor(m.y + y) * w.size + Math.floor(m.x + x)] = 1; }
@@ -247,7 +255,7 @@ export function siegeMix(w: World, wave: number): { type: EnemyType; count: numb
   });
   // The warden brings the heart. If it gets through, it comes again with the next wave until it is killed.
   const s = w.siege!, about = w.enemies.some((e) => e.type === 'warden') || s.queue.some((q) => q.type === 'warden');
-  if (wave >= SIEGE.heartAfter && !s.given && !about) mix.push({ type: 'warden', count: 1 });
+  if (wave >= heartAfter(w) && !s.given && !about) mix.push({ type: 'warden', count: 1 });
   return [{ type: 'crawler', count: Math.max(3, Math.round(left)) }, ...mix];
 }
 /** The lanes a wave comes down. They take turns until all are in use. */
@@ -309,7 +317,7 @@ function clearPads(w: World, ev: GameEvent[]) {
 export const sellPrice = (type: BuildingType) => Math.floor((wareOf(type)?.cost ?? 0) * SIEGE.refund);
 export const goodPrice = (w: World, g: GoodId) => Math.round((GOODS[g].cost * SHOP.dearer ** w.siege!.goods[g] * (w.siege!.relic === 'bonds' ? RELIC.dear : 1)) / 10) * 10;
 /** The last wave is out and has to be dealt with first. Whoever plays on after that gets the next one on the usual timer. */
-export const lastStand = (w: World) => !!w.siege && w.wave === SIEGE.waves && w.cleared < SIEGE.waves;
+export const lastStand = (w: World) => !!w.siege && w.wave === wavesOf(w) && w.cleared < wavesOf(w);
 /** What calling the next wave now would pay. */
 export const earlyPay = (w: World) => Math.floor(Math.max(0, Math.min(w.nextWave - w.tick, w.siege!.maze ? SIEGE.everySeconds * TICKS_PER_SECOND : Infinity)) / TICKS_PER_SECOND) * SIEGE.early;
 
@@ -359,7 +367,7 @@ export function siegeCommand(w: World, c: Command): GameEvent[] {
   }
   if (c.type === 'demolish') sell([c.id]);
   if (c.type === 'remove-area') sell(w.buildings.filter((b) => { const m = centre(b), r = PAD / 2; return m.x - r < c.x1 + 1 && m.x + r > c.x0 && m.y - r < c.y1 + 1 && m.y + r > c.y0; }).map((b) => b.id));
-  if (c.type === 'call-wave' && !lastStand(w) && !locked(w)) { s.cash += earlyPay(w); w.nextWave = w.tick; }
+  if (c.type === 'call-wave' && !lastStand(w) && !(s.maze && w.cleared >= wavesOf(w)) && !locked(w)) { s.cash += earlyPay(w); w.nextWave = w.tick; }
   return ev;
 }
 
@@ -386,14 +394,15 @@ export function credit(w: World, e: Enemy, ev: GameEvent[]) {
 }
 
 /** What a kill pays. Young ones pay little, so that broods and splitters are no gold mine. */
-export const bounty = (w: World, type: EnemyType) => Math.max(1, ENEMIES[type].worth * SIEGE.kill * (1 + SHOP.step * w.siege!.goods.bounty) * (w.siege!.relic === 'bonds' ? RELIC.pay : 1));
+export const bounty = (w: World, type: EnemyType) => Math.max(w.siege!.maze ? 0 : 1, ENEMIES[type].worth * (w.siege!.maze ? BASIN.pays : SIEGE.kill) * (1 + SHOP.step * w.siege!.goods.bounty) * (w.siege!.relic === 'bonds' ? RELIC.pay : 1));
 
 export function stepSiege(w: World, ev: GameEvent[]) {
   const s = w.siege!;
   if (s.pads !== PADS) clearPads(w, ev);
   // Games from before the warden may have had their heart already.
   if (s.hearts || s.relic) s.given = true;
-  if (lastStand(w)) w.nextWave = w.tick + SIEGE.everySeconds * TICKS_PER_SECOND;
+  // The trial in the basin ends with its last wave.
+  if (lastStand(w) || (s.maze && w.cleared >= wavesOf(w))) w.nextWave = w.tick + SIEGE.everySeconds * TICKS_PER_SECOND;
   // In the basin each wave has to be gone before the time to the next one starts to run.
   else if (locked(w)) w.nextWave = w.tick + BASIN.pause * TICKS_PER_SECOND;
   else if (w.tick >= w.nextWave) launch(w, ev);
@@ -415,11 +424,11 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   for (const e of [...w.enemies]) {
     const def = ENEMIES[e.type ?? 'crawler'], pace = paceOf(e);
     const tight = squeeze(siegeMap(w)!, e.x, e.y) < 0.99 ? CHOKE.pace : 1;
-    const far = (def.speed * pace * tight * (w.siege!.relic === 'march' ? RELIC.march : 1)) / TICKS_PER_SECOND;
+    const far = (speedOf(w, e.type ?? 'crawler') * pace * tight * (w.siege!.relic === 'march' ? RELIC.march : 1)) / TICKS_PER_SECOND;
     let there = false;
     if (s.maze) there = walk(w, e, far, ev);
     else e.gone! += far;
-    if (e.type === 'brood' && (e.count ?? 0) < ENEMY.brood.young && (e.timer += pace) >= ENEMY.brood.everySeconds * TICKS_PER_SECOND) {
+    if (e.type === 'brood' && !s.maze && (e.count ?? 0) < ENEMY.brood.young && (e.timer += pace) >= ENEMY.brood.everySeconds * TICKS_PER_SECOND) {
       e.timer = 0;
       e.count = (e.count ?? 0) + 1;
       follow(w, makeEnemy(w, 'hatchling', e.x, e.y), e, e.count);
@@ -428,6 +437,8 @@ export function stepSiege(w: World, ev: GameEvent[]) {
     if (!there) continue;
     const cost = Math.max(1, Math.round(def.worth));
     e.hp = 0;
+    // In the basin they were always going to get here. What counts is what it took out of them.
+    if (s.maze) continue;
     s.lives = Math.max(0, s.lives - cost);
     ev.push({ type: 'leak', lives: s.lives, ...centre(w.buildings[0]) });
     if (!s.lives) { w.lost = true; ev.push({ type: 'lost' }); return; }
@@ -435,7 +446,7 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   w.enemies = w.enemies.filter((e) => e.hp > 0);
   // A wave is beaten once none of it is left, on the lane or still to come.
   const oldest = Math.min(w.wave + 1, ...w.enemies.map((e) => e.wave ?? Infinity), ...s.queue.map((q) => q.wave));
-  while (w.cleared < oldest - 1) s.cash += SIEGE.beaten(++w.cleared);
+  while (w.cleared < oldest - 1) s.cash += (s.maze ? BASIN.wage : SIEGE.beaten)(++w.cleared);
 }
 
 // ---- What a turret does, in numbers ----
@@ -490,9 +501,10 @@ export function foeFacts(w: World, e: Enemy): Fact[] {
   if (d.armour) add('Armour', `takes ${d.armour} off every hit. Fire and poison ignore it`);
   if (type === 'warden') add('Carries', 'the swarm heart');
   if (w.siege && !foe && !d.hide) add('Weak to', 'nothing special');
-  add('Speed', `${plural(d.speed, 'tile')} a second`);
+  if (e.pops) add('Killed', plural(e.pops, 'time'));
+  add('Speed', `${plural(speedOf(w, type), 'tile')} a second`);
   const has = [e.chill && 'slowed', e.burn && 'burning', e.poison && 'poisoned', e.mark && 'marked'].filter(Boolean).join(', ');
   if (has) add('Now', has);
-  if (w.siege) { add('Costs you', plural(Math.max(1, Math.round(d.worth)), 'life').replace('lifes', 'lives')); add('Pays', plural(Math.round(bounty(w, type)), 'credit')); }
+  if (w.siege) { if (!w.siege.maze) add('Costs you', plural(Math.max(1, Math.round(d.worth)), 'life').replace('lifes', 'lives')); add('Pays', plural(w.siege.maze ? bounty(w, type) : Math.round(bounty(w, type)), 'credit')); }
   return facts;
 }

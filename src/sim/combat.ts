@@ -253,11 +253,13 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
   const more = skin * (e.mark ? EFFECTS.mark.damage + (e.by?.mark?.power ?? 0) : 1) * suits * boon(w, e), dealt = Math.min(e.hp, damage * more);
   if (w.siege && by?.id !== undefined && dealt > 0 && !e.hit?.includes(by.id)) (e.hit ??= []).push(by.id);
   e.hp = e.hp - dealt < 1e-6 ? 0 : e.hp - dealt;
+  const trial = !!w.siege?.maze;
+  if (trial) w.siege!.dealt = (w.siege!.dealt ?? 0) + dealt;
   if (e.hp > 0) return full;
   w.kills++;
   if (w.siege) { w.siege.cash += bounty(w, type); credit(w, e, ev); if (type === 'warden') winHeart(w, ev); }
-  ev.push({ type: 'killed', id: e.id, enemy: type, x: e.x, y: e.y });
-  if (type === 'splitter') {
+  ev.push({ type: 'killed', id: e.id, enemy: type, x: e.x, y: e.y, ...(trial ? { back: true, pay: bounty(w, type) } : {}) });
+  if (type === 'splitter' && !trial) {
     for (let k = 0; k < ENEMY.splitsInto; k++) {
       if (w.siege) { follow(w, makeEnemy(w, 'splitling', e.x, e.y), e, k); continue; }
       // Only onto open ground, so none is pushed inside a rock or through a wall.
@@ -269,11 +271,17 @@ function harm(w: World, e: Enemy, full: number, ev: GameEvent[], through = false
       if (e.raid) small.raid = e.raid;
     }
   }
-  if (type === 'bloater') {
+  if (type === 'bloater' && !trial) {
     w.goo.push({ x: e.x, y: e.y, left: secs(ENEMY.goo.seconds) });
     ev.push({ type: 'blast', x: e.x, y: e.y, reach: ENEMY.goo.reach, kind: 'goo' });
   }
   if (e.poison) for (const o of around(w, e, EFFECTS.venom.jump)) { o.poison = Math.max(o.poison ?? 0, e.poison); if (e.by?.poison) (o.by ??= {}).poison ??= e.by.poison; }
+  if (trial) {
+    // Back at full health on the same spot, rid of whatever was eating at it. Cold and marks stay.
+    e.hp = e.max ?? ENEMIES[type].hp;
+    e.pops = (e.pops ?? 0) + 1;
+    delete e.hit; delete e.burn; delete e.poison;
+  }
   return stopped + dealt / more;
 }
 const around = (w: World, p: { x: number; y: number }, reach: number) => w.enemies.filter((e) => open(e) && Math.hypot(e.x - p.x, e.y - p.y) <= reach);

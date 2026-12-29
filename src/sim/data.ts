@@ -352,8 +352,24 @@ export const SPOTS: Record<SpotKind, { name: string; gain: number; short: string
 /** The colour of each pair of portals. */
 export const PORTALS = ['#4a86ff', '#ff8c1a', '#ff4fd8'];
 export const SPOT_KINDS = Object.keys(SPOTS) as SpotKind[];
-/** How waves differ in the basin: more time to build before the first, a pause to build once each is dead, and how much tougher creatures get. */
-export const BASIN = { cash: 220, firstSeconds: 90, pause: 25, growth: 1.18 };
+/** The basin is a trial: a set number of waves runs through the maze at speed, and none of them can be stopped. Whatever is killed
+ * comes straight back to life where it stood and runs on, so what counts is how long the turrets get to shoot. */
+export const BASIN = {
+  cash: 220, waves: 20, heartAfter: 10, firstSeconds: 90, pause: 25, growth: 1.12,
+  /** How much tougher everything is than in the lanes, what a kill worth one crawler pays, and what comes in with every wave however few it kills. */
+  tough: 1.2, pays: 0.45, wage: (wave: number) => 40 + 8 * wave,
+  /** In tiles a second: everything is quick here, and the usually quick ones a little quicker. */
+  speed: (usual: number) => 4.5 + 0.9 * usual,
+  /** Points for a kill, on top of one for each point of damage. */
+  kill: 50,
+};
+/** What a score in the basin is worth. */
+export const medalFor = (score: number): string | undefined => MEDALS.filter((m) => score >= m.score).pop()?.name;
+/** Points, short enough for a phone. */
+export const points = (n: number) => (n < 1e6 ? n.toLocaleString('en') : `${(n / 1e6).toFixed(2)} million`);
+export const MEDALS = [
+  { name: 'Bronze', score: 150e3 }, { name: 'Silver', score: 350e3 }, { name: 'Gold', score: 800e3 }, { name: 'Platinum', score: 2e6 }, { name: 'Diamond', score: 5e6 },
+];
 /** Tower defense: which of the creatures in range a turret goes for. The first is the default. */
 export type Aim = 'first' | 'last' | 'strong' | 'weak' | 'fast' | 'slow';
 export const AIMS: Record<Aim, string> = { first: 'Most progressed', last: 'Least progressed', strong: 'Highest health', weak: 'Lowest health', fast: 'Fastest', slow: 'Slowest' };
