@@ -54,7 +54,7 @@ export const OBJECTIVES: Objective[] = [
 /** Where there is verdanite, the open game goes on until the Gate opens. */
 const LONG: Objective[] = [
   { title: 'Destroy a nest', goal: 1, progress: (w) => (w.nests ? w.nests - w.enemies.filter((e) => e.type === 'nest').length : 1),
-    hint: `A siege cannon does it from far away. Research it, make warheads in a fabricator, and build it within ${BUILDINGS.cannon.turret!.range} tiles. Every nest gone makes waves ${NEST.share * 100}% smaller.` },
+    hint: `A siege cannon does it from far away. Research it, make warheads in a fabricator, and build it within ${BUILDINGS.cannon.turret!.range} tiles. Every nest gone makes waves ${NEST.share * 100}% smaller and frees the verdanite beside it. The Gate takes more than two nests can give.` },
   { title: 'Research the Gate', goal: 1, progress: (w) => +w.research.includes('gate'),
     hint: 'It is at the far right of the research tree, behind the drone network, fortress shields and Mark 3 machines.' },
   { title: 'Build the Gate', goal: 1, progress: (w) => built(w, 'gate'),

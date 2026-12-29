@@ -389,6 +389,12 @@ export function migrate(saved: any): World | null {
   return saved?.version === WORLD_VERSION ? saved : null;
 }
 
+/** Verdanite beside a nest is out of reach of drones and rigs for as long as the nest is alive. */
+export function guarded(w: World, tile: number): boolean {
+  if (!w.nests || w.red[tile] !== 2) return false;
+  const x = (tile % w.size) + 0.5, y = Math.floor(tile / w.size) + 0.5;
+  return w.enemies.some((e) => e.type === 'nest' && e.hp > 0 && Math.hypot(e.x - x, e.y - y) <= NEST.wakes);
+}
 export function centre(b: { type: BuildingType; x: number; y: number }): { x: number; y: number } {
   const d = BUILDINGS[b.type];
   return { x: b.x + d.w / 2, y: b.y + d.h / 2 };

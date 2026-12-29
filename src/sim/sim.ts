@@ -11,7 +11,7 @@ import { fillsPad } from './maze';
 import { PAD, canBuildTower, covers, siegeCommand, stepSiege } from './siege';
 import { missionOf, reserved, type Line } from './missions';
 import { landed, partDone, stepMission } from './story';
-import { centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Item, type World } from './world';
+import { guarded, centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Item, type World } from './world';
 
 // Rules only. Nothing in this folder may import from the view or touch the DOM.
 // The player changes the world through command(); time changes it through step().
@@ -220,10 +220,11 @@ export function canPlace(w: World, type: BuildingType, x: number, y: number): bo
   return type !== 'rig' || !!underRig(w, x, y);
 }
 
+const GUARDED = 'A nest guards this verdanite. Destroy the nest first';
 /** The tiles that a rig at this place can dig. */
 function rigTiles(w: World, x: number, y: number): number[] {
   const { w: wide, h: high } = BUILDINGS.rig, out: number[] = [];
-  for (let ty = Math.max(0, y - RIG.reach); ty < Math.min(w.size, y + high + RIG.reach); ty++) for (let tx = Math.max(0, x - RIG.reach); tx < Math.min(w.size, x + wide + RIG.reach); tx++) if (w.ore[ty * w.size + tx] > 0) out.push(ty * w.size + tx);
+  for (let ty = Math.max(0, y - RIG.reach); ty < Math.min(w.size, y + high + RIG.reach); ty++) for (let tx = Math.max(0, x - RIG.reach); tx < Math.min(w.size, x + wide + RIG.reach); tx++) if (w.ore[ty * w.size + tx] > 0 && !guarded(w, ty * w.size + tx)) out.push(ty * w.size + tx);
   return out;
 }
 /** The ore there is most of around a rig, if there is any. */
@@ -279,7 +280,7 @@ function findOre(w: World, tile: number, radius: number, me: Drone): number {
   for (let y = Math.max(0, cy - radius); y <= Math.min(w.size - 1, cy + radius); y++) {
     for (let x = Math.max(0, cx - radius); x <= Math.min(w.size - 1, cx + radius); x++) {
       const i = y * w.size + x;
-      if (w.ore[i] <= 0 || w.red[i] !== w.red[tile] || taken.has(i)) continue;
+      if (w.ore[i] <= 0 || w.red[i] !== w.red[tile] || taken.has(i) || guarded(w, i)) continue;
       const dist = Math.hypot(x - cx, y - cy);
       if (dist < bestD) { bestD = dist; best = i; }
     }
@@ -318,6 +319,7 @@ export function command(w: World, c: Command): GameEvent[] {
         ds.forEach((d) => assignBuild(d, b.id));
         break;
       }
+      if (c.target.kind === 'ore' && guarded(w, c.target.tile)) { notice(GUARDED); break; }
       for (const d of ds) {
         d.job = d.prev = null;
         d.unloading = d.gathering = false;
@@ -358,7 +360,7 @@ export function command(w: World, c: Command): GameEvent[] {
     }
     case 'place': {
       if (!unlocked(w, c.building)) break;
-      if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : 'Can’t build there'); break; }
+      if (!canPlace(w, c.building, c.x, c.y)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : 'Can’t build there'); break; }
       const site = newSite(w, c.building, c.x, c.y);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
       else if (c.building === 'rig') site.holds = underRig(w, c.x, c.y)!.res;
@@ -595,7 +597,7 @@ function waitHere(w: World, d: Drone) {
 
 /** Digs one ore at a time. False when there is nothing left nearby. */
 function dig(w: World, d: Drone, job: { tile: number }): boolean {
-  if (w.ore[job.tile] <= 0) {
+  if (w.ore[job.tile] <= 0 || guarded(w, job.tile)) {
     const next = findOre(w, job.tile, MINE_SEARCH_RADIUS, d);
     if (next < 0) return false;
     job.tile = next;

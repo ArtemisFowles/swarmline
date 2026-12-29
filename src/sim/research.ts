@@ -60,27 +60,27 @@ export const UPGRADES: Upgrade[] = [
   { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', after: ['rapid', 'mortar'], cost: { ammo: 40, sprocket: 30 }, gives: { range: 2 }, row: 4.95 },
   { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', after: ['mortar', 'flame'], cost: { sprocket: 10, chem: 40 }, unlocks: 'venom', row: 6.5 },
   // Several assemblers side by side, and verdanite.
-  { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster', after: ['kits', 'rig'], cost: { sprocket: 40, cell: 20 }, gives: { flying: 1.5 }, row: 0 },
+  { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster', after: ['kits', 'rig'], cost: { sprocket: 40, cell: 40 }, gives: { flying: 1.5 }, row: 0 },
   { id: 'alloy', name: 'Alloy', text: 'Assemblers can make alloy, from verdanite and plates', after: ['rig'], cost: { green: 30, sprocket: 40 }, teaches: ['alloy'], row: 1 },
-  { id: 'mend', name: 'Living shields', text: 'Pylons mend by themselves even while under attack', after: ['kits', 'arc'], cost: { coil: 40, cell: 20 }, gives: { mend: 6 }, row: 2 },
-  { id: 'belts2', name: 'Express belts', text: 'Belts carry 100% more', after: ['rig', 'arc'], cost: { sprocket: 50, coil: 40 }, gives: { belt: 2 }, row: 3 },
-  { id: 'circuit', name: 'Circuits', text: 'Assemblers can make circuits, from coils and plates', after: ['arc'], cost: { coil: 50, cell: 20 }, teaches: ['circuit'], row: 4 },
+  { id: 'mend', name: 'Living shields', text: 'Pylons mend by themselves even while under attack', after: ['kits', 'arc'], cost: { coil: 60, cell: 40 }, gives: { mend: 6 }, row: 2 },
+  { id: 'belts2', name: 'Express belts', text: 'Belts carry 100% more', after: ['rig', 'arc'], cost: { sprocket: 50, coil: 80 }, gives: { belt: 2 }, row: 3 },
+  { id: 'circuit', name: 'Circuits', text: 'Assemblers can make circuits, from coils and plates', after: ['arc'], cost: { coil: 100, cell: 40 }, teaches: ['circuit'], row: 4 },
   { id: 'drums', name: 'Drum magazines', text: 'Turrets hold 100% more shots', after: ['range'], cost: { ammo: 80, shell: 30 }, gives: { shots: 2 }, row: 5.9 },
   { id: 'blast', name: 'Bigger blasts', text: 'Mortar shells hit a 40% wider area', after: ['range', 'venom'], cost: { shell: 40, chem: 40 }, gives: { blast: 1.4 }, row: 6.9 },
   // Alloy and circuits.
-  { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { alloy: 60, circuit: 60 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
-  { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 40, alloy: 40 }, gives: { damage: 1.6 }, row: 4 },
-  { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 40, circuit: 40 }, unlocks: 'laser', row: 5 },
-  { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', after: ['circuit', 'drums'], cost: { cell: 40, circuit: 30 }, unlocks: 'beacon', row: 6 },
-  { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', after: ['blast'], cost: { shell: 60, chem: 80 }, gives: { toxic: 1.5 }, row: 7 },
+  { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { alloy: 40, circuit: 100 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
+  { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 40, alloy: 25 }, gives: { damage: 1.6 }, row: 4 },
+  { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 60, circuit: 80 }, unlocks: 'laser', row: 5 },
+  { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', after: ['circuit', 'drums'], cost: { cell: 60, circuit: 60 }, unlocks: 'beacon', row: 6 },
+  { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', after: ['blast'], cost: { shell: 60, chem: 160 }, gives: { toxic: 1.5 }, row: 7 },
   // Frames and processors.
   { id: 'network', name: 'Drone network', text: 'You can have 6 more drones', after: ['engines', 'fabricator'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
   { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'fabricator'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
   { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['fabricator', 'laser'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
   { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['fabricator', 'damage2', 'laser'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
-  { id: 'cannon', name: 'Siege cannon', text: 'New turret: destroys nests from very far away, with warheads', after: ['fabricator', 'damage2'], cost: { frame: 30, processor: 20 }, unlocks: 'cannon', teaches: ['warhead'], where: 'nests', row: 5.4 },
+  { id: 'cannon', name: 'Siege cannon', text: 'New turret: destroys nests from very far away, with warheads', after: ['fabricator', 'damage2'], cost: { frame: 20, processor: 30 }, unlocks: 'cannon', teaches: ['warhead'], where: 'nests', row: 5.4 },
   // The end of the open game.
-  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['network', 'fortress', 'plasma'], cost: { alloy: 60, frame: 60, processor: 60 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 1.7 },
+  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['network', 'fortress', 'plasma'], cost: { alloy: 100, frame: 80, processor: 80 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 1.7 },
 ];
 const BY_ID = new Map(UPGRADES.map((u) => [u.id, u]));
 export const upgrade = (id: string) => BY_ID.get(id);

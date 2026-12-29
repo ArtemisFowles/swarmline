@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, ENEMIES, LAND, MARKS, NEST, TICKS_PER_SECOND, WIDE_MAP, amounts, type BuildingType } from '../src/sim/data';
+import { BUILDINGS, ENEMIES, LAND, MARKS, NEST, TICKS_PER_SECOND, WIDE_MAP, GATE, RECIPES, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
 import { attackers, nestsOf, origins, waveMix } from '../src/sim/combat';
 import { beltAt } from '../src/sim/belts';
-import { craftTicks, digTicks, nextMark, reach } from '../src/sim/research';
+import { craftTicks, digTicks, nextMark, pathTo, reach, upgrade } from '../src/sim/research';
 import { canPlace, command, getCore, step, totalOre } from '../src/sim/sim';
 import { planShield } from '../src/sim/shields';
-import { createWide, createWorld, migrate, type Building, type World } from '../src/sim/world';
+import { createWide, createWorld, guarded, migrate, type Building, type World } from '../src/sim/world';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 11, 42, 77, 1234];
 function put(w: World, type: BuildingType, x: number, y: number, more: Partial<Building> = {}): Building {
@@ -237,5 +237,49 @@ describe('wide maps', () => {
     const from = performance.now();
     run(w, 30);
     expect((performance.now() - from) / 30).toBeLessThan(400);
+  });
+});
+
+describe('verdanite and nests', () => {
+  const raw = (r: Res): number => r === 'green' ? 1 : RECIPES[r as keyof typeof RECIPES] ? RECIPES[r as keyof typeof RECIPES]!.needs.reduce((n, [k, c]) => n + (raw(k) * c) / RECIPES[r as keyof typeof RECIPES]!.toCount, 0) : 0;
+  const green = (c: Partial<Amounts>) => Object.entries(c).reduce((n, [r, k]) => n + raw(r as Res) * k!, 0);
+  const tech = (ids: string[]) => ids.reduce((n, id) => n + green(upgrade(id)!.cost), 0);
+  const patches = (seed: number) => {
+    const w = createWide(seed), nests = nestsOf(w).map(() => 0);
+    let open = 0;
+    w.ore.forEach((o, i) => {
+      if (!o || w.red[i] !== 2) return;
+      if (!guarded(w, i)) { open += o; return; }
+      const d = nestsOf(w).map((e) => Math.hypot(e.x - (i % w.size) - 0.5, e.y - Math.floor(i / w.size) - 0.5));
+      nests[d.indexOf(Math.min(...d))] += o;
+    });
+    return { open, nests: nests.sort((a, b) => b - a) };
+  };
+  it('has the Gate cost more than two nests can give, but no more than three', () => {
+    const w = createWide(1), least = tech(pathTo(w, 'gate')) + green(BUILDINGS.fabricator.cost) + green(BUILDINGS.gate.cost) + GATE.stages.reduce((n, s) => n + green(Object.fromEntries(s.needs)), 0);
+    for (const s of SEEDS) {
+      const { open, nests } = patches(s);
+      expect(open + nests[0] + nests[1], `seed ${s}`).toBeLessThan(least);
+      expect(open + nests[2] + nests[3] + nests[4], `seed ${s}`).toBeGreaterThan(least * 1.1);
+    }
+  });
+  it('leaves enough in the open for the first cannon and its warheads', () => {
+    const first = tech(pathTo(createWide(1), 'cannon')) + green(BUILDINGS.fabricator.cost) + green(BUILDINGS.cannon.cost) + 4 * raw('warhead');
+    for (const s of SEEDS) expect(patches(s).open, `seed ${s}`).toBeGreaterThan(first);
+  });
+  it('keeps drones and rigs off the verdanite until the nest beside it is gone', () => {
+    const w = calm(createWide(3)), e = nestsOf(w)[0], tile = w.ore.findIndex((o, i) => o > 0 && w.red[i] === 2 && Math.hypot(e.x - (i % w.size), e.y - Math.floor(i / w.size)) < 11), d = w.drones[0];
+    const send = () => command(w, { type: 'order', drones: [d.id], target: { kind: 'ore', tile } });
+    const spots = () => { let n = 0; for (let y = -3; y < 1; y++) for (let x = -3; x < 1; x++) n += +canPlace(w, 'rig', (tile % w.size) + x, Math.floor(tile / w.size) + y); return n; };
+    send();
+    expect([d.job, spots()]).toEqual([null, 0]);
+    d.job = { kind: 'mine', tile };
+    run(w, 60);
+    expect(w.mined.green).toBe(0);
+    w.enemies = w.enemies.filter((o) => o !== e);
+    send();
+    run(w, 60);
+    expect(w.mined.green).toBeGreaterThan(0);
+    expect(spots()).toBeGreaterThan(0);
   });
 });

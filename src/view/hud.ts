@@ -8,7 +8,7 @@ import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, ca
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
-import { centre, type Building, type DroneStatus, type World } from '../sim/world';
+import { centre, guarded, type Building, type DroneStatus, type World } from '../sim/world';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
 
@@ -125,7 +125,7 @@ function rateText(w: World, b: Building): string {
 const handedIn = (w: World, u: Upgrade) => asksFor(u).map((r) => `${given(w, u, r)} of ${u.cost[r]} ${NOUN[r]}`).join(', ');
 function rigText(w: World, b: Building): string {
   const under = underRig(w, b.x, b.y);
-  return `${b.ore[b.holds]} ${NOUN[b.holds]} ready for a belt or drones. ${under ? `${under.left} ${NOUN[under.res]} left in the ground here.` : 'The ground here is empty.'}`;
+  return `${b.ore[b.holds]} ${NOUN[b.holds]} ready for a belt or drones. ${under ? `${under.left} ${NOUN[under.res]} left in the ground here.` : guarded(w, (b.y + 1) * w.size + b.x + 1) ? 'A nest guards the verdanite here.' : 'The ground here is empty.'}`;
 }
 
 /** What is in a depot, and what changing its type would cost. */

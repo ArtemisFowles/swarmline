@@ -75,17 +75,17 @@ export const RECIPES: Partial<Record<Res, Recipe>> = {
   flux: { needs: [['red', 1]], to: 'flux', toCount: 2, seconds: 2 },
   ammo: { needs: [['plate', 1]], to: 'ammo', toCount: 2, seconds: 2 },
   sprocket: { needs: [['plate', 1], ['screw', 1]], to: 'sprocket', toCount: 1, seconds: 2 },
-  coil: { needs: [['flux', 1], ['screw', 1]], to: 'coil', toCount: 1, seconds: 2 },
+  coil: { needs: [['flux', 2], ['screw', 1]], to: 'coil', toCount: 1, seconds: 2 },
   shell: { needs: [['plate', 1], ['sprocket', 1]], to: 'shell', toCount: 2, seconds: 2 },
   chem: { needs: [['flux', 1], ['blue', 1]], to: 'chem', toCount: 3, seconds: 2 },
   cell: { needs: [['coil', 1], ['sprocket', 1]], to: 'cell', toCount: 2, seconds: 2 },
   // The advanced ones have to be researched. They take longer, so it pays to run several machines side by side.
-  alloy: { needs: [['green', 1], ['plate', 2]], to: 'alloy', toCount: 1, seconds: 4 },
+  alloy: { needs: [['green', 2], ['plate', 2]], to: 'alloy', toCount: 1, seconds: 4 },
   circuit: { needs: [['coil', 2], ['plate', 1]], to: 'circuit', toCount: 1, seconds: 4 },
   frame: { needs: [['alloy', 2], ['sprocket', 2], ['screw', 4]], to: 'frame', toCount: 1, seconds: 8 },
   processor: { needs: [['circuit', 2], ['cell', 1], ['chem', 2]], to: 'processor', toCount: 1, seconds: 8 },
   warhead: { needs: [['frame', 2], ['processor', 1], ['shell', 4]], to: 'warhead', toCount: 1, seconds: 12 },
-  module: { needs: [['frame', 1], ['processor', 1], ['cell', 2]], to: 'module', toCount: 1, seconds: 10 },
+  module: { needs: [['frame', 2], ['processor', 1], ['cell', 2]], to: 'module', toCount: 1, seconds: 10 },
 };
 
 export interface BuildingDef {
@@ -180,7 +180,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   rail: { name: 'Railgun', w: 2, h: 2, cost: amounts({ blue: 80, alloy: 20, frame: 5, processor: 5 }), storage: NONE, droneCap: 0, hp: 320, buildable: true,
     blurb: 'Fires a slug of alloy through everything in a very long line. Nothing hits harder.',
     turret: { kind: 'rail', feeds: ['alloy'], range: 17, damage: 150, shotsPerSecond: 0.5, shotsPerOre: 4, maxShots: 20 } },
-  cannon: { name: 'Siege cannon', w: 3, h: 3, cost: amounts({ blue: 120, alloy: 40, frame: 10, processor: 10 }), storage: NONE, droneCap: 0, hp: 500, buildable: true,
+  cannon: { name: 'Siege cannon', w: 3, h: 3, cost: amounts({ blue: 120, alloy: 20, frame: 5, processor: 10 }), storage: NONE, droneCap: 0, hp: 500, buildable: true,
     blurb: 'Fires warheads at nests from very far away. It ignores everything else.',
     turret: { kind: 'cannon', feeds: ['warhead'], range: 40, damage: 1000, shotsPerSecond: 0.125, shotsPerOre: 1, maxShots: 4 } },
   gate: { name: 'The Gate', w: 5, h: 5, cost: amounts({ blue: 200, plate: 100, alloy: 50 }), storage: BUFFER, droneCap: 0, hp: 3000, buildable: true, device: true,
@@ -251,7 +251,7 @@ export const LAND = {
   /** How much faster a machine works that stands on a heat vent. */
   vent: 1.5,
 };
-/** Nests hatch guards while something of yours stands within `wakes` tiles, or while they are under fire. Each one gone takes `share` off every wave. */
+/** Nests hatch guards while something of yours stands within `wakes` tiles, or while they are under fire. Verdanite that close can't be mined until they are gone. Each one gone takes `share` off every wave. */
 export const NEST = { count: 5, wakes: 14, everySeconds: 3, guards: 8, mendsPerSecond: 25, share: 0.12 };
 
 /**
@@ -261,10 +261,10 @@ export const NEST = { count: 5, wakes: 14, everySeconds: 3, guards: 8, mendsPerS
 export const GATE: { seconds: number; stages: { name: string; needs: [Res, number][]; force: number; gives: string }[] } = {
   seconds: 90,
   stages: [
-    { name: 'Foundation', needs: [['plate', 300], ['sprocket', 200], ['alloy', 100]], force: 1, gives: 'you can have 6 more drones' },
-    { name: 'Ring', needs: [['alloy', 200], ['coil', 200], ['frame', 100]], force: 1.5, gives: 'every machine works 25% faster' },
+    { name: 'Foundation', needs: [['plate', 300], ['sprocket', 200], ['alloy', 300]], force: 1, gives: 'you can have 6 more drones' },
+    { name: 'Ring', needs: [['alloy', 400], ['coil', 200], ['frame', 200]], force: 1.5, gives: 'every machine works 25% faster' },
     { name: 'Mind', needs: [['circuit', 200], ['cell', 200], ['processor', 100]], force: 2, gives: 'every shot does 25% more damage' },
-    { name: 'Heart', needs: [['module', 150]], force: 3, gives: 'the Gate opens' },
+    { name: 'Heart', needs: [['module', 200]], force: 3, gives: 'the Gate opens' },
   ],
 };
 
