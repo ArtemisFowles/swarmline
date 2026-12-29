@@ -152,7 +152,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     blurb: 'Collects the items your research needs. More labs work faster.', lab: true },
   assembler: { name: 'Assembler', w: 3, h: 3, cost: amounts({ blue: 50, plate: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
     blurb: 'Combines two items into a better one. Bring both in on one belt or two.', makes: ['sprocket', 'coil', 'shell', 'chem', 'cell', 'alloy', 'circuit'] },
-  fabricator: { name: 'Fabricator', w: 4, h: 3, cost: amounts({ blue: 80, alloy: 10, circuit: 10 }), storage: BUFFER, droneCap: 0, hp: 360, buildable: true,
+  fabricator: { name: 'Fabricator', w: 4, h: 3, cost: amounts({ blue: 80, plate: 20, circuit: 10 }), storage: BUFFER, droneCap: 0, hp: 360, buildable: true,
     blurb: 'Builds the most advanced items, out of three others each. Slow, so build several.', makes: ['frame', 'processor', 'warhead', 'module'] },
   rig: { name: 'Mining rig', w: 3, h: 3, cost: amounts({ blue: 60, plate: 20, sprocket: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
     blurb: 'Stands on ore and digs up everything under and right beside it. Lead a belt out of it.' },
@@ -180,7 +180,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   rail: { name: 'Railgun', w: 2, h: 2, cost: amounts({ blue: 80, alloy: 20, frame: 5, processor: 5 }), storage: NONE, droneCap: 0, hp: 320, buildable: true,
     blurb: 'Fires a slug of alloy through everything in a very long line. Nothing hits harder.',
     turret: { kind: 'rail', feeds: ['alloy'], range: 17, damage: 150, shotsPerSecond: 0.5, shotsPerOre: 4, maxShots: 20 } },
-  cannon: { name: 'Siege cannon', w: 3, h: 3, cost: amounts({ blue: 120, alloy: 20, frame: 5, processor: 10 }), storage: NONE, droneCap: 0, hp: 500, buildable: true,
+  cannon: { name: 'Siege cannon', w: 3, h: 3, cost: amounts({ blue: 120, plate: 60, circuit: 20, processor: 10 }), storage: NONE, droneCap: 0, hp: 500, buildable: true,
     blurb: 'Fires warheads at nests from very far away. It ignores everything else.',
     turret: { kind: 'cannon', feeds: ['warhead'], range: 40, damage: 1000, shotsPerSecond: 0.125, shotsPerOre: 1, maxShots: 4 } },
   gate: { name: 'The Gate', w: 5, h: 5, cost: amounts({ blue: 200, plate: 100, alloy: 50 }), storage: BUFFER, droneCap: 0, hp: 3000, buildable: true, device: true,
@@ -239,7 +239,7 @@ export const MARKS: { speed: number[]; cost: Partial<Record<BuildingType, Partia
     factory: [{ plate: 10, sprocket: 5 }, { frame: 2, processor: 1 }],
     assembler: [{ sprocket: 10, coil: 10 }, { frame: 3, processor: 2 }],
     rig: [{ plate: 10, sprocket: 10 }, { frame: 3, processor: 1 }],
-    fabricator: [{ alloy: 10, circuit: 10 }, { frame: 5, processor: 5 }],
+    fabricator: [{ sprocket: 20, circuit: 10 }, { frame: 5, processor: 5 }],
   },
 };
 

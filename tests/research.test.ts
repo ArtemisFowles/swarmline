@@ -55,14 +55,15 @@ describe('the research tree', () => {
     }
   });
   it('brings branches together on the way up', () => {
-    for (const u of UPGRADES.filter((o) => stepOf(o) >= 5)) expect(u.after.length, u.id).toBeGreaterThan(1);
+    for (const u of UPGRADES.filter((o) => stepOf(o) >= 5 && !o.task)) expect(u.after.length, u.id).toBeGreaterThan(1);
   });
   it('only asks for what can be made by then, and for better things the further it goes', () => {
     for (const u of UPGRADES) {
       const have = canMake(pathTo(createWorld(1), u.id).slice(0, -1));
       for (const r of asksFor(u)) expect(have.has(r), `${u.id} needs ${r}`).toBe(true);
       if (stepOf(u)) expect(u.cost.blue ?? u.cost.red, u.id).toBeUndefined();
-      if (stepOf(u) === 5) expect(asksFor(u), u.id).toEqual(['frame', 'processor']);
+      if (u.task) expect(asksFor(u), u.id).toEqual([]);
+      else if (stepOf(u) === 5 || stepOf(u) === 6) expect(asksFor(u), u.id).toEqual(['frame', 'processor']);
     }
   });
   it('unlocks every item and building that is held back', () => {
@@ -148,7 +149,7 @@ describe('the list of what comes next', () => {
 describe('upgrades', () => {
   it('every one changes something', () => {
     const w = empty();
-    for (const u of UPGRADES) { const now = () => JSON.stringify([bonus(w), u.unlocks && unlocked(w, u.unlocks), u.teaches?.map((r) => known(w, r))]), old = now(); w.research.push(u.id); expect(now(), u.id).not.toBe(old); }
+    for (const u of UPGRADES.filter((o) => !o.task)) { const now = () => JSON.stringify([bonus(w), u.unlocks && unlocked(w, u.unlocks), u.teaches?.map((r) => known(w, r))]), old = now(); w.research.push(u.id); expect(now(), u.id).not.toBe(old); }
   });
   it('take effect in the game', () => {
     const test = (research: string[], f: (w: World) => number) => { const w = empty(); w.research = research; return f(w); };

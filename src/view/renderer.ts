@@ -1640,7 +1640,7 @@ export class Renderer {
       } else if (def.lab) {
         const tech = current(w), short = RESOURCES.filter((r) => b.asks?.[r]);
         warn = !b.timer;
-        text = !tech ? 'Pick some research' : b.timer || !short.length ? tech.name : `Needs ${short.map((r) => NOUN[r]).join(' and ')}`;
+        text = !tech ? (w.queue.length ? 'Waits for a nest to fall' : 'Pick some research') : b.timer || !short.length ? tech.name : `Needs ${short.map((r) => NOUN[r]).join(' and ')}`;
       } else if (b.type === 'rig') {
         warn = !b.timer;
         text = b.timer ? `${b.ore[b.holds]} ${NOUN[b.holds]} ready` : b.ore[b.holds] >= def.storage[b.holds] ? 'Output full' : 'Nothing left to dig';

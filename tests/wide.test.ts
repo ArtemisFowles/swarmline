@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDINGS, ENEMIES, LAND, MARKS, NEST, TICKS_PER_SECOND, WIDE_MAP, GATE, RECIPES, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
 import { attackers, nestsOf, origins, waveMix } from '../src/sim/combat';
 import { beltAt } from '../src/sim/belts';
-import { craftTicks, digTicks, nextMark, pathTo, reach, upgrade } from '../src/sim/research';
+import { UPGRADES, bonus, craftTicks, current, digTicks, nextMark, pathTo, reach, stateOf, stepOf, unlocked, upgrade } from '../src/sim/research';
 import { canPlace, command, getCore, step, totalOre } from '../src/sim/sim';
 import { planShield } from '../src/sim/shields';
 import { createWide, createWorld, guarded, migrate, type Building, type World } from '../src/sim/world';
@@ -263,9 +263,53 @@ describe('verdanite and nests', () => {
       expect(open + nests[2] + nests[3] + nests[4], `seed ${s}`).toBeGreaterThan(least * 1.1);
     }
   });
-  it('leaves enough in the open for the first cannon and its warheads', () => {
-    const first = tech(pathTo(createWide(1), 'cannon')) + green(BUILDINGS.fabricator.cost) + green(BUILDINGS.cannon.cost) + 4 * raw('warhead');
+  it('leaves plenty in the open for the first cannon and its warheads', () => {
+    const first = tech(pathTo(createWide(1), 'cannon')) + green(BUILDINGS.fabricator.cost) + green(BUILDINGS.cannon.cost) + 12 * raw('warhead');
     for (const s of SEEDS) expect(patches(s).open, `seed ${s}`).toBeGreaterThan(first);
+  });
+  it('has nothing else that takes verdanite before the first nest is gone', () => {
+    const w = createWide(1), locked = (id: string) => pathTo(w, id).includes('spoils');
+    w.research = [];
+    for (const u of UPGRADES) if (!locked(u.id) && !['alloy', 'cannon'].includes(u.id)) expect(green(u.cost), u.id).toBe(0);
+    w.research = UPGRADES.filter((u) => u.id !== 'spoils' && !locked(u.id)).map((u) => u.id);
+    for (const [type, d] of Object.entries(BUILDINGS)) if (d.buildable && unlocked(w, type as BuildingType)) {
+      expect(green(d.cost), type).toBe(0);
+      const { mark } = bonus(w), costs = MARKS.cost[type as BuildingType];
+      for (let k = 1; k < mark; k++) if (costs) expect(green(costs[k - 1]), `${type} mark ${k + 1}`).toBe(0);
+      if (d.turret && type !== 'cannon') for (const r of d.turret.feeds) expect(raw(r), `${type} takes ${r}`).toBe(0);
+    }
+  });
+  it('completes the step in the tree when a nest falls, and lets the rest go ahead', () => {
+    const w = calm(createWide(3)), core = getCore(w);
+    w.research = pathTo(w, 'fabricator').concat(pathTo(w, 'laser')).filter((id, i, all) => all.indexOf(id) === i);
+    command(w, { type: 'research', id: 'spoils' });
+    expect(w.queue).toEqual([]);
+    command(w, { type: 'research', id: 'plasma' });
+    expect(w.queue).toEqual(['plasma']);
+    expect([current(w), stateOf(w, upgrade('plasma')!)]).toEqual([undefined, 'queued']);
+    // Something that can go ahead does so meanwhile.
+    command(w, { type: 'research', id: 'mend' });
+    expect(current(w)!.id).toBe(w.queue[1]);
+    core.hp = 1e9;
+    run(w, 1);
+    expect(w.research).not.toContain('spoils');
+    w.enemies.find((e) => e.type === 'nest')!.hp = 0;
+    run(w, 1);
+    expect(w.research).toContain('spoils');
+    expect(current(w)!.id).toBe('plasma');
+  });
+  it('counts a nest that fell earlier, and is left out where there are none', () => {
+    const w = calm(createWide(3));
+    w.enemies = w.enemies.slice(1);
+    run(w, 1);
+    expect(w.research).toEqual([]);
+    w.research = pathTo(w, 'fabricator');
+    run(w, 1);
+    expect(w.research).toContain('spoils');
+    const small = createWorld(1);
+    expect(pathTo(small, 'rail')).not.toContain('spoils');
+    expect(pathTo(small, 'rail')).toContain('fabricator');
+    expect(stepOf(upgrade('rail')!, small)).toBe(5);
   });
   it('keeps drones and rigs off the verdanite until the nest beside it is gone', () => {
     const w = calm(createWide(3)), e = nestsOf(w)[0], tile = w.ore.findIndex((o, i) => o > 0 && w.red[i] === 2 && Math.hypot(e.x - (i % w.size), e.y - Math.floor(i / w.size)) < 11), d = w.drones[0];

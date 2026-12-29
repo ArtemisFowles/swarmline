@@ -24,6 +24,8 @@ export interface Upgrade {
   id: string; name: string; text: string;
   /** What has to be researched first: all of these. */
   after: string[];
+  /** Something to do instead of items to hand in. Labs have no part in it, and it is done the moment that is. */
+  task?: 'nest';
   /** What the labs need. */
   cost: Partial<Amounts>;
   gives?: Partial<Bonus>;
@@ -68,24 +70,29 @@ export const UPGRADES: Upgrade[] = [
   { id: 'drums', name: 'Drum magazines', text: 'Turrets hold 100% more shots', after: ['range'], cost: { ammo: 80, shell: 30 }, gives: { shots: 2 }, row: 5.9 },
   { id: 'blast', name: 'Bigger blasts', text: 'Mortar shells hit a 40% wider area', after: ['range', 'venom'], cost: { shell: 40, chem: 40 }, gives: { blast: 1.4 }, row: 6.9 },
   // Alloy and circuits.
-  { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { alloy: 40, circuit: 100 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
-  { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 40, alloy: 25 }, gives: { damage: 1.6 }, row: 4 },
+  { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { cell: 40, circuit: 100 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
+  { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 60, cell: 40 }, gives: { damage: 1.6 }, row: 4 },
   { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 60, circuit: 80 }, unlocks: 'laser', row: 5 },
   { id: 'beacon', name: 'Marking beacon', text: 'New turret: marked creatures take 50% more damage', after: ['circuit', 'drums'], cost: { cell: 60, circuit: 60 }, unlocks: 'beacon', row: 6 },
   { id: 'volatile', name: 'Volatile mix', text: 'Fire and poison do 50% more damage', after: ['blast'], cost: { shell: 60, chem: 160 }, gives: { toxic: 1.5 }, row: 7 },
+  // The first nest. Until it is gone verdanite is scarce, so nothing takes any but the way to the siege cannon and its
+  // warheads. That way nobody can run out of it by accident. Tests make sure of it.
+  { id: 'spoils', name: 'Break a nest', text: 'Shows what else verdanite is good for, and frees what grew beside the nest', after: ['fabricator'], cost: {}, task: 'nest', where: 'nests', row: 3 },
   // Frames and processors.
-  { id: 'network', name: 'Drone network', text: 'You can have 6 more drones', after: ['engines', 'fabricator'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
-  { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'fabricator'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
-  { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['fabricator', 'laser'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
-  { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['fabricator', 'damage2', 'laser'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
-  { id: 'cannon', name: 'Siege cannon', text: 'New turret: destroys nests from very far away, with warheads', after: ['fabricator', 'damage2'], cost: { frame: 20, processor: 30 }, unlocks: 'cannon', teaches: ['warhead'], where: 'nests', row: 5.4 },
+  { id: 'network', name: 'Drone network', text: 'You can have 6 more drones', after: ['engines', 'spoils'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
+  { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'spoils'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
+  { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['laser', 'spoils'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
+  { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['damage2', 'laser', 'spoils'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
+  { id: 'cannon', name: 'Siege cannon', text: 'New turret: destroys nests from very far away, with warheads', after: ['fabricator', 'damage2'], cost: { frame: 20, processor: 30 }, unlocks: 'cannon', teaches: ['warhead'], where: 'nests', row: 6 },
   // The end of the open game.
-  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['network', 'fortress', 'plasma'], cost: { alloy: 100, frame: 80, processor: 80 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 1.7 },
+  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['network', 'fortress', 'plasma'], cost: { alloy: 150, frame: 80, processor: 80 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 1.7 },
 ];
 const BY_ID = new Map(UPGRADES.map((u) => [u.id, u]));
 export const upgrade = (id: string) => BY_ID.get(id);
+/** What has to come first in this game. Where there are no nests, what comes before breaking one counts instead. */
+export const before = (w: World, u: Upgrade): string[] => [...new Set(u.after.flatMap((id) => { const o = BY_ID.get(id)!; return o.task && !partOf(w, o) ? before(w, o) : [id]; }))];
 /** How far right a technology is drawn, from 0. */
-export const stepOf = (u: Upgrade): number => (u.after.length ? 1 + Math.max(...u.after.map((id) => stepOf(BY_ID.get(id)!))) : 0);
+export const stepOf = (u: Upgrade, w?: World): number => { const after = w ? before(w, u) : u.after; return after.length ? 1 + Math.max(...after.map((id) => stepOf(BY_ID.get(id)!, w))) : 0; };
 
 // ---- What the labs are working on ----
 
@@ -96,9 +103,12 @@ export const given = (w: World, u: Upgrade, r: Res) => Math.min(u.cost[r] ?? 0, 
 export function shareOf(w: World, u: Upgrade): number {
   if (w.research.includes(u.id)) return 1;
   const all = asksFor(u);
+  if (!all.length) return 0;
   return all.reduce((n, r) => n + given(w, u, r), 0) / all.reduce((n, r) => n + u.cost[r]!, 0);
 }
-export const current = (w: World): Upgrade | undefined => BY_ID.get(w.queue[0]);
+/** The first on the list that can go ahead. Some may have to wait for a nest to be destroyed. */
+export const current = (w: World): Upgrade | undefined => BY_ID.get(w.queue.find((id) => ready(w, BY_ID.get(id)!))!);
+const ready = (w: World, u: Upgrade) => before(w, u).every((id) => w.research.includes(id));
 export type State = 'done' | 'now' | 'queued' | 'open' | 'later' | 'never';
 /** Some maps have no verdanite, so whatever needs it is out of reach there. */
 export const hasGreen = (w: World) => w.red.includes(2);
@@ -106,16 +116,15 @@ export const hasGreen = (w: World) => w.red.includes(2);
 export const isOpen = (w: World) => !w.mission && !w.mode && !w.siege;
 /** Whether a technology is part of this kind of game at all. */
 export const partOf = (w: World, u: Upgrade) => (u.where === 'nests' ? !!w.nests : u.where === 'open' ? isOpen(w) && hasGreen(w) : true);
-const reachable = (w: World, u: Upgrade): boolean => hasGreen(w) || !(u.cost.green || u.after.some((id) => !w.research.includes(id) && !reachable(w, BY_ID.get(id)!)));
+const reachable = (w: World, u: Upgrade): boolean => hasGreen(w) || !(u.cost.green || before(w, u).some((id) => !w.research.includes(id) && !reachable(w, BY_ID.get(id)!)));
 export function stateOf(w: World, u: Upgrade): State {
   if (w.research.includes(u.id)) return 'done';
-  const at = w.queue.indexOf(u.id);
-  return at === 0 ? 'now' : at > 0 ? 'queued' : !partOf(w, u) || !reachable(w, u) ? 'never' : u.after.every((id) => w.research.includes(id)) ? 'open' : 'later';
+  return w.queue.includes(u.id) ? (current(w) === u ? 'now' : 'queued') : !partOf(w, u) || !reachable(w, u) ? 'never' : ready(w, u) ? 'open' : 'later';
 }
 /** Everything that still has to be done for a technology, in order, itself included. */
 export function pathTo(w: World, id: string, path: string[] = []): string[] {
   if (w.research.includes(id) || path.includes(id)) return path;
-  for (const a of BY_ID.get(id)!.after) pathTo(w, a, path);
+  for (const a of before(w, BY_ID.get(id)!)) pathTo(w, a, path);
   path.push(id);
   return path;
 }
@@ -125,10 +134,11 @@ export function choose(w: World, id: string, first = false) {
   const u = BY_ID.get(id);
   if (!u) return;
   const state = stateOf(w, u);
-  if (state === 'done' || state === 'never') return;
-  if (first) { const path = pathTo(w, id); w.queue = [...path, ...w.queue.filter((q) => !path.includes(q))]; }
+  if (state === 'done' || state === 'never' || u.task) return;
+  const todo = pathTo(w, id).filter((p) => !BY_ID.get(p)!.task);
+  if (first) { const path = todo; w.queue = [...path, ...w.queue.filter((q) => !path.includes(q))]; }
   else if (w.queue.includes(id)) w.queue = w.queue.filter((q) => !pathTo(w, q).includes(id));
-  else w.queue.push(...pathTo(w, id).filter((p) => !w.queue.includes(p)));
+  else w.queue.push(...todo.filter((p) => !w.queue.includes(p)));
   askLabs(w);
 }
 /** A technology is finished, whether or not everything was handed in. */
@@ -137,6 +147,14 @@ export function learn(w: World, u: Upgrade) {
   w.queue = w.queue.filter((q) => q !== u.id);
   delete w.given[u.id];
   askLabs(w);
+}
+/** Finishes what asks for a deed, once it is done and it is its turn. */
+export function checkTasks(w: World): Upgrade | undefined {
+  if (!w.nests) return;
+  const u = UPGRADES.find((o) => o.task && !w.research.includes(o.id) && partOf(w, o) && ready(w, o));
+  if (!u || w.enemies.filter((e) => e.type === 'nest' && e.hp > 0).length >= w.nests) return;
+  learn(w, u);
+  return u;
 }
 /** Tells every lab what is still missing, not counting what is inside one already. */
 export function askLabs(w: World) {

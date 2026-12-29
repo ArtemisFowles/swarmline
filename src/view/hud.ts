@@ -1,6 +1,6 @@
 import { beltAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
-import { UPGRADES, partOf, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
+import { UPGRADES, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
 import { EFFECTS, GATE, LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
@@ -431,22 +431,22 @@ export class Hud {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
     const d = $<HTMLDialogElement>('research'), box = $('tree-box'), tree = $('tree'), small = SMALL.matches || innerWidth < 700, fresh = !d.open;
     const ups = UPGRADES.filter((u) => partOf(w, u));
-    if (fresh || !ups.some((u) => u.id === this.tech)) this.tech = (current(w) ?? UPGRADES.find((u) => stateOf(w, u) === 'open') ?? UPGRADES[0]).id;
+    if (fresh || !ups.some((u) => u.id === this.tech)) this.tech = (current(w) ?? UPGRADES.find((u) => !u.task && stateOf(w, u) === 'open') ?? UPGRADES[0]).id;
     const now = current(w), shown = upgrade(this.tech)!;
     // An upright phone gets taller boxes, so that names still fit in them with the whole tree in view.
     const tall = small && innerHeight > innerWidth, W = tall ? 150 : small ? 138 : 186, H = tall ? 104 : small ? 58 : 62, dx = W + (tall ? 16 : small ? 26 : 40), dy = tall ? 142 : small ? 68 : 74;
-    const at = (u: Upgrade) => ({ x: stepOf(u) * dx + 4, y: u.row * dy + 4 });
-    text('r-now', now ? `Working on ${now.name}${w.queue.length > 1 ? `, then ${w.queue.length - 1} more` : ''}` : 'Nothing chosen');
+    const at = (u: Upgrade) => ({ x: stepOf(u, w) * dx + 4, y: u.row * dy + 4 });
+    text('r-now', now ? `Working on ${now.name}${w.queue.length > 1 ? `, then ${w.queue.length - 1} more` : ''}` : w.queue.length ? `${upgrade(w.queue[0])!.name} waits until a nest is destroyed` : 'Nothing chosen');
     // Lines from everything that comes first. Those of the technology that is shown stand out.
     const before = new Set(pathTo({ ...w, research: [] }, shown.id));
     const lines: string[] = [];
-    for (const u of ups) for (const id of u.after) {
+    for (const u of ups) for (const id of comesAfter(w, u)) {
       const o = upgrade(id)!, a = at(o), b = at(u), x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, bend = Math.max(18, (dx - W) * 0.6), start = Math.max(x1, x2 - (dx - W));
       const cls = before.has(u.id) ? 'lit' : w.research.includes(id) ? 'done' : '';
       const path = `<path class="${cls}" d="M${x1} ${y1}H${start}C${start + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}"/>`;
       if (cls === 'lit') lines.push(path); else lines.unshift(path);
     }
-    const wide = 4 + Math.max(...ups.map(stepOf)) * dx + W + 4, high = Math.max(...ups.map((u) => u.row)) * dy + H + 8;
+    const wide = 4 + Math.max(...ups.map((u) => stepOf(u, w))) * dx + W + 4, high = Math.max(...ups.map((u) => u.row)) * dy + H + 8;
     tree.style.width = `${wide}px`;
     tree.style.height = `${high}px`;
     this.treeSize = { w: wide, h: high };
@@ -456,20 +456,22 @@ export class Hud {
       e.style.cssText = `left:${p.x}px;top:${p.y}px;width:${W}px;height:${H}px;--share:${share * 100}%`;
       e.dataset.tech = u.id;
       e.setAttribute('aria-pressed', `${u === shown}`);
-      e.append(el('b', '', u.name), el('span', '', s === 'done' ? 'Done' : s === 'never' ? 'Not on this map' : asksFor(u).map((r) => `${u.cost[r]} ${NOUN[r]}`).join(', ')));
+      e.append(el('b', '', u.name), el('span', '', s === 'done' ? 'Done' : s === 'never' ? 'Not on this map' : u.task ? 'Destroy a nest' : asksFor(u).map((r) => `${u.cost[r]} ${NOUN[r]}`).join(', ')));
       if (s === 'now' || s === 'queued') e.append(el('i', '', `${w.queue.indexOf(u.id) + 1}`));
       e.onclick = () => { this.tech = u.id; this.research(w, pick); $('tree').querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true }); };
       tree.append(e);
     }
     // About the one that is chosen.
-    const s = stateOf(w, shown), about = el('div', 'about'), acts = el('div', 'acts'), todo = pathTo(w, shown.id).filter((id) => id !== shown.id && !w.queue.includes(id));
+    const s = stateOf(w, shown), about = el('div', 'about'), acts = el('div', 'acts'), todo = pathTo(w, shown.id).filter((id) => id !== shown.id && !upgrade(id)!.task && !w.queue.includes(id));
     about.append(el('b', '', shown.name), el('p', '', `${shown.text}.`));
-    if (s !== 'done') about.append(el('p', 'needs', `Labs need ${asksFor(shown).map((r) => (given(w, shown, r) ? `${shown.cost[r]} ${NOUN[r]} (${given(w, shown, r)} handed in)` : `${shown.cost[r]} ${NOUN[r]}`)).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`));
-    if (shown.after.length && s !== 'done') { const p = el('p', '', 'Comes after '); shown.after.forEach((id, k) => { if (k) p.append(k === shown.after.length - 1 ? ' and ' : ', '); p.append(el('span', w.research.includes(id) ? 'got' : 'need', `${upgrade(id)!.name}${w.research.includes(id) ? ' (done)' : ''}`)); }); p.append('.'); about.append(p); }
+    if (shown.task) { if (s !== 'done') about.append(el('p', 'needs', 'Destroy any nest, with a siege cannon or with turrets. There is nothing to hand in.')); }
+    else if (s !== 'done') about.append(el('p', 'needs', `Labs need ${asksFor(shown).map((r) => (given(w, shown, r) ? `${shown.cost[r]} ${NOUN[r]} (${given(w, shown, r)} handed in)` : `${shown.cost[r]} ${NOUN[r]}`)).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`));
+    const first = comesAfter(w, shown);
+    if (first.length && s !== 'done') { const p = el('p', '', 'Comes after '); first.forEach((id, k) => { if (k) p.append(k === first.length - 1 ? ' and ' : ', '); p.append(el('span', w.research.includes(id) ? 'got' : 'need', `${upgrade(id)!.name}${w.research.includes(id) ? ' (done)' : ''}`)); }); p.append('.'); about.append(p); }
     if (s === 'never') about.append(el('p', '', 'It takes verdanite, and there is none on this map.'));
     const act = (label: string, main: boolean, f: () => void) => { const b = el('button', main ? 'main' : '', label) as HTMLButtonElement; b.onclick = f; acts.append(b); };
     const more = todo.length ? ` and ${todo.length} before it` : '';
-    if (s === 'open' || s === 'later') { act(w.queue.length ? `Add to the list${more}` : `Research this${more}`, true, () => pick(shown.id)); if (w.queue.length) act('Do it first', false, () => pick(shown.id, true)); }
+    if (!shown.task && (s === 'open' || s === 'later')) { act(w.queue.length ? `Add to the list${more}` : `Research this${more}`, true, () => pick(shown.id)); if (w.queue.length) act('Do it first', false, () => pick(shown.id, true)); }
     if (s === 'queued') act('Do it first', true, () => pick(shown.id, true));
     if (s === 'now' || s === 'queued') act('Take it off the list', false, () => pick(shown.id));
     $('r-info').replaceChildren(about, acts);
@@ -525,7 +527,7 @@ export class Hud {
     attr($('mend'), 'aria-pressed', w.autoRepair);
     text('mend-n', w.autoRepair ? 'on' : 'off');
     // Labs with nothing to do are worth pointing out.
-    const ready = !tech && w.buildings.some((b) => b.type === 'lab' && b.done) && UPGRADES.some((u) => stateOf(w, u) === 'open') ? 1 : 0;
+    const ready = !tech && w.buildings.some((b) => b.type === 'lab' && b.done) && UPGRADES.some((u) => !u.task && stateOf(w, u) === 'open') ? 1 : 0;
     text('tree-n', small || innerWidth <= 900 ? (ready ? '!' : '') : tech ? tech.name : ready ? 'pick something' : '');
     text('idle-n', small || innerWidth <= 900 ? (idle ? `${idle}` : '') : `${idle} idle`);
     attr($('idle'), 'aria-disabled', idle === 0);
@@ -723,7 +725,7 @@ export class Hud {
       text('p-text', b.raise ? `On its way to Mark ${(b.mark ?? 1) + 1}, and still working. Brought: ${RESOURCES.filter((r) => billOf(b)[r]).map((r) => `${broughtTo(b)[r]} of ${billOf(b)[r]} ${NOUN[r]}`).join(', ')}. ${crewOf(w, b.id) ? `Drones on it: ${crewOf(w, b.id)}` : 'Drones come once the parts have been made.'}` : b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
         ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'gate' ? gateText(w, b) : b.type === 'workshop' ? shopText(b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${b.type === 'cannon' ? nestText(w, b) : ''}${d.turret.kind === 'gun' ? '' : d.blurb}`
-          : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
+          : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : w.queue.length ? `${upgrade(w.queue[0])!.name} waits until a nest is destroyed. Pick something else in Research, or go and break one.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);

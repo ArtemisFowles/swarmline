@@ -4,7 +4,7 @@ import { MARKS, CRAFTS_HELD,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { sendGroup, stepCombat, surge } from './combat';
-import { nextMark, LAB, allowed, askLabs, asksFor, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
+import { nextMark, LAB, allowed, askLabs, asksFor, checkTasks, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
 import { fillsPad } from './maze';
@@ -1180,6 +1180,7 @@ export function step(w: World): GameEvent[] {
     }
   }
 
+  if (checkTasks(w)) ev.push({ type: 'notice', text: `A nest is gone, and verdanite is good for more now${current(w) ? `. Next: ${current(w)!.name}` : ': see Research'}` });
   askLabs(w);
   for (const b of w.buildings) stepMachine(w, b, ev);
   dispatchRefills(w);
