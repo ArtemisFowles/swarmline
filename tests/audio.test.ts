@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { RATE, SOUNDS } from '../src/audio/synth';
 import CALLS from '../src/audio/calls.json';
 import { callsOf, recordingOf, type Call } from '../src/audio/voice';
+import { WORK } from '../src/audio/sound';
+import { BUILDINGS, type BuildingType } from '../src/sim/data';
 import type { Speaker } from '../src/sim/missions';
 import script from '../src/sim/missions.ts?raw';
 
@@ -17,6 +19,11 @@ describe('sound', () => {
       expect(Math.abs(w[w.length - 1] - (name.endsWith('Loop') ? w[0] : 0))).toBeLessThan(0.12);
       expect(Math.abs(w[0])).toBeLessThan(name.endsWith('Loop') ? 1 : 0.2);
     }
+  });
+  it('every building that works has a sound of its own', () => {
+    const makers = (Object.keys(BUILDINGS) as BuildingType[]).filter((t) => BUILDINGS[t].makes || BUILDINGS[t].lab || BUILDINGS[t].device || t === 'workshop' || t === 'core'), names = makers.map((t) => WORK[t]?.[0]);
+    expect(names).not.toContain(undefined);
+    expect(new Set(names).size).toBe(names.length);
   });
   it('every line of the story is recorded', () => {
     const lines = [...script.matchAll(/\b(tarr|quill|roe)\('([^']*)'\)/g)].map((m) => ({ who: m[1] as Speaker, text: m[2] }));

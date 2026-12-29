@@ -8,14 +8,92 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 const PAINT = {
   white: ['#b9b6cc', '#dcd9ea'], shade: ['#9c9cb4', '#c6c5d8'], steel: ['#6d7088', '#9a9db4'], slate: ['#34364a', '#5a5d75'], dark: ['#20212f', '#343648'],
   amber: ['#f08a00', '#ffc02e'], glass: ['#1450a8', '#4fc3ff'], blue: ['#1d5fc4', '#3f94f0'], pad: ['#4c4c60', '#5b5b70'],
-  red: ['#c4203a', '#ff5a68'], orange: ['#c84a10', '#ff8a3c'], green: ['#1f8a48', '#6fe894'], violet: ['#6a35b8', '#c08aff'], teal: ['#0f8a80', '#6ff5e0'], pink: ['#b81c84', '#ff7ad4'], ice: ['#2fa4ee', '#a8eeff'],
+  plum: ['#4a2490', '#b88cff'], red: ['#c4203a', '#ff5a68'], orange: ['#c84a10', '#ff8a3c'], green: ['#1f8a48', '#6fe894'], violet: ['#6a35b8', '#c08aff'], teal: ['#0f8a80', '#6ff5e0'], pink: ['#b81c84', '#ff7ad4'], ice: ['#2fa4ee', '#a8eeff'],
 } satisfies Record<string, [string, string]>;
-export type Paint = keyof typeof PAINT;
+export type Paint = keyof typeof PAINT | 'plum';
+/** How glossy and how metallic each paint is, from 0 to 1. */
+const FINISH: Partial<Record<Paint, [gloss: number, metal: number]>> = {
+  white: [0.62, 0], shade: [0.45, 0.1], steel: [0.95, 0.75], slate: [0.6, 0.45], dark: [0.35, 0.3], amber: [0.8, 0.12], pad: [0.22, 0.1], glass: [1, 0], plum: [1, 0], ice: [1, 0],
+};
+/** Paints that are windows: they light up from inside while the building works. */
+const PANES: Paint[] = ['glass', 'plum'];
 /** Things that shine, whatever the light. */
 export const LIGHT = { cyan: '#4fdcff', amber: '#ffc23c', fire: '#ff9a3c', red: '#ff4a52', green: '#6dff9a', violet: '#c99aff', teal: '#6ffff0', pink: '#ff7ad8', ice: '#d8f8ff' };
 export type Light = keyof typeof LIGHT;
 
-export const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+/** Seconds of game time, for legs that walk. */
+export const gaitTime = { value: 0 };
+const GAIT = `
+uniform float gaitTime;
+attribute vec2 gait;
+vec3 walked(vec3 p) {
+  float turn = gaitTime * 13.0 + gait.x + float(gl_InstanceID) * 1.7;
+  return p + vec3(0.0, max(0.0, cos(turn)) * 0.16, sin(turn) * 0.13) * gait.y;
+}
+`;
+/**
+ * Surfaces that shine. Each corner may carry a `surf`: how glossy it is, how metallic, and how much it glows by itself.
+ * Glossy parts mirror long soft lights high above the ground, so reflections slide over them as the camera moves.
+ */
+export function glossy<T extends THREE.MeshStandardMaterial>(m: T, walks = false): T {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.gaitTime = gaitTime;
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec3 surf;\nvarying vec3 vSurf;\nvarying vec3 vAt;${walks ? GAIT : ''}`)
+      .replace('#include <begin_vertex>', walks ? 'vec3 transformed = walked(position);' : '#include <begin_vertex>')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+vSurf = surf;
+vec4 at4 = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+at4 = instanceMatrix * at4;
+#endif
+vAt = (modelMatrix * at4).xyz;`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSurf;\nvarying vec3 vAt;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.16, clamp(vSurf.x, 0.0, 1.0) * 0.85);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = max(metalnessFactor, vSurf.y);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vSurf.z;')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+{
+  vec3 wn = inverseTransformDirection(normal, viewMatrix), wv = normalize(vAt - cameraPosition), r = reflect(wv, wn);
+  vec2 sky = vAt.xz * 1.6 + r.xz / max(r.y, 0.12) * 5.0;
+  float a = dot(sky, vec2(0.82, 0.57)), b = dot(sky, vec2(-0.57, 0.82));
+  float panel = smoothstep(0.0, 0.1, fract(a / 5.2)) * smoothstep(0.42, 0.3, fract(a / 5.2)) * smoothstep(0.0, 0.12, fract(b / 11.0)) * smoothstep(0.86, 0.7, fract(b / 11.0));
+  float edge = 0.3 + 0.7 * pow(1.0 - clamp(dot(-wv, wn), 0.0, 1.0), 3.0);
+  reflectedLight.indirectSpecular += mix(vec3(1.0, 0.95, 0.9), diffuseColor.rgb * 1.6, vSurf.y) * panel * edge * vSurf.x * vSurf.x * smoothstep(0.05, 0.4, r.y) * 1.15;
+}`);
+  };
+  m.customProgramCacheKey = () => `glossy${walks}`;
+  return m;
+}
+export const solid = glossy(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }));
+/** Windows, seen from outside in daylight. */
+export const pane = glossy(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }));
+/** The outline of things that walk. */
+export const walking = (m: THREE.MeshBasicMaterial) => {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.inkWidth = inkWidth;
+    s.uniforms.gaitTime = gaitTime;
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nuniform float inkWidth;${GAIT}`)
+      .replace('#include <begin_vertex>', 'vec3 transformed = walked(position) + normal * inkWidth;');
+  };
+  m.customProgramCacheKey = () => 'walking';
+  return m;
+};
+/** What shiny things mirror: a pale sky over dusky hills, with a warm sun and a few cool lights. */
+export function surroundings(gl: THREE.WebGLRenderer): THREE.Texture {
+  const s = new THREE.Scene(), g = new THREE.SphereGeometry(50, 24, 16), p = g.attributes.position, a = new Float32Array(p.count * 3), c = new THREE.Color();
+  const deep = new THREE.Color('#3d2a48'), far = new THREE.Color('#b58aa8'), high = new THREE.Color('#c3cdf5');
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 50; (y < 0 ? c.copy(far).lerp(deep, Math.min(1, -y * 3)) : c.copy(far).lerp(high, Math.min(1, y * 1.6))).toArray(a, i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  for (const [x, y, z, r, color, k] of [[-22, 36, -14, 6, '#fff0d0', 14], [20, 34, -20, 5, '#bfe0ff', 5], [8, 30, 30, 6, '#ffd6f0', 3], [-34, 16, 24, 5, '#9fd8ff', 4]] as const) {
+    const o = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k) }));
+    o.position.set(x, y, z);
+    s.add(o);
+  }
+  const make = new THREE.PMREMGenerator(gl), out = make.fromScene(s, 0.02).texture;
+  make.dispose();
+  return out;
+}
 export const shine = new THREE.MeshBasicMaterial({ vertexColors: true });
 /** How thick the outline is, in tiles. Set from the distance of the camera, so it looks the same from anywhere. */
 export const inkWidth = { value: 0.03 };
@@ -79,12 +157,17 @@ export function inkOf(geo: THREE.BufferGeometry, still?: (x: number, y: number, 
     still?.(p.getX(i), p.getY(i), p.getZ(i), n);
     n.toArray(out, i * 3);
   });
-  return new THREE.BufferGeometry().setAttribute('position', p.clone()).setAttribute('normal', new THREE.BufferAttribute(out, 3));
+  const g = new THREE.BufferGeometry().setAttribute('position', p.clone()).setAttribute('normal', new THREE.BufferAttribute(out, 3));
+  // Things that walk take their outline with them.
+  if (!geo.index && geo.attributes.gait) g.setAttribute('gait', geo.attributes.gait.clone());
+  return g;
 }
+/** The outline for things that walk. */
+export const inkWalk = walking(new THREE.MeshBasicMaterial({ color: '#191627', side: THREE.BackSide }));
 
 /** An outline that follows a mesh which is drawn many times. */
 export function inkMany(mesh: THREE.InstancedMesh, geo = inkOf(mesh.geometry)): THREE.InstancedMesh {
-  const o = new THREE.InstancedMesh(geo, ink, 1);
+  const o = new THREE.InstancedMesh(geo, geo.attributes.gait ? inkWalk : ink, 1);
   o.instanceMatrix = mesh.instanceMatrix;
   Object.defineProperty(o, 'count', { get: () => mesh.count });
   o.frustumCulled = false;
@@ -104,6 +187,7 @@ export class Kit {
   private at = new THREE.Matrix4();
   private solids: THREE.BufferGeometry[] = [];
   private lights: THREE.BufferGeometry[] = [];
+  private panes: THREE.BufferGeometry[] = [];
   private inks: THREE.BufferGeometry[] = [];
   private named = new Map<string, { geo: THREE.BufferGeometry[]; m: THREE.Material }>();
 
@@ -128,7 +212,10 @@ export class Kit {
   add(geo: THREE.BufferGeometry, paint: Paint, x = 0, y = 0, z = 0, turn: [number, number, number] = [0, 0, 0], outline = true) {
     const g = this.place(geo, x, y, z, turn);
     if (outline) this.inks.push(inkOf(g));
-    this.solids.push(this.colour(g, ...(PAINT[paint] as [string, string])));
+    const [gloss, metal] = FINISH[paint] ?? [0.8, 0.05], n = g.attributes.position.count, f = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { f[i * 3] = gloss; f[i * 3 + 1] = metal; }
+    g.setAttribute('surf', new THREE.BufferAttribute(f, 3));
+    (PANES.includes(paint) ? this.panes : this.solids).push(this.colour(g, ...(PAINT[paint] as [string, string])));
     return this;
   }
   light(geo: THREE.BufferGeometry, light: Light, x = 0, y = 0, z = 0, turn: [number, number, number] = [0, 0, 0]) {
@@ -164,6 +251,7 @@ export class Kit {
       g.add(o);
     };
     mesh(this.solids, solid, '', true);
+    mesh(this.panes, pane, 'pane', true);
     mesh(this.lights, shine, 'shine', false);
     mesh(this.inks, ink, 'ink', false);
     for (const [name, n] of this.named) mesh(n.geo, n.m, name, false);

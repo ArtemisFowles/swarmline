@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingType, Res } from '../sim/data';
 import { crystalMaterial, crystals } from './land';
-import { Kit, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, vault, type Light, type Paint } from './kit';
+import { Kit, glossy, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, vault, type Light, type Paint } from './kit';
 
 // Every building, belt piece, item and drone. Models are centred on their footprint and stand on y = 0.
 // The camera looks from +z, so that is the front. Turret heads aim along -z.
@@ -26,7 +26,7 @@ export const M = {
   cell: mat(C.cell, { roughness: 0.3, emissive: '#0c6a60', emissiveIntensity: 0.8 }),
   glow: new THREE.MeshBasicMaterial({ color: '#ffa640' }),
   study: new THREE.MeshBasicMaterial({ color: '#c99aff' }),
-  bug: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, flatShading: true }),
+  bug: glossy(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), true),
   spark: new THREE.MeshBasicMaterial(),
   rock: mat(C.rock, { roughness: 1 }),
   ghostOk: new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.45, depthWrite: false }),
@@ -413,6 +413,8 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
       k.add(tube(0.03, 0.03, 0.02, 6), 'steel', s * 0.4, 0.9, 0.62, [0, 0, 0], false);
       lamp(k, s * 0.84, 0.84, 'fire');
     }
+    windows(k, 0, 0.62, -0.51, 5, 0.18, 0.15, PI);
+    for (const s of [-1, 1]) windows(k, s * 0.7, 0.68, 0.12, 4, 0.17, 0.14, (s * PI) / 2);
     k.add(box(0.7, 0.16, 0.16), 'slate', 0, 0.5, -0.62).add(box(0.72, 0.05, 0.17), 'amber', 0, 0.56, -0.62, [0, 0, 0], false);
     stripes(k, 0, 0.1, 0.92, 0.8, 0.07);
     for (let i = 0; i < 6; i++) { const a = (i / 6) * PI * 2; k.add(box(0.05, 0.16, 0.05), 'steel', Math.sin(a) * 0.35, 0.97, 0.2 + Math.cos(a) * 0.35, [0, a, 0], false); }
@@ -423,7 +425,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     const k = new Kit();
     pad(k, 2, 2);
     k.add(block(1.7, 0.42, 1.7, 0.42, 0.08, 0.05), 'white', 0, 0.08).add(tube(0.76, 0.8, 0.16, 20), 'slate', 0, 0.48).name('glow', hoop(0.74, 0.05), M.study, 0, 0.64);
-    k.add(dome(0.66, 0.85, 20), 'violet', 0, 0.64);
+    k.add(dome(0.66, 0.85, 20), 'plum', 0, 0.64);
     for (const a of [0, 1, 2]) k.add(new THREE.TorusGeometry(0.67, 0.028, 6, 16, PI).scale(1, 0.86, 1), 'white', 0, 0.64, 0, [0, (a * PI) / 3, 0], false);
     k.add(tube(0.18, 0.22, 0.08), 'white', 0, 1.17);
     antenna(k, 0, 1.24, 0, 0.42, 'violet');
@@ -456,6 +458,8 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
       fan(k, s * 0.8, 1.14, -0.95, 0.17);
     }
     vent(k, 0, 1.14, -0.95, 0.6, 0.3);
+    windows(k, 0, 0.62, -0.64, 6, 0.24, 0.24);
+    windows(k, 0, 0.7, -1.26, 9, 0.24, 0.2, PI);
     k.name('sign', box(0.8, 0.16, 0.05), M.plate, 0, 0.92, -0.63);
     k.add(tube(0.52, 0.6, 0.16, 20), 'slate', 0, 0.2, 0.35).add(hoop(0.52, 0.035), 'amber', 0, 0.36, 0.35).name('glow', tube(0.44, 0.44, 0.02), M.glow, 0, 0.37, 0.35);
     k.move({ how: 'spin', rate: 1.3 }, 0, 0.38, 0.35, (o) => o.add(block(0.4, 0.22, 0.4, 0.1, 0.06), 'steel').add(tube(0.1, 0.14, 0.2), 'amber', 0, 0.2, 0));
@@ -476,6 +480,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
       for (let i = 0; i < 6; i++) o.add(new THREE.TorusGeometry(0.12 + i * 0.05, 0.035, 5, 14, PI * 1.5).rotateX(PI / 2 + 0.2), 'dark', 0, 0.2 + i * 0.2, 0, [0, i * 1.3, 0], false);
     });
     for (const a of SIDES) k.put(0, 0, 0, a, () => { k.light(box(0.4, 0.07, 0.03), 'amber', 0, 1.64, 0.76); stripes(k, 0, 0.39, 0.7, 0.9, 0.09); });
+    for (const a of SIDES) windows(k, Math.sin(a) * 0.86, 0.24, Math.cos(a) * 0.86, 4, 0.2, 0.14, a);
     antenna(k, 0.62, 1.88, -0.62, 0.35);
     return k.done();
   },

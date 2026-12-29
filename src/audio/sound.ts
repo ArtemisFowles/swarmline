@@ -17,16 +17,16 @@ const FILES = import.meta.glob<string>('../../assets/sound/*.{mp3,ogg,wav,m4a}',
 const MIX: Partial<Record<SoundName, [loud: number, gap: number]>> = {
   gun: [0.42, 0.05], heavy: [0.55, 0.08], hit: [0.2, 0.05], mortar: [0.6, 0.1], shell: [0.6, 0.12], flame: [0.4, 0.14], venom: [0.45, 0.12], frost: [0.4, 0.4], ping: [0.35, 0.8], arc: [0.42, 0.1], laser: [0.35, 0.12],
   bite: [0.42, 0.09], shield: [0.5, 0.13], splat: [0.2, 0.09], spit: [0.35, 0.15], snap: [0.5, 0.3], destroyed: [0.85, 0.15], broken: [0.7, 0.5],
-  warn: [0.6, 3], wave: [0.6, 2], drone: [0.55, 0.4], built: [0.5, 0.25], goal: [0.6, 0.5], won: [0.8, 1], lost: [0.9, 1], click: [0.8, 0.04],
+  warn: [0.6, 3], wave: [0.6, 2], drone: [0.55, 0.4], built: [0.5, 0.25], goal: [0.6, 0.5], won: [0.8, 1], lost: [0.9, 1], click: [0.8, 0.04], powerOff: [0.5, 0.1], powerOn: [0.5, 0.1],
 };
 const KIND: Record<string, SoundName> = { gun: 'gun', mortar: 'mortar', flame: 'flame', venom: 'venom', frost: 'frost', beacon: 'ping', arc: 'arc', laser: 'laser' };
 /** The sound of a building at work, and how loud it is next to the others. */
-const WORK: Partial<Record<BuildingType, [SoundName, number]>> = {
-  smelter: ['smeltLoop', 0.34], factory: ['pressLoop', 0.3], assembler: ['pressLoop', 0.3], workshop: ['pressLoop', 0.5], lab: ['labLoop', 0.3],
-  drill: ['drillLoop', 0.6], resonator: ['humLoop', 0.6], mast: ['humLoop', 0.25], lens: ['humLoop', 0.25], heart: ['humLoop', 0.25],
+export const WORK: Partial<Record<BuildingType, [SoundName, number]>> = {
+  smelter: ['smeltLoop', 0.34], factory: ['pressLoop', 0.3], assembler: ['assembleLoop', 0.3], workshop: ['workshopLoop', 0.45], core: ['coreLoop', 0.22], lab: ['labLoop', 0.3],
+  drill: ['drillLoop', 0.6], resonator: ['humLoop', 0.6], mast: ['mastLoop', 0.28], lens: ['lensLoop', 0.28], heart: ['heartLoop', 0.4],
 };
 const RAPID: SoundName[] = ['gun', 'heavy', 'hit', 'laser'];
-const LOOPS: SoundName[] = ['droneLoop', 'smeltLoop', 'pressLoop', 'labLoop', 'drillLoop', 'humLoop'];
+const LOOPS: SoundName[] = ['droneLoop', ...Object.values(WORK).map(([n]) => n)];
 
 /** How much each call matters, the seconds before it is repeated, and what plays instead when it cannot be spoken. */
 const CALL: Record<Call, [matters: number, rest: number, instead?: SoundName]> = {
@@ -49,6 +49,8 @@ export class Sound {
   private last = new Map<SoundName, number>();
   private playing = 0;
   private health = new Map<number, number>();
+  /** Which buildings were switched off a moment ago. */
+  private halted = new Map<number, boolean>();
   private warned = 0;
 
   constructor(private r: Renderer, private world: () => World) {
@@ -174,7 +176,7 @@ export class Sound {
 
   /** Forgets the old world, so that loading another one makes no noise. */
   private studied = 0;
-  reset() { this.stopCall(); this.next = undefined; this.said.clear(); this.studied = this.world().research.length; this.health.clear(); this.warned = this.world().wave + (this.world().nextWave - this.world().tick < 200 ? 1 : 0); }
+  reset() { this.stopCall(); this.next = undefined; this.said.clear(); this.studied = this.world().research.length; this.health.clear(); this.halted.clear(); this.warned = this.world().wave + (this.world().nextWave - this.world().tick < 200 ? 1 : 0); }
 
   /** Once per picture. `running`: whether time is passing in the game. */
   update(running: boolean) {
@@ -186,6 +188,9 @@ export class Sound {
         const old = this.health.get(b.id);
         if (old !== undefined && b.hp < old - 0.01) this.play(b.type === 'pylon' ? 'shield' : 'bite', centre(b));
         this.health.set(b.id, b.hp);
+        const was = this.halted.get(b.id);
+        if (was !== undefined && was !== !!b.paused) this.play(b.paused ? 'powerOff' : 'powerOn', centre(b));
+        this.halted.set(b.id, !!b.paused);
       }
       if (w.nextWave - w.tick < 200 && this.warned <= w.wave && !w.lost) { this.warned = w.wave + 1; this.call('warn'); }
       if (w.enemies.length && w.buildings.some((b) => BUILDINGS[b.type].turret && b.done && !b.ammo && w.enemies.some((e) => Math.hypot(e.x - b.x, e.y - b.y) < 12))) this.call('empty');

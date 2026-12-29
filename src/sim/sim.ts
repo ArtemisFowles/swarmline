@@ -515,6 +515,18 @@ function flyToBuilding(w: World, d: Drone, b: Building): boolean {
   return fly(w, d, c.x + Math.cos(a) * 0.6, c.y + Math.sin(a) * 0.6);
 }
 
+/** Waits at a building that has no room for it, or nothing to give. It is drawn circling, so that a crowd shows where things are stuck. */
+function waitAt(w: World, d: Drone, b: Building) {
+  d.holding = b.id;
+  flyToBuilding(w, d, b);
+}
+
+/** Waits where it is, over whichever building that happens to be. */
+function waitHere(w: World, d: Drone) {
+  const b = nearest(w, d.x, d.y, (o) => o.done), c = b && centre(b);
+  if (b && c && Math.hypot(c.x - d.x, c.y - d.y) < 1.5) d.holding = b.id;
+}
+
 /** Digs one ore at a time. False when there is nothing left nearby. */
 function dig(w: World, d: Drone, job: { tile: number }): boolean {
   if (w.ore[job.tile] <= 0) {
@@ -545,7 +557,11 @@ function unload(w: World, d: Drone, only?: Building, squeeze = false) {
   const r = d.cargoType;
   const b = only ? (space(only, r) > 0 ? only : undefined)
     : nearest(w, d.x, d.y, (o) => space(o, r) > 0) ?? (squeeze ? nearest(w, d.x, d.y, (o) => accepts(o, r)) : undefined);
-  if (!b) { d.status = 'storage-full'; return; }
+  if (!b) {
+    d.status = 'storage-full';
+    waitAt(w, d, only ?? nearest(w, d.x, d.y, (o) => accepts(o, r)) ?? getCore(w));
+    return;
+  }
   d.status = 'delivering';
   if (flyToBuilding(w, d, b)) {
     const n = squeeze ? d.cargo : Math.min(d.cargo, space(b, r));
@@ -628,7 +644,7 @@ function stepFeed(w: World, d: Drone, id: number) {
   // Switched off: bring back what it carries, then wait nearby to carry on later.
   if (m.paused) {
     if (d.cargo && roomFor(w, d.cargoType) > 0) unload(w, d, undefined, true);
-    else { d.status = 'standing-by'; flyToBuilding(w, d, m); }
+    else { d.status = 'standing-by'; waitAt(w, d, m); }
     return;
   }
   const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r));
@@ -650,7 +666,7 @@ function stepFeed(w: World, d: Drone, id: number) {
       // Full of this one. Put it away if there is something better to do.
       const stuck = shop ? next : ready.find((r) => m.ore[r] < perCraft(m, r) && !coming(r));
       if (stuck) unload(w, d, undefined, true);
-      else { d.status = 'standing-by'; flyToBuilding(w, d, m); }
+      else { d.status = 'standing-by'; waitAt(w, d, m); }
       return;
     }
     d.status = 'supplying';
@@ -662,7 +678,8 @@ function stepFeed(w: World, d: Drone, id: number) {
   }
   if (!next) {
     d.status = short.length ? 'no-ore' : 'standing-by';
-    if (!short.length) flyToBuilding(w, d, m);
+    if (short.length) waitHere(w, d);
+    else waitAt(w, d, m);
     return;
   }
   d.status = 'supplying';
@@ -720,7 +737,7 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
     if (!to) {
       // Nothing here takes this now. Swap it if a turret is waiting for something else.
       if (!w.buildings.some((b) => feeds(b, d.cargoType)) || mine.some((b) => shotSource(w, b))) unload(w, d, undefined, true);
-      else { d.status = 'standing-by'; flyToBuilding(w, d, post); }
+      else { d.status = 'standing-by'; waitAt(w, d, post); }
       return;
     }
     d.status = 'supplying';
@@ -734,7 +751,7 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
   // With everything full, stand ready with a load for the turret it was sent to.
   let get: ReturnType<typeof shotSource>;
   for (const t of mine.length ? mine : [post]) if ((get = shotSource(w, t))) break;
-  if (!get) { d.status = 'no-ore'; return; }
+  if (!get) { d.status = 'no-ore'; waitHere(w, d); return; }
   d.status = 'supplying';
   if (flyToBuilding(w, d, get.from)) pickUp(d, get.from, get.res, carry(w));
 }
@@ -852,7 +869,7 @@ function stepRepair(w: World, d: Drone, job: { building: number; post: boolean }
     if (flyToBuilding(w, d, from)) pickUp(d, from, 'blue', carry(w));
     return;
   }
-  if (!b) { d.status = 'standing-by'; flyToBuilding(w, d, post!); return; }
+  if (!b) { d.status = 'standing-by'; waitAt(w, d, post!); return; }
   d.status = 'moving';
   if (!flyToBuilding(w, d, b)) return;
   d.status = 'repairing';
@@ -909,6 +926,7 @@ function stepClear(w: World, d: Drone, job: { depot: number; loaded: boolean }, 
 }
 
 function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
+  delete d.holding;
   const job = d.job;
   if (!job) {
     d.status = 'idle';
@@ -959,10 +977,10 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
       if (d.cargo) { unload(w, d, getCore(w)); return; }
       const from = getBuilding(w, job.from);
       if (!from) { d.job = null; return; }
+      // Wait for a full load rather than flying back with scraps.
+      if (from.ore[from.holds] < carry(w)) { d.status = 'no-ore'; waitAt(w, d, from); return; }
       d.status = 'ferrying';
       if (flyToBuilding(w, d, from)) {
-        // Wait for a full load rather than flying back with scraps.
-        if (from.ore[from.holds] < carry(w)) { d.status = 'no-ore'; return; }
         pickUp(d, from, from.holds, carry(w));
       }
     }

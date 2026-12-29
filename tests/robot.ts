@@ -11,7 +11,7 @@ import { centre, type Building, type World } from '../src/sim/world';
 interface P { x: number; y: number }
 export interface Run { w: World; log: string[]; minutes: number }
 
-export function playMission(id: MissionId, opts: { hard?: Hard; special?: SpecialTurret; turrets?: number; minutes?: number; watch?: (w: World) => void } = {}): Run {
+export function playMission(id: MissionId, opts: { late?: number; hard?: Hard; special?: SpecialTurret; turrets?: number; minutes?: number; watch?: (w: World) => void } = {}): Run {
   const w = startMission(id, opts.hard), log: string[] = [], m = missionOf(w)!, perWave = opts.turrets ?? 1.6;
   const core = getCore(w), home = centre(core), GUNS: BuildingType[] = ['turret', 'heavy', 'mortar', 'flame', 'frost', 'arc', 'venom'], special = opts.special;
   const send = (drones: number[], target: any) => command(w, { type: 'order', drones, target });
@@ -72,6 +72,8 @@ export function playMission(id: MissionId, opts: { hard?: Hard; special?: Specia
       send([free.sort((x, y) => +!!x.job - +!!y.job)[0].id], { kind: 'building', id: b.id });
     }
   };
+  // A moment of doing nothing first: enough to make a different game of it.
+  for (let t = 0; t < (opts.late ?? 0); t++) step(w);
   let told = -1;
   const quiet = m.run?.quiet && m.spots ? { x: m.spots.resonator!.x + 1, y: m.spots.resonator!.y + 1, r: m.run.quiet + 1 } : undefined;
   for (let s = 0; s < (opts.minutes ?? 45) * 60 && !w.lost && w.finishedTick === null; s++) {

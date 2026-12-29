@@ -69,9 +69,13 @@ describe('mining', () => {
     mine(w);
     run(w, 30);
     expect(w.drones[0].status).toBe('storage-full');
+    // They came all the way in, and wait over the Core instead of stopping on the way.
+    const core = getCore(w), c = centre(core), full = w.drones.filter((d) => d.status === 'storage-full');
+    expect(full.every((d) => d.holding === core.id && Math.hypot(d.x - c.x, d.y - c.y) < 1)).toBe(true);
     getCore(w).ore.blue = 0;
     run(w, 10);
     expect(getCore(w).ore.blue).toBeGreaterThan(0);
+    expect(w.drones.some((d) => d.holding !== undefined)).toBe(false);
   });
 });
 

@@ -37,6 +37,8 @@ export interface Drone {
   gathering: boolean;
   timer: number;
   status: DroneStatus;
+  /** The building it waits at, because that has no room for it or nothing to give. */
+  holding?: number;
 }
 
 export interface Building {

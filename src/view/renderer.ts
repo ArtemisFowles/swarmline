@@ -11,7 +11,8 @@ import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
 import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plants } from './land';
-import { box, cyl, ink, inkMany, inkOf, inkWidth, shine, solid } from './kit';
+import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, shine, solid, surroundings } from './kit';
+import { bugGeometry } from './bugs';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
 import { type Enemy, centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
@@ -36,102 +37,30 @@ export const DEFAULT_YAW = 25;
 const HOVER = 1.7;
 const sum = (a: Record<Res, number>) => RESOURCES.reduce((n, r) => n + a[r], 0);
 const TYPES = Object.keys(ENEMIES) as EnemyType[];
-/** Body, head and leg colours of each creature. */
-const SKIN: Record<EnemyType, [string, string, string]> = {
-  crawler: [C.bug, '#e9ffa0', '#2b1d33'], runner: ['#ffd23c', '#fff0a0', '#4a2a10'], splitter: ['#35c9a8', '#a8f5e0', '#143a38'],
-  brute: ['#5f7d3a', '#93b050', '#22300f'], beetle: ['#4a63b8', '#8ea4e8', '#1a2040'], spitter: ['#a8e04a', '#5a8a1c', '#2b3a10'],
-  breaker: ['#f0607a', '#ffd0d8', '#4a1020'], raider: ['#5cb8ff', '#d0ecff', '#16304a'], bloater: ['#d9c86a', '#f5edb0', '#4a4010'],
-  burrower: ['#b57a4a', '#e8b888', '#3a2010'], brood: ['#d8b0ee', '#f5e4ff', '#4a2a5a'], splitling: ['#35c9a8', '#a8f5e0', '#143a38'], hatchling: ['#d8b0ee', '#f5e4ff', '#4a2a5a'],
-  ironback: ['#8d97a8', '#e8743c', '#2b2f3a'],
-  warden: ['#6a2f8a', '#ffc93c', '#241030'],
+/** The colour of the light inside each building that works, and how bright it is. */
+const LAMPS: Partial<Record<BuildingType, [string, number]>> = {
+  smelter: ['#ff7a24', 1.25], factory: ['#ffb43c', 1], assembler: ['#ffd27a', 1], workshop: ['#ffe0a0', 0.9], lab: ['#b070ff', 1.2],
+  drill: ['#ff9a3c', 0.8], resonator: ['#8fe0ff', 1], mast: ['#ffc86a', 0.8], lens: ['#ff7ad8', 1], heart: ['#6ffff0', 1.2], core: ['#4fc3ff', 0.55], bay: ['#4fdcff', 0.4],
 };
-const LEGLESS: EnemyType[] = ['bloater'];
-
-/** One merged mesh per kind of creature, drawn many times, so big swarms stay cheap. Faces -z. */
-function bugGeometry(type: EnemyType) {
-  const tint = (g: THREE.BufferGeometry, color: string, x: number, y: number, z: number, ry = 0, rz = 0) => {
-    const o = (g.index ? g.toNonIndexed() : g).rotateZ(rz).rotateY(ry).translate(x, y, z), c = new THREE.Color(color);
-    const n = o.attributes.position.count, a = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) c.toArray(a, i * 3);
-    o.deleteAttribute('uv');
-    return o.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  };
-  const [body, head, dark] = SKIN[type], ball = (r: number, x = 1, y = 1, z = 1, d = 0) => new THREE.IcosahedronGeometry(r, d).scale(x, y, z);
-  const spike = (r: number, h: number, tilt: number) => new THREE.ConeGeometry(r, h, 6).rotateX(tilt);
-  const parts: THREE.BufferGeometry[] = [];
-  const jaws = () => { for (const s of [-1, 1]) parts.push(tint(box(0.06, 0.06, 0.22), dark, s * 0.1, 0.24, -0.5, s * -0.35)); };
-  switch (type) {
-    case 'runner':
-      parts.push(tint(ball(0.24, 0.75, 0.7, 1.8), body, 0, 0.34, 0.12), tint(ball(0.15, 0.9, 0.9, 1.4), head, 0, 0.36, -0.42));
-      for (const s of [-1, 1]) parts.push(tint(spike(0.04, 0.4, 1.2), head, s * 0.1, 0.5, -0.4));
-      break;
-    case 'splitter':
-      // Three bodies in one: that is what it breaks into.
-      parts.push(tint(ball(0.21), body, 0, 0.32, -0.14), tint(ball(0.21), body, -0.17, 0.32, 0.2), tint(ball(0.21), body, 0.17, 0.32, 0.2), tint(ball(0.12), head, 0, 0.32, -0.4));
-      jaws();
-      break;
-    case 'brute':
-      parts.push(tint(ball(0.34, 1.05, 0.85, 1.15), body, 0, 0.36, 0.12), tint(ball(0.2), head, 0, 0.3, -0.32));
-      for (const s of [-1, 1]) parts.push(tint(spike(0.07, 0.34, -1.9), '#f0e6c8', s * 0.17, 0.36, -0.52));
-      for (const z of [-0.08, 0.14, 0.34]) parts.push(tint(spike(0.07, 0.18, 0.3), dark, 0, 0.66 - Math.abs(z) * 0.3, z));
-      break;
-    case 'beetle':
-      // A smooth shell in two halves.
-      for (const s of [-1, 1]) parts.push(tint(new THREE.SphereGeometry(0.36, 8, 5, s < 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI, 0, Math.PI / 2).rotateY(Math.PI / 2 * (s < 0 ? 2 : 2)).scale(1, 1, 1.2), body, s * 0.015, 0.2, 0.08));
-      parts.push(tint(box(0.03, 0.02, 0.8), '#cfe0ff', 0, 0.56, 0.08), tint(ball(0.17, 1.2, 0.8, 1), head, 0, 0.26, -0.4), tint(spike(0.06, 0.34, -1.1), '#cfe0ff', 0, 0.4, -0.55));
-      break;
-    case 'ironback':
-      // Overlapping plates of steel over glowing flesh.
-      parts.push(tint(ball(0.3, 1, 0.7, 1.35), '#e8743c', 0, 0.28, 0.1), tint(ball(0.16, 1.2, 0.9, 1), head, 0, 0.26, -0.44), tint(box(0.36, 0.1, 0.2).rotateX(0.35), body, 0, 0.4, -0.46));
-      for (const [z, wide, high] of [[-0.2, 0.62, 0.5], [0.06, 0.74, 0.58], [0.32, 0.66, 0.5], [0.54, 0.44, 0.38]]) for (const s of [-1, 1]) parts.push(tint(box(wide * 0.56, 0.08, 0.3).rotateX(-0.22), s < 0 ? body : '#a3adbd', s * wide * 0.23, high, z, 0, s * -0.5));
-      for (const z of [-0.18, 0.08, 0.34]) parts.push(tint(spike(0.055, 0.2, 0.35), dark, 0, 0.7 - Math.abs(z - 0.08) * 0.3, z));
-      break;
-    case 'warden':
-      // A crowned hulk with the swarm heart glowing in its back.
-      parts.push(tint(ball(0.36, 1.05, 0.8, 1.3, 1), body, 0, 0.36, 0.1), tint(ball(0.21, 1.1, 0.9, 1), body, 0, 0.36, -0.42), tint(ball(0.17, 1, 1, 1, 1), '#ff4d7a', 0, 0.68, 0.14));
-      for (const s of [-1, 1]) {
-        parts.push(tint(spike(0.07, 0.42, -1.7), head, s * 0.16, 0.32, -0.66));
-        for (const z of [-0.12, 0.14, 0.4]) parts.push(tint(spike(0.07, 0.34, 0.25), head, s * 0.24, 0.68, z, 0, s * -0.12));
-      }
-      for (const [x, h] of [[-0.12, 0.2], [0, 0.28], [0.12, 0.2]]) parts.push(tint(spike(0.05, h, -0.2), head, x, 0.62, -0.42));
-      break;
-    case 'spitter':
-      parts.push(tint(ball(0.28, 1, 0.9, 1.1), body, 0, 0.32, 0.2), tint(cyl(0.08, 0.13, 0.5, 6).rotateX(-0.7), body, 0, 0.5, -0.12), tint(ball(0.14), head, 0, 0.7, -0.3),
-        tint(cyl(0.05, 0.08, 0.16, 6).rotateX(-1.4), dark, 0, 0.72, -0.44), tint(ball(0.16, 1, 1, 1), '#e4ff5a', 0, 0.5, 0.36));
-      break;
-    case 'breaker':
-      // A battering ram.
-      parts.push(tint(ball(0.28, 0.95, 0.8, 1.3), body, 0, 0.32, 0.16), tint(box(0.62, 0.3, 0.16), head, 0, 0.32, -0.42), tint(box(0.5, 0.18, 0.1), dark, 0, 0.32, -0.52));
-      break;
-    case 'raider':
-      parts.push(tint(ball(0.22, 0.9, 0.7, 1.2), body, 0, 0.28, 0.05), tint(ball(0.24, 1, 0.9, 1), '#8a6a4a', 0, 0.5, 0.2), tint(ball(0.14), head, 0, 0.28, -0.3));
-      for (const s of [-1, 1]) parts.push(tint(box(0.07, 0.07, 0.34), dark, s * 0.17, 0.26, -0.5, s * 0.5));
-      break;
-    case 'bloater':
-      parts.push(tint(ball(0.42, 1, 0.92, 1, 1), body, 0, 0.42, 0.05), tint(ball(0.13), head, 0, 0.3, -0.4));
-      for (const [x, y, z] of [[0.2, 0.7, 0.1], [-0.25, 0.62, -0.05], [0.05, 0.76, -0.12], [-0.1, 0.72, 0.25], [0.32, 0.5, -0.12]]) parts.push(tint(ball(0.09), '#8fd03c', x, y, z));
-      for (const s of [-1, 1]) for (const z of [-0.2, 0.28]) parts.push(tint(box(0.14, 0.12, 0.16), dark, s * 0.28, 0.06, z));
-      break;
-    case 'burrower':
-      parts.push(tint(ball(0.25, 1, 0.8, 1.5), body, 0, 0.3, 0.12), tint(spike(0.2, 0.42, -Math.PI / 2), '#e6dccf', 0, 0.28, -0.52));
-      for (const s of [-1, 1]) parts.push(tint(box(0.24, 0.06, 0.2), '#e6dccf', s * 0.34, 0.16, -0.34, s * 0.5));
-      for (const z of [0, 0.22, 0.42]) parts.push(tint(new THREE.TorusGeometry(0.22 - z * 0.12, 0.03, 4, 8), dark, 0, 0.3, z));
-      break;
-    case 'brood':
-      parts.push(tint(ball(0.2, 1, 0.8, 1.2), body, 0, 0.32, -0.16), tint(ball(0.15), head, 0, 0.36, -0.42), tint(ball(0.36, 1, 0.85, 1.2, 1), '#f3d9ff', 0, 0.4, 0.32));
-      for (const [x, y, z] of [[0.18, 0.62, 0.2], [-0.2, 0.58, 0.36], [0.02, 0.7, 0.42], [0.24, 0.48, 0.52], [-0.12, 0.6, 0.6]]) parts.push(tint(ball(0.08), '#b060d8', x, y, z));
-      jaws();
-      break;
-    default:
-      parts.push(tint(ball(0.3, 1, 0.75, 1.25), body, 0, 0.32, 0.12), tint(ball(0.18), head, 0, 0.3, -0.3));
-      jaws();
-  }
-  if (!LEGLESS.includes(type)) for (const s of [-1, 1]) for (const z of [-0.2, 0.05, 0.3]) {
-    parts.push(tint(box(type === 'brute' ? 0.36 : 0.42, 0.06, type === 'brute' ? 0.12 : 0.07), dark, s * 0.38, 0.2, z * 1.2, s * z * -1.4, s * -0.55));
-  }
-  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+const DARK_SIGN: Partial<Record<Res, THREE.Material>> = {};
+/** What a building makes, on an unlit sign. */
+const unlit = (r: Res) => DARK_SIGN[r] ??= Object.assign(M[r].clone(), { color: M[r].color.clone().multiplyScalar(0.3), emissiveIntensity: 0 });
+/** A soft round patch of light. */
+function softSpot(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!, r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [t, a] of [[0, 1], [0.25, 0.62], [0.5, 0.26], [0.75, 0.07], [1, 0]]) r.addColorStop(t, `rgba(255,255,255,${a})`);
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
 }
-
+const FLAT = new THREE.Quaternion(), GLOW_POS = new THREE.Vector3(), GLOW_SIZE = new THREE.Vector3(), FACE = new THREE.Vector3();
+/** The colour each creature bursts in. */
+const BLOOD: Record<EnemyType, string> = {
+  crawler: C.bug, runner: '#ffd23c', splitter: '#35c9a8', brute: '#8fae50', beetle: '#6a88f0', spitter: '#c8f020', breaker: '#f0607a', raider: '#5cb8ff', bloater: '#d9e86a',
+  burrower: '#d09060', brood: '#e09aff', splitling: '#35c9a8', hatchling: '#d8b0ee', ironback: '#ff8a3c', warden: '#b45ae0',
+};
 const HUE_DUST = new THREE.Color('#e0b48c');
 /** Broken ground, one tile in radius: jagged cracks running out from the middle, joined by a few pieces of a ring. */
 function cracks(): THREE.BufferGeometry {
@@ -150,8 +79,8 @@ function cracks(): THREE.BufferGeometry {
 }
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
-interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { reach: number; type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string }
+interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; bank: number; hold: number; angle: number; ring0?: { x: number; y: number; r: number }; px: number; py: number; x: number; y: number; h: number }
+interface BuildingView { reach: number; type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; unlit?: boolean; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string; lit?: { power: number; pane: THREE.MeshStandardMaterial; shine: THREE.MeshBasicMaterial; body: THREE.MeshStandardMaterial } }
 /** `hp` is what its health bar shows: damage counts when the bullet lands. `hit` is when the last one did. */
 interface BugView { x: number; y: number; px: number; py: number; turn: number; hp: number; coming: number; hit: number }
 /** A bullet on its way. The rules decide the hit at the moment of firing, and this lets you see it get there. Times are game time. */
@@ -209,6 +138,12 @@ export class Renderer {
   private fireMesh: THREE.InstancedMesh;
   private shellMesh: THREE.InstancedMesh;
   private pips: THREE.InstancedMesh;
+  /** Patches of light, on the ground and in the air, gathered afresh for every picture. */
+  private glowMesh: THREE.InstancedMesh;
+  private glows = 0;
+  /** The red lamps of buildings that are switched off. */
+  private standby: THREE.InstancedMesh;
+  private standbys = 0;
   /** Lines from drones to what they are repairing. */
   private welds: THREE.LineSegments;
   private range: THREE.LineLoop;
@@ -246,9 +181,12 @@ export class Renderer {
   constructor(readonly canvas: HTMLCanvasElement) {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(C.dark);
     this.scene.add(this.map, this.things);
-    this.scene.add(new THREE.HemisphereLight('#f6f4ff', '#6a5a86', 1.75));
+    this.scene.add(new THREE.HemisphereLight('#eceaff', '#5a4a7a', 1.05));
+    this.scene.environment = surroundings(this.gl);
+    this.scene.environmentIntensity = 0.52;
     this.routes = new THREE.LineSegments(new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthTest: false }));
     this.routes.frustumCulled = false;
@@ -289,6 +227,8 @@ export class Renderer {
     this.items = Object.fromEntries(RESOURCES.map((r) => [r, inked(ITEM_SHAPE[r](), M[r], MAX_ITEMS)])) as typeof this.items;
     this.scene.add(this.fields, this.planPosts, this.area);
     this.bugs = Object.fromEntries(TYPES.map((t) => [t, inked(bugGeometry(t), M.bug, 600)])) as typeof this.bugs;
+    // Their own shadows would only draw stripes on such small round shapes.
+    for (const m of Object.values(this.bugs)) m.receiveShadow = false;
     this.sparkMesh = new THREE.InstancedMesh(box(0.13, 0.13, 0.13), M.spark, 600);
     // Light is added to what is behind it, so fading to black fades it out.
     const light = () => new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
@@ -301,6 +241,11 @@ export class Renderer {
     this.bars = many(box(1, 0.03, 0.12), new THREE.MeshBasicMaterial(), 3000);
     this.quakeMesh = many(cracks(), new THREE.MeshBasicMaterial({ color: '#4a2030', side: THREE.DoubleSide }), 60);
     this.gooMesh = many(new THREE.CircleGeometry(1, 22).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#8fbf2c', roughness: 0.15, transparent: true, opacity: 0.6, depthWrite: false }), 60);
+    const spot = new THREE.MeshBasicMaterial({ map: softSpot(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+    this.glowMesh = many(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), spot, 900);
+    this.glowMesh.receiveShadow = false;
+    this.glowMesh.renderOrder = 3;
+    this.standby = many(mergeGeometries([new THREE.SphereGeometry(0.085, 10, 8), cyl(0.05, 0.06, 0.05).translate(0, -0.09, 0), cyl(0.02, 0.03, 0.6).translate(0, -0.38, 0)])!, new THREE.MeshBasicMaterial(), 300);
     this.pips = many(new THREE.OctahedronGeometry(0.14), new THREE.MeshBasicMaterial(), 2400);
     for (const m of [this.beamMesh, this.ringMesh, this.fireMesh, this.shellMesh, this.pips, this.bars]) m.receiveShadow = false;
     this.bulletMesh = many(new THREE.OctahedronGeometry(0.5, 1), new THREE.MeshBasicMaterial(), 1200);
@@ -572,6 +517,57 @@ export class Renderer {
     return { x: x * c - y * s, y: x * s + y * c };
   }
 
+  private glowAt = new THREE.Matrix4();
+  private glowColor = new THREE.Color();
+  /** Adds a patch of light. `facing`: towards the camera instead of flat on the ground. */
+  private glow(x: number, y: number, z: number, r: number, color: THREE.Color | string, bright: number, facing = false) {
+    if (this.glows >= 900 || bright <= 0.01) return;
+    const q = facing ? this.toCamera : FLAT;
+    this.glowMesh.setMatrixAt(this.glows, this.glowAt.compose(GLOW_POS.set(x, y, z), q, GLOW_SIZE.set(r, r, r)));
+    this.glowMesh.setColorAt(this.glows++, this.glowColor.set(color).multiplyScalar(bright));
+  }
+  private toCamera = new THREE.Quaternion();
+  private lampAt = new THREE.Color();
+
+  /** The lights of a building: warm windows while it works, plain ones while it waits, and none at all once it is switched off. */
+  private drawLights(b: Building, v: BuildingView) {
+    const lamps = LAMPS[b.type];
+    if (!lamps || !b.done) return;
+    const at = v.g.position, def = BUILDINGS[b.type], off = !!b.off || (b.paused && !b.timer), on = b.type === 'core' || b.type === 'bay' || b.timer > 0;
+    if (!v.lit) {
+      const lit = v.lit = { power: off ? 0 : on ? 1 : 0.45, pane: glossy(pane.clone()), shine: shine.clone(), body: glossy(solid.clone()) };
+      lit.pane.emissive.set(lamps[0]);
+      v.model.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        if (o.material === pane) o.material = lit.pane;
+        else if (o.material === shine) o.material = lit.shine;
+        else if (o.material === solid) o.material = lit.body;
+      });
+    }
+    const { lit } = v, want = off ? 0 : on ? 1 : 0.45;
+    // Lamps warm up and die down over a moment, with a flicker on the way.
+    lit.power += Math.sign(want - lit.power) * Math.min(Math.abs(want - lit.power), this.frame * 1.6);
+    const changing = Math.abs(want - lit.power) > 0.02 && !this.still.matches, flicker = changing && Math.sin(this.now * 47 + b.id) > 0.3 ? 0.55 : 1;
+    const breath = on && !this.still.matches ? 0.9 + 0.1 * Math.sin(this.now * (b.type === 'smelter' ? 7 : 2.2) + b.id) * (b.type === 'smelter' ? 0.6 + 0.4 * Math.sin(this.now * 17) : 1) : 1;
+    const inside = Math.max(0, (lit.power - 0.45) / 0.55) * flicker * breath;
+    lit.pane.emissiveIntensity = inside * 0.95;
+    // Daylight on the glass gives way to the light behind it.
+    lit.pane.color.setScalar((0.22 + 0.78 * Math.min(1, lit.power / 0.45)) * (1 - 0.7 * inside));
+    lit.shine.color.setScalar(0.1 + 0.9 * Math.min(1, lit.power / 0.45 * 0.6 + inside * 0.4) * flicker);
+    lit.body.color.setScalar(0.52 + 0.48 * Math.min(1, lit.power / 0.45));
+    const big = Math.max(def.w, def.h), k = inside * lamps[1];
+    this.glow(at.x, at.y + 0.13, at.z, big * 0.95 + 0.7, lamps[0], k * 0.5);
+    this.glow(at.x, at.y + 1.1, at.z, big * 0.72, lamps[0], k * 0.11, true);
+    if (off && this.standbys < 300) {
+      // One red lamp on a dark building.
+      const blink = this.still.matches ? 1 : 0.45 + 0.55 * Math.max(0, Math.sin(this.now * 2.6)), x = at.x + def.w * 0.5 - 0.28, z = at.z + def.h * 0.5 - 0.28;
+      this.standby.setMatrixAt(this.standbys, this.glowAt.makeTranslation(x, at.y + 0.75, z));
+      this.standby.setColorAt(this.standbys++, this.lampAt.set('#ff3040').multiplyScalar(0.4 + blink));
+      this.glow(x, at.y + 0.75, z, 0.75, '#ff2030', blink * 0.95, true);
+      this.glow(x, at.y + 0.13, z, 1.1, '#ff2030', blink * 0.45);
+    }
+  }
+
   private faces?: Partial<Record<EnemyType, string>>;
   /** A small picture of every creature, drawn once. */
   portraits(): Partial<Record<EnemyType, string>> {
@@ -584,9 +580,11 @@ export class Renderer {
     cam.lookAt(0, 0.32, 0);
     sun.position.set(-2, 5, -3);
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), M.bug);
-    const edge = new THREE.Mesh(new THREE.BufferGeometry(), ink);
+    const edge = new THREE.Mesh(new THREE.BufferGeometry(), inkWalk);
     inkWidth.value = 0.014;
-    scene.add(new THREE.HemisphereLight('#fff1fb', '#6b4470', 1.9), sun, mesh, edge);
+    scene.environment = surroundings(gl);
+    scene.environmentIntensity = 0.6;
+    scene.add(new THREE.HemisphereLight('#fff1fb', '#6b4470', 1.2), sun, mesh, edge);
     this.faces = {};
     for (const t of TYPES) {
       mesh.geometry = this.bugs[t].geometry.clone();
@@ -693,7 +691,7 @@ export class Renderer {
   }
   private barrel = 1;
   private burst(type: EnemyType, x: number, y: number) {
-    const color = new THREE.Color(SKIN[type][0]);
+    const color = new THREE.Color(BLOOD[type]);
     for (let i = 0; i < 7; i++) {
       const a = Math.random() * 6.28, s = 1 + Math.random() * 2.5;
       this.spark({ x, y: 0.4, z: y }, Math.cos(a) * s, 2 + Math.random() * 3, Math.sin(a) * s, color);
@@ -717,8 +715,11 @@ export class Renderer {
       if (n < 1200) {
         const [long, wide] = BULLET_LOOK[b.kind], t = Math.max(0, (clock - b.born) / (b.lands - b.born));
         q.setFromUnitVectors(along, size.subVectors(b.to, b.from).normalize());
-        this.bulletMesh.setColorAt(n, b.kind === 'venom' ? HUE.toxic : b.good ? ROUND.ammo : ROUND.raw);
+        const tone = b.kind === 'venom' ? HUE.toxic : b.good ? ROUND.ammo : ROUND.raw;
+        this.bulletMesh.setColorAt(n, tone);
         this.bulletMesh.setMatrixAt(n++, m4.compose(at.lerpVectors(b.from, b.to, t), q, size.set(long, wide, wide)));
+        // It lights the ground it passes over.
+        this.glow(at.x, 0.06, at.z, b.kind === 'heavy' ? 1 : 0.65, tone, 0.3);
       }
       return true;
     });
@@ -788,6 +789,7 @@ export class Renderer {
       this.doors.push(swirl);
     }));
     if (!this.still.matches) for (const d of this.doors) d.rotation.y = this.now * 1.6;
+    (w.siege!.maze!.portals ?? []).forEach((pair, k) => pair.forEach((cell) => { const c = middleOf(cell); this.glow(c.x, 0.07, c.y, 2.5, PORTALS[k], 0.55 + (this.still.matches ? 0 : 0.12 * Math.sin(this.now * 2.4 + k))); }));
     // With something in hand, the arrows already show the way around it.
     const c = ghost && centre(ghost), also = ghost?.ok && c && !wallAt(w, cellAt(c.x, c.y)) ? cellAt(c.x, c.y) : -1, key = `${w.seed},${rev},${also}`;
     if (key === this.wayKey) return;
@@ -831,6 +833,7 @@ export class Renderer {
     this.played = Math.min(0.4, Math.max(0, clock - this.playedTo));
     this.playedTo = clock;
     this.placeCamera(w.size);
+    this.toCamera.setFromUnitVectors(FACE.set(0, 1, 0), GLOW_POS.set(Math.sin(this.yaw) * Math.sin(TILT), Math.cos(TILT), Math.cos(this.yaw) * Math.sin(TILT)));
     this.drawRocks(w);
     this.drawOre(w);
     this.drawStory(w);
@@ -906,6 +909,12 @@ export class Renderer {
       if (w.siege && fillsPad(o.type)) this.outline.scale.set(PAD, 1, PAD);
       else this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
     }
+    for (const [m, n] of [[this.glowMesh, this.glows], [this.standby, this.standbys]] as const) {
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+    this.glows = this.standbys = 0;
     this.gl.render(this.scene, this.camera);
   }
 
@@ -1070,6 +1079,9 @@ export class Renderer {
     const alive = new Set<number>();
     const n = Object.fromEntries(TYPES.map((t) => [t, 0])) as Record<EnemyType, number>, tint = new THREE.Color();
     let pip = 0, dirt = 0, bar = 0;
+    // In a great crowd nobody misses their shadows, and slow machines are glad of it.
+    for (const m of Object.values(this.bugs)) m.castShadow = w.enemies.length <= 150;
+    if (!this.still.matches) gaitTime.value = (gaitTime.value + this.played) % 1000;
     // They stand still for their last moment.
     for (const [id, d] of this.dying) { const v = this.bugViews.get(id); if (v) { v.px = d.x; v.py = d.y; } }
     const waiting: Enemy[] = [...this.dying].map(([id, d]) => ({ id, type: d.type, x: d.x, y: d.y, hp: 0, timer: 0 }));
@@ -1318,6 +1330,8 @@ export class Renderer {
     v.model.scale.y = b.done ? 1 : Math.max(0.05, sum(b.delivered) / sum(def.cost));
     for (const o of v.glow) o.visible = b.timer > 0;
     if (v.movers.length) this.drawWork(w, b, v);
+    this.drawLights(b, v);
+    const dark = !!b.off || (b.paused && !b.timer);
     if (b.done && b.timer > 0 && !this.still.matches && this.played) for (const [x, y, z] of SMOKE[b.type] ?? []) {
       if (Math.random() < this.played * 2.5 && this.puffs.length < 300) this.puffs.push({ x: v.g.position.x + x, y, z: v.g.position.z + z, born: this.now, size: 0.7 + Math.random() * 0.6 });
     }
@@ -1326,9 +1340,10 @@ export class Renderer {
       v.head.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * 0.35;
     }
     const shows = recipeOf(b)?.to ?? b.holds;
-    if (v.signs.length && v.holds !== shows) {
+    if (v.signs.length && (v.holds !== shows || v.unlit !== dark)) {
       v.holds = shows;
-      for (const m of v.signs) m.material = M[shows];
+      v.unlit = dark;
+      for (const m of v.signs) m.material = dark ? unlit(shows) : M[shows];
     }
     if (v.fill) {
       // While old contents are moved out, the heap still shows those.
@@ -1346,16 +1361,42 @@ export class Renderer {
     if (!v) {
       const g = droneModel();
       this.things.add(g);
-      v = { g, cargo: g.getObjectByName('cargo') as THREE.Mesh, ring: g.getObjectByName('ring')!, crate: g.getObjectByName('crate')!, fans: g.children.filter((o) => o.name === 'fan'), px: d.x, py: d.y, x: d.x, y: d.y, h: HOVER };
+      v = { g, cargo: g.getObjectByName('cargo') as THREE.Mesh, ring: g.getObjectByName('ring')!, crate: g.getObjectByName('crate')!, fans: g.children.filter((o) => o.name === 'fan'), bank: 0, hold: 0, angle: 0, px: d.x, py: d.y, x: d.x, y: d.y, h: HOVER };
+      g.rotation.order = 'YXZ';
       this.drones.set(d.id, v);
     }
-    const x = v.px + (d.x - v.px) * alpha, y = v.py + (d.y - v.py) * alpha;
-    const dx = d.x - v.px, dy = d.y - v.py;
+    const [ox, oy] = [v.x, v.y];
+    let x = v.px + (d.x - v.px) * alpha, y = v.py + (d.y - v.py) * alpha;
+    // A drone that waits circles the building, each on a ring of its own, and swoops in when its turn comes.
+    const post = d.holding === undefined ? undefined : getBuilding(w, d.holding), near = post && Math.hypot(d.x - centre(post).x, d.y - centre(post).y) < 1.5;
+    if (post && near && !this.still.matches) {
+      const c = centre(post), big = Math.max(BUILDINGS[post.type].w, BUILDINGS[post.type].h);
+      if (v.hold <= 0) v.angle = Math.atan2(v.g.position.z - c.y, v.g.position.x - c.x);
+      v.ring0 = { x: c.x, y: c.y, r: big / 2 + 0.95 + (d.id % 3) * 0.4 };
+      v.hold = Math.min(1, v.hold + this.played * 1.1);
+    } else v.hold = Math.max(0, v.hold - this.played * 2.6);
+    if (v.hold > 0 && v.ring0) {
+      const c = v.ring0, k = v.hold * v.hold * (3 - 2 * v.hold);
+      // Evenly spread: each eases towards its own place in the round.
+      const crowd = w.drones.filter((o) => o.holding !== undefined && o.holding === d.holding), pace = 0.85;
+      const place = ((w.tick + alpha) / TICKS_PER_SECOND) * pace + (Math.max(0, crowd.indexOf(d)) / Math.max(1, crowd.length)) * Math.PI * 2, off = Math.atan2(Math.sin(place - v.angle), Math.cos(place - v.angle));
+      v.angle += this.played * (pace + (crowd.length ? Math.max(-0.5, Math.min(0.7, off)) : 0));
+      x += (c.x + Math.cos(v.angle) * c.r - x) * k;
+      y += (c.y + Math.sin(v.angle) * c.r - y) * k;
+    }
+    // How far it moved in a twentieth of a second, for where it points.
+    const beat = this.played > 0.001 ? 0.05 / this.played : 0, dx = v.hold > 0 ? (x - ox) * beat : d.x - v.px, dy = v.hold > 0 ? (y - oy) * beat : d.y - v.py;
     if (Math.abs(dx) + Math.abs(dy) > 0.01) {
       const turn = Math.atan2(-dx, -dy) - v.g.rotation.y;
-      v.g.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.2;
-    }
-    const goal = d.status === 'mining' ? 0.85 : HOVER;
+      const by = Math.atan2(Math.sin(turn), Math.cos(turn));
+      v.g.rotation.y += by * 0.2;
+      v.bank += (Math.max(-0.5, Math.min(0.5, by * 0.9 + (v.hold * 0.22))) - v.bank) * 0.1;
+    } else v.bank *= 0.9;
+    const go = Math.min(1, Math.hypot(dx, dy) * 4);
+    v.g.rotation.z = v.bank;
+    v.g.rotation.x += (-0.14 * go - v.g.rotation.x) * 0.1;
+    // Drones that wait fly in layers, like planes over a busy airport.
+    const goal = d.status === 'mining' ? 0.85 : HOVER + v.hold * (0.5 + (d.id % 3) * 0.42);
     v.h += (goal - v.h) * 0.12;
     const bob = this.still.matches ? 0 : Math.sin(time * 3 + d.id) * 0.05;
     v.x = x;
