@@ -156,7 +156,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     blurb: 'Builds the most advanced items, out of three others each. Slow, so build several.', makes: ['frame', 'processor', 'warhead', 'module'] },
   rig: { name: 'Mining rig', w: 3, h: 3, cost: amounts({ blue: 60, plate: 20, sprocket: 10 }), storage: BUFFER, droneCap: 0, hp: 260, buildable: true,
     blurb: 'Stands on ore and digs up everything under and right beside it. Lead a belt out of it.' },
-  stop: { name: 'Train station', w: 3, h: 3, cost: amounts({ blue: 40, plate: 20, sprocket: 10 }), storage: each(200), droneCap: 0, hp: 400, buildable: true,
+  stop: { name: 'Train station', w: 3, h: 3, cost: amounts({ blue: 40, plate: 20, sprocket: 10 }), storage: each(300), droneCap: 0, hp: 400, buildable: true,
     blurb: 'Lay track to another station and a train runs between them. It takes there whatever you choose here.' },
   net: { name: 'Network mast', w: 2, h: 2, cost: amounts({ blue: 30, red: 10 }), storage: NONE, droneCap: 0, hp: 300, buildable: true,
     blurb: 'Drones can work around it, once you send some here to stay.' },

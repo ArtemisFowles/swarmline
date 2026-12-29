@@ -130,10 +130,10 @@ describe('trains', () => {
   });
   it('take no more than there is room for', () => {
     const w = field(), { p, q } = pair(w);
-    p.ore.blue = 200;
+    p.ore.blue = 300;
     q.ore.blue = 150;
     run(w, 60);
-    expect(q.ore.blue).toBe(200);
+    expect(q.ore.blue).toBe(300);
     expect(p.ore.blue).toBe(150);
   });
   it('wait while a station is gone, and go on once it is back', () => {
@@ -265,5 +265,24 @@ describe('stations', () => {
     command(w, { type: 'ship', id: p.id, res: 'blue', on: false });
     expect(p.sends).toEqual([]);
     expect(totalOre(w, 'blue')).toBe(stock + 20);
+  });
+});
+
+describe('better trains', () => {
+  const run = (...research: string[]) => {
+    const w = field(), a = put(w, 'stop', 10, 40, ['blue']), b = put(w, 'stop', 60, 40), plates = put(w, 'depot', 100, 100);
+    plates.holds = 'plate'; plates.ore.plate = 100;
+    w.research.push(...research);
+    command(w, { type: 'lay-rail', points: [middle(w, a), middle(w, b)] });
+    a.ore.blue = 300;
+    let top = 0, ticks = 0;
+    while (!b.ore.blue && ticks++ < 2000) { step(w); top = Math.max(top, linesOf(w)[0].speed); }
+    return { top, ticks, first: b.ore.blue };
+  };
+  it('carry twice as much with one technology, and go 50% faster with the other', () => {
+    const plain = run(), big = run('freight'), fast = run('express');
+    expect([plain.first, big.first, fast.first]).toEqual([150, 300, 150]);
+    expect([plain.top, big.top, fast.top]).toEqual([8, 8, 12]);
+    expect(fast.ticks).toBeLessThan(plain.ticks);
   });
 });

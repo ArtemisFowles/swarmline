@@ -2,6 +2,7 @@ import { BUILDINGS, NOUN, RESOURCES, TICKS_PER_SECOND, TRAIN, amounts, type Amou
 import { beltAt, neighbour } from './belts';
 import { ram } from './combat';
 import { reserved } from './missions';
+import { bonus } from './research';
 import { buildingAt, type GameEvent } from './sim';
 import type { Building, Dir, Line, World } from './world';
 
@@ -150,6 +151,9 @@ export function liftLine(w: World, l: Line): Amounts {
   return amounts({ ...l.load, plate: (l.load.plate ?? 0) + railCost(w, l.tiles) });
 }
 
+/** How much a train carries, how fast it goes in tiles a second, and how fast it gets there and brakes. */
+export const trainStats = (w: World) => ({ holds: TRAIN.holds * bonus(w).cargo, speed: TRAIN.speed * bonus(w).steam, gain: TRAIN.gain * bonus(w).steam });
+
 const onBoard = (l: Line) => RESOURCES.reduce((n, r) => n + (l.load[r] ?? 0), 0);
 /** Room for something that arrives, whether or not the station sends it on as well. */
 const berth = (b: Building, r: Res) => Math.max(0, BUILDINGS.stop.storage[r] - b.ore[r]);
@@ -158,8 +162,8 @@ const waitingFor = (from: Building, to: Building, r: Res) => (from.sends?.includ
 export const freight = (from: Building, to: Building) => RESOURCES.reduce((n, r) => n + waitingFor(from, to, r), 0);
 
 /** Fills the train with a fair share of everything that is ready. */
-function board(l: Line, from: Building, to: Building) {
-  let room = TRAIN.holds - onBoard(l);
+function board(w: World, l: Line, from: Building, to: Building) {
+  let room = trainStats(w).holds - onBoard(l);
   const ready = new Map(RESOURCES.map((r) => [r, waitingFor(from, to, r) - (l.load[r] ?? 0)] as const).filter(([, n]) => n > 0));
   while (room > 0 && ready.size) for (const [r, n] of ready) {
     const k = Math.min(room, n, Math.max(1, Math.floor(room / ready.size)));
@@ -203,7 +207,7 @@ function crossings(w: World, l: Line): number[][] {
 function wayFree(w: World, l: Line): number {
   const past = (i: number) => (l.at - i) * l.way > HOLD, held = (l.claims ?? []).filter((t) => !past(l.tiles.indexOf(t)));
   l.claims = held;
-  const groups = crossings(w, l), brakes = l.speed ** 2 / (2 * TRAIN.gain) + 1;
+  const groups = crossings(w, l), brakes = l.speed ** 2 / (2 * trainStats(w).gain) + 1;
   for (const g of l.way > 0 ? groups : [...groups].reverse()) {
     const ahead = g.filter((i) => !past(i));
     if (!ahead.length || ahead.every((i) => held.includes(l.tiles[i]))) continue;
@@ -235,15 +239,15 @@ export function stepTrains(w: World, ev: GameEvent[]) {
       const ready = freight(here, there), back = freight(there, here), most = Math.max(ready, back);
       l.idle = (l.idle ?? 0) + 1;
       if (!most || (most < TRAIN.worth && l.idle < TRAIN.patience * TICKS_PER_SECOND)) continue;
-      board(l, here, there);
+      board(w, l, here, there);
       l.wait = l.idle = 0;
       l.speed = 0;
       const p = pointOn(w, l, l.at);
       ev.push({ type: 'train', id: l.id, leaves: true, x: p.x, y: p.y });
     }
-    const gain = TRAIN.gain / TICKS_PER_SECOND, open = Math.min(left, wayFree(w, l));
+    const now = trainStats(w), gain = now.gain / TICKS_PER_SECOND, open = Math.min(left, wayFree(w, l));
     if (open < 1e-3 && left > 1e-3) { l.speed = 0; continue; }
-    l.speed = Math.min(l.speed + gain, TRAIN.speed, Math.sqrt(2 * TRAIN.gain * open) + 0.05);
+    l.speed = Math.min(l.speed + gain, now.speed, Math.sqrt(2 * now.gain * open) + 0.05);
     const move = Math.min(open, l.speed / TICKS_PER_SECOND);
     l.at += l.way * move;
     if (l.speed > TRAIN.rams) ram(w, ALONG.map((c) => pointOn(w, l, l.at + c)), ev);

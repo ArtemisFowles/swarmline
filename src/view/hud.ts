@@ -10,7 +10,7 @@ import { goalsOf } from '../sim/objectives';
 import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
 import { centre, guarded, type Building, type Drone, type DroneStatus, type World } from '../sim/world';
 import { homeOf, inReach, zones } from '../sim/zones';
-import { pointOn, cargoText, endOf, freight, linesAt, linesOf } from '../sim/trains';
+import { pointOn, cargoText, endOf, freight, trainStats, linesAt, linesOf } from '../sim/trains';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
 
@@ -165,7 +165,7 @@ function lineText(w: World, id: number): string {
   if (!l.wait && !l.speed) return 'Waiting for another train to clear the crossing.';
   if (!l.wait) return load ? `On its way with ${load}.` : 'On its way, empty, to fetch something.';
   if (load) return `Unloading ${load}. The station is full of it.`;
-  return freight(here, there) + freight(there, here) ? `At a station. It leaves with ${TRAIN.worth} items or more, or after a short wait.` : 'Nothing to carry. Choose at each station what it sends.';
+  return freight(here, there) + freight(there, here) ? `At a station. It leaves with ${TRAIN.worth} items or more, or after a short wait, and has room for ${trainStats(w).holds}.` : 'Nothing to carry. Choose at each station what it sends.';
 }
 
 /** Which networks these drones belong to, once there is more than one. */

@@ -17,9 +17,10 @@ export interface Bonus {
   blast: number; toxic: number;
   drones: number;
   /** Added to the reach of network masts. */ signal: number;
+  /** How much trains carry, and how fast they go. */ cargo: number; steam: number;
   /** Speed of every machine. */ pace: number;
 }
-const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0, signal: 0, pace: 1 };
+const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0, signal: 0, cargo: 1, steam: 1, pace: 1 };
 
 export interface Upgrade {
   id: string; name: string; text: string;
@@ -60,7 +61,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'kits', name: 'Repair kits', text: 'Drones repair twice as fast, for half the ore', after: ['holds'], cost: { plate: 30, sprocket: 20 }, gives: { repair: 2 }, row: 0 },
   { id: 'rig', name: 'Mining rig', text: 'New building: digs up ore by itself, straight onto a belt', after: ['holds', 'furnaces'], cost: { screw: 40, sprocket: 30 }, unlocks: 'rig', row: 1.25 },
   { id: 'arc', name: 'Tesla coil', text: 'New turret: chain lightning', after: ['furnaces', 'frost'], cost: { plate: 50, sprocket: 40, coil: 30 }, unlocks: 'arc', row: 2.75 },
-  { id: 'train', name: 'Trains', text: 'New building: stations, with a train between them', after: ['furnaces'], cost: { plate: 40, sprocket: 20 }, unlocks: 'stop', where: 'wide', row: 3.85 },
+  { id: 'train', name: 'Trains', text: 'New building: stations, with a train between them', after: ['furnaces'], cost: { plate: 40, sprocket: 20 }, unlocks: 'stop', where: 'wide', row: 7.9 },
   { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', after: ['rapid', 'mortar'], cost: { ammo: 40, sprocket: 30 }, gives: { range: 2 }, row: 4.95 },
   { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', after: ['mortar', 'flame'], cost: { sprocket: 10, chem: 40 }, unlocks: 'venom', row: 6.5 },
   // Several assemblers side by side, and verdanite.
@@ -69,9 +70,11 @@ export const UPGRADES: Upgrade[] = [
   { id: 'mend', name: 'Living shields', text: 'Pylons mend by themselves even while under attack', after: ['kits', 'arc'], cost: { coil: 60, cell: 40 }, gives: { mend: 6 }, row: 2 },
   { id: 'belts2', name: 'Express belts', text: 'Belts carry 100% more', after: ['rig', 'arc'], cost: { sprocket: 50, coil: 80 }, gives: { belt: 2 }, row: 3 },
   { id: 'circuit', name: 'Circuits', text: 'Assemblers can make circuits, from coils and plates', after: ['arc'], cost: { coil: 100, cell: 40 }, teaches: ['circuit'], row: 4 },
+  { id: 'express', name: 'Faster trains', text: 'Trains go 50% faster', after: ['train'], cost: { sprocket: 60, cell: 30 }, gives: { steam: 1.5 }, where: 'wide', row: 7.9 },
   { id: 'drums', name: 'Drum magazines', text: 'Turrets hold 100% more shots', after: ['range'], cost: { ammo: 80, shell: 30 }, gives: { shots: 2 }, row: 5.9 },
   { id: 'blast', name: 'Bigger blasts', text: 'Mortar shells hit a 40% wider area', after: ['range', 'venom'], cost: { shell: 40, chem: 40 }, gives: { blast: 1.4 }, row: 6.9 },
   // Alloy and circuits.
+  { id: 'freight', name: 'Heavy freight', text: 'Trains carry twice as much', after: ['express'], cost: { plate: 120, coil: 60, cell: 40 }, gives: { cargo: 2 }, where: 'wide', row: 8 },
   { id: 'fabricator', name: 'Fabricator', text: 'New building: makes frames and processors, from three items each', after: ['alloy', 'belts2', 'circuit'], cost: { cell: 40, circuit: 100 }, unlocks: 'fabricator', teaches: ['frame', 'processor'], row: 3 },
   { id: 'damage2', name: 'Dense rounds', text: 'Every shot does 60% more damage', after: ['alloy', 'drums'], cost: { shell: 60, cell: 40 }, gives: { damage: 1.6 }, row: 4 },
   { id: 'laser', name: 'Laser', text: 'New turret: a beam through the whole crowd', after: ['circuit', 'range'], cost: { cell: 60, circuit: 80 }, unlocks: 'laser', row: 5 },
