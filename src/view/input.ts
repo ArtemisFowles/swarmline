@@ -5,6 +5,7 @@ import { beltAt } from '../sim/belts';
 import { BUILDINGS, type BuildingType, type Res } from '../sim/data';
 import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
 import { planShield } from '../sim/shields';
+import { NOWHERE, homeOf, zoneAt, zones } from '../sim/zones';
 import { linesOf, planRail, stationAt, type RailPlan } from '../sim/trains';
 import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
@@ -21,7 +22,7 @@ export class Input {
   enemy: number | null = null;
   ghost: Ghost | null = null;
   /** The drawing tool in hand, the tile under the pointer, and the belt path being drawn. */
-  tool: 'belt' | 'shield' | 'rail' | 'remove' | null = null;
+  tool: 'belt' | 'shield' | 'rail' | 'remove' | 'zone' | null = null;
   hover: number | null = null;
   trace: Trace | null = null;
   /** Shield tool: the last corner placed. */
@@ -91,6 +92,27 @@ export class Input {
   reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = this.enemy = this.line = null; }
 
   select(ids: number[]) { this.selected = new Set(ids); this.building = this.belt = this.enemy = this.line = null; }
+
+  /** Lets the player choose another network for the selected drones. */
+  pickZone() {
+    if (this.tool === 'zone') { this.tool = null; return; }
+    if (!this.selected.size || !this.world().zones) return;
+    this.cancelTool();
+    this.tool = 'zone';
+  }
+  /** The drone network to point out: null to show them all alike, undefined for none. */
+  net(): number | null | undefined {
+    const w = this.world();
+    if (!w.zones) return undefined;
+    if (this.tool === 'zone' && this.hover !== null && this.hover >= 0) return zoneAt(w, (this.hover % w.size) + 0.5, Math.floor(this.hover / w.size) + 0.5);
+    if (this.ghost || this.tool === 'zone') return null;
+    if (this.selected.size) {
+      const homes = new Set(w.drones.filter((d) => this.selected.has(d.id)).map((d) => homeOf(w, d)));
+      return homes.size === 1 ? [...homes][0] : null;
+    }
+    const b = this.building === null ? undefined : w.buildings.find((o) => o.id === this.building);
+    return b && (b.type === 'net' || b.type === 'core') ? b.id : undefined;
+  }
 
   /** Picks up a drawing tool, or puts it away if it is already in hand. */
   use(tool: 'belt' | 'shield' | 'rail' | 'remove') {
@@ -418,6 +440,13 @@ export class Input {
       if (this.touch) this.hover = null;
       return;
     }
+    if (this.tool === 'zone') {
+      // The mast itself, or any place in its network.
+      const p = this.r.spotAt(x, y), at = zoneAt(w, p.x, p.y);
+      if (at === NOWHERE || !zones(w).length) this.send({ type: 'order', drones: [...this.selected], target: { kind: 'ground', x: p.x, y: p.y } });
+      else { this.send({ type: 'assign-zone', drones: [...this.selected], zone: at }); this.tool = null; }
+      return;
+    }
     if (this.tool === 'rail') { this.point(this.tileAt(x, y)); this.hover = null; return; }
     let drone: number | null = null, best = this.touch ? 30 : 22;
     for (const d of w.drones) {
@@ -428,7 +457,7 @@ export class Input {
     if (this.touch && this.selected.size) {
       // No right button on touch: with drones selected, tapping something useful is an order.
       const ore = w.ore[Math.floor(p.y) * w.size + Math.floor(p.x)] > 0;
-      if (ore || this.loadAt(x, y) || (b && b.type !== 'core')) { this.order(x, y); return; }
+      if (ore || this.loadAt(x, y) || (b && (b.type !== 'core' || w.zones))) { this.order(x, y); return; }
     }
     if (drone !== null) {
       if (e.shiftKey) {

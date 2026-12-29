@@ -14,6 +14,7 @@ import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plant
 import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, shine, solid, surroundings } from './kit';
 import { Rails } from './rails';
 import { linesAt } from '../sim/trains';
+import { homeOf, reachOf, zoneAt, zones } from '../sim/zones';
 import { bugGeometry } from './bugs';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
@@ -209,7 +210,8 @@ export class Renderer {
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(C.dark);
-    this.scene.add(this.rails.group, this.map, this.things);
+    this.nets.frustumCulled = false;
+    this.scene.add(this.rails.group, this.nets, this.map, this.things);
     this.scene.add(new THREE.HemisphereLight('#eceaff', '#5a4a7a', 1.05));
     this.scene.environment = surroundings(this.gl);
     this.scene.environmentIntensity = 0.52;
@@ -972,7 +974,8 @@ export class Renderer {
   }
 
   draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null,
-    wall: { points: number[]; ok: boolean } | null, area: Area | null, rail: { tiles: number[]; ok: boolean } | null) {
+    wall: { points: number[]; ok: boolean } | null, area: Area | null, rail: { tiles: number[]; ok: boolean } | null, zone?: number | null) {
+    this.drawNets(w, zone);
     const inHand = !!ghost;
     if (ghost?.unseen) ghost = null;
     this.frame = Math.min(0.1, Math.max(0, time - this.now));
@@ -1048,12 +1051,13 @@ export class Renderer {
       this.outline.scale.set(s, 1, s);
     }
     const o = ghost ?? sel;
-    this.range.visible = !!o && !!BUILDINGS[o.type].turret;
+    const mast = ghost?.type === 'net';
+    this.range.visible = !!o && (!!BUILDINGS[o.type].turret || mast);
     if (o) {
       const c = centre(o), def = BUILDINGS[o.type];
-      if (def.turret) {
+      if (def.turret || mast) {
         this.range.position.set(c.x, 0.06 + (this.land ? this.rise(o) : 0), c.y);
-        this.range.scale.setScalar(reach(w, o));
+        this.range.scale.setScalar(mast ? reachOf(w, o) : reach(w, o));
       }
       this.outline.position.set(c.x, 0.05 + this.rise(o), c.y);
       if (w.siege && fillsPad(o.type)) this.outline.scale.set(PAD, 1, PAD);
@@ -1066,6 +1070,44 @@ export class Renderer {
     }
     this.glows = this.standbys = 0;
     this.gl.render(this.scene, this.camera);
+  }
+
+  /** The edges of the drone networks, shown while they matter. The one that `zone` names stands out. */
+  private nets = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide }));
+  private netKey = '';
+  private drawNets(w: World, zone: number | null | undefined) {
+    const all = zone === undefined ? [] : zones(w), key = all.map((z) => [z.id, z.x, z.y, z.reach]).join() + `:${zone}`;
+    this.nets.visible = all.length > 0;
+    if (!all.length || key === this.netKey) return;
+    this.netKey = key;
+    const p: number[] = [], c: number[] = [], paint = new THREE.Color();
+    const strip = (x0: number, y0: number, x1: number, y1: number, on: boolean) => {
+      const len = Math.hypot(x1 - x0, y1 - y0), wide = on ? 0.16 : 0.1, nx = (-(y1 - y0) / len) * wide, ny = ((x1 - x0) / len) * wide;
+      const h0 = this.ground(x0, y0) + 0.08, h1 = this.ground(x1, y1) + 0.08;
+      p.push(x0 - nx, h0, y0 - ny, x1 - nx, h1, y1 - ny, x1 + nx, h1, y1 + ny, x0 - nx, h0, y0 - ny, x1 + nx, h1, y1 + ny, x0 + nx, h0, y0 + ny);
+      paint.set(on ? '#7fe9ff' : '#cfc4ff');
+      for (let k = 0; k < 6; k++) c.push(paint.r, paint.g, paint.b);
+    };
+    const pick = (id: number) => zone === null || id === zone;
+    for (const z of all) {
+      const n = Math.round(z.reach * 8);
+      for (let k = 0; k < n; k++) {
+        // Dashes, and none where another network goes on.
+        if (!pick(z.id) && k % 4 > 1) continue;
+        const a = (k / n) * Math.PI * 2, b = ((k + 1) / n) * Math.PI * 2, r = z.reach;
+        if (zoneAt(w, z.x + Math.cos(a) * r * 0.995, z.y + Math.sin(a) * r * 0.995) === z.id) strip(z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, z.x + Math.cos(b) * r, z.y + Math.sin(b) * r, pick(z.id));
+      }
+    }
+    // Where two masts meet, the border runs halfway between them.
+    all.slice(1).forEach((a, i) => all.slice(i + 2).forEach((b) => {
+      const d = Math.hypot(b.x - a.x, b.y - a.y), half = Math.sqrt(Math.max(0, a.reach ** 2 - (d / 2) ** 2)), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d;
+      for (let t = -half; t < half; t += 0.5) {
+        const x = (a.x + b.x) / 2 - uy * t, y = (a.y + b.y) / 2 + ux * t;
+        if (zoneAt(w, x - ux * 0.05, y - uy * 0.05) === a.id && zoneAt(w, x + ux * 0.05, y + uy * 0.05) === b.id) strip(x, y, x - uy * 0.5, y + ux * 0.5, pick(a.id) || pick(b.id));
+      }
+    }));
+    this.nets.geometry.dispose();
+    this.nets.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)).setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
   }
 
   private paint(g: THREE.Group, m: THREE.Material) {
@@ -1657,6 +1699,10 @@ export class Renderer {
         const all = machine(w);
         warn = !!b.off || (!!all && !b.timer);
         text = b.off ? 'Broken: repair it' : b.timer ? 'Running' : !all ? 'In place' : noisy(w) ? 'Too loud: drones are mining here' : 'Waiting';
+      } else if (b.type === 'net') {
+        const n = w.drones.filter((d) => homeOf(w, d) === b.id).length;
+        warn = !n;
+        text = n ? `${n} ${n === 1 ? 'drone' : 'drones'} in this network` : 'No drones assigned';
       } else if (b.type === 'stop') {
         const off = b.sends ?? [], here = RESOURCES.filter((r) => b.ore[r] && !off.includes(r)), lines = linesAt(w, b).length;
         warn = !lines;

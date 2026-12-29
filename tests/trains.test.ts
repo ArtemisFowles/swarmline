@@ -7,6 +7,7 @@ import { createWide, createWorld, makeBuilding, migrate, type Building, type Wor
 /** A bare, wide field with a Core and no swarm. */
 function field(): World {
   const w = createWide(5);
+  delete w.zones; // tests/zones.test.ts has those
   w.rocks = w.rocks.map(() => 0);
   if (w.high) w.high = w.high.map(() => 0);
   w.ore = w.ore.map(() => 0);

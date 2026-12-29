@@ -56,7 +56,7 @@ const LONG: Objective[] = [
   { title: 'Destroy a nest', goal: 1, progress: (w) => (w.nests ? w.nests - w.enemies.filter((e) => e.type === 'nest').length : 1),
     hint: `A siege cannon does it from far away. Research it, make warheads in a fabricator, and build it within ${BUILDINGS.cannon.turret!.range} tiles. Every nest gone makes waves ${NEST.share * 100}% smaller and frees the verdanite beside it. The first one also opens the rest of the research tree. The Gate takes more than two nests can give.` },
   { title: 'Research the Gate', goal: 1, progress: (w) => +w.research.includes('gate'),
-    hint: 'It is at the far right of the research tree, behind the drone network, fortress shields and Mark 3 machines.' },
+    hint: 'It is at the far right of the research tree, behind more drones, fortress shields and Mark 3 machines.' },
   { title: 'Build the Gate', goal: 1, progress: (w) => built(w, 'gate'),
     hint: 'It needs 5 by 5 tiles of level ground, room for belts, and turrets all around. It cannot be moved once its first stage has started.' },
   ...GATE.stages.map((s, k): Objective => ({ title: `The Gate, stage ${k + 1} of ${GATE.stages.length}: ${s.name}`, goal: 100, show: 'percent',

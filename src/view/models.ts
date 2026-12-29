@@ -391,6 +391,20 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     });
     return g;
   },
+  /** A tall mast that keeps drones in touch. */
+  net() {
+    const k = new Kit();
+    pad(k, 2, 2);
+    k.add(block(1.3, 0.3, 1.3, 0.3, 0.08, 0.05), 'white', 0, 0.08).add(block(0.8, 0.14, 0.8, 0.2, 0.04), 'slate', 0, 0.36);
+    for (const a of SIDES) k.put(0, 0, 0, a, () => { k.light(box(0.4, 0.05, 0.04), 'cyan', 0, 0.24, 0.63).add(pipe(0.03, [0.62, 0.14, 0.62], [0.36, 0.7, 0.36], [0.1, 1.5, 0.1]), 'steel'); });
+    k.add(block(0.24, 1.9, 0.24, 0.06, 0.03, 0.05), 'white', 0, 0.45).add(box(0.2, 0.08, 0.2), 'amber', 0, 1.2).add(block(0.4, 0.12, 0.4, 0.1, 0.03), 'slate', 0, 1.62);
+    k.light(hoop(0.42, 0.045), 'cyan', 0, 1.95).light(hoop(0.3, 0.04), 'cyan', 0, 2.2).add(tube(0.05, 0.08, 0.5, 8), 'steel', 0, 2.3).light(new THREE.IcosahedronGeometry(0.1), 'amber', 0, 2.84);
+    dish(k, 0.52, 0.38, 0.5, 0.22, 0.6);
+    dish(k, -0.52, 0.38, -0.5, 0.18, 2.6);
+    lamp(k, 0.82, -0.82);
+    lamp(k, -0.82, 0.82);
+    return k.done();
+  },
   /** A shed that is open on all four sides, so that track can come in from anywhere, with a crane under its roof. */
   stop() {
     const k = new Kit();

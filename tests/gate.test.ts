@@ -18,7 +18,8 @@ const near = (w: World, type: BuildingType, cx: number, cy: number, ok: (x: numb
   for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) { const k = Math.hypot(x - cx, y - cy); if (k < d && ok(x, y) && canPlace(w, type, x, y)) { d = k; best = [x, y]; } }
   return best!;
 };
-const calm = (w: World) => { w.nextWave = Infinity; return w; };
+/** Without waves, and without drone networks: tests/zones.test.ts has those. */
+const calm = (w: World) => { w.nextWave = Infinity; delete w.zones; return w; };
 const withGate = (seed = 3) => { const w = calm(createWide(seed)), [x, y] = near(w, 'gate', 64, 64); return { w, g: put(w, 'gate', x, y) }; };
 const fill = (g: Building) => { for (const [r, n] of GATE.stages[g.stage ?? 0].needs) g.ore[r] = n; };
 

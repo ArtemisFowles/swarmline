@@ -39,6 +39,8 @@ export interface Drone {
   status: DroneStatus;
   /** The building it waits at, because that has no room for it or nothing to give. */
   holding?: number;
+  /** The mast whose network it belongs to. Without one it is the Core's. */
+  zone?: number;
 }
 
 export interface Building {
@@ -251,6 +253,8 @@ export interface World {
   buildings: Building[];
   drones: Drone[];
   belts: Belt[];
+  /** Drones only work inside their own network. Games on wide maps from before there were networks go on without. */
+  zones?: boolean;
   /** Train lines, if there are any. */
   lines?: Line[];
   /** Pairs of pylons with a shield between them. */
@@ -583,6 +587,7 @@ export const createWide = (seed: number, mode?: ModeId) => createWorld(seed, mod
 export function createWorld(seed: number, mode?: ModeId, across = MAP_SIZE): World {
   const w = bareWorld(seed, across / 2 - 1, across / 2 - 1, across), size = w.size, rand = rng(seed), c = centre(w.buildings[0]);
   if (mode) w.mode = mode;
+  if (across === WIDE_MAP) w.zones = true;
 
   const distToCore = (i: number) => Math.hypot((i % size) + 0.5 - c.x, Math.floor(i / size) + 0.5 - c.y);
 

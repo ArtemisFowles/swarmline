@@ -8,7 +8,8 @@ import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, ca
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
-import { centre, guarded, type Building, type DroneStatus, type World } from '../sim/world';
+import { centre, guarded, type Building, type Drone, type DroneStatus, type World } from '../sim/world';
+import { homeOf, inReach, zones } from '../sim/zones';
 import { pointOn, cargoText, endOf, freight, linesAt, linesOf } from '../sim/trains';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
@@ -70,6 +71,8 @@ const KEYS = {
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
     ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off or across one to split'],
+    ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Use belts or trains to move things between them'],
+    ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
     ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track'],
     ['6', 'Shield wall: click each corner in turn, at any angle. Click a pylon to join it. Right-click to end'],
     ['7, 8, 0', 'Smelter, ammo factory and assembler'],
@@ -99,6 +102,7 @@ const KEYS = {
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
     ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger. Two fingers move the map'],
+    ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. To move some, select them and tap another mast'],
     ['Trains', 'Build two stations, pick Track, then tap one and the other. Tap in between to steer the track. Then choose what each station sends'],
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
     ['Remove', 'Pick Remove below, then tap things. Hold a finger still for a moment, then drag, to clear an area'],
@@ -148,6 +152,11 @@ function stopText(w: World, b: Building): string {
   const says = off.length ? `Sends ${list(off.map((r) => NOUN[r]))}: ${list(off.map((r) => String(b.ore[r])))} ready.` : 'Sends nothing yet. Choose below what goes on the train.';
   return `${says} ${here.length ? `Arrived: ${list(here.map((r) => `${b.ore[r]} ${NOUN[r]}`))}. ` : ''}${lines.length ? '' : 'Lay track from here to another station.'}`;
 }
+/** Who works around a mast. */
+function netText(w: World, b: Building): string {
+  const n = w.drones.filter((d) => homeOf(w, d) === b.id).length;
+  return n ? `${n} ${n === 1 ? 'drone works' : 'drones work'} here, and nowhere else.` : SMALL.matches ? 'No drones yet. Select some, then tap this mast.' : 'No drones yet. Select some, then right-click this mast.';
+}
 /** What the train of a line is up to. */
 function lineText(w: World, id: number): string {
   const l = linesOf(w).find((o) => o.id === id)!, here = endOf(w, l, l.way < 0), there = endOf(w, l, l.way > 0);
@@ -156,6 +165,14 @@ function lineText(w: World, id: number): string {
   if (!l.wait) return load ? `On its way with ${load}.` : 'On its way, empty, to fetch something.';
   if (load) return `Unloading ${load}. The station is full of it.`;
   return freight(here, there) + freight(there, here) ? `At a station. It leaves with ${TRAIN.worth} items or more, or after a short wait.` : 'Nothing to carry. Choose at each station what it sends.';
+}
+
+/** Which networks these drones belong to, once there is more than one. */
+function homes(w: World, ds: Drone[]): string {
+  const all = zones(w);
+  if (all.length < 2) return '';
+  const core = ds.filter((d) => homeOf(w, d) === all[0].id).length;
+  return core === ds.length ? ' · Core network' : core ? ` · ${core} in the Core network, ${ds.length - core} elsewhere` : ' · Mast network';
 }
 
 function gateText(w: World, b: Building): string {
@@ -713,8 +730,13 @@ export class Hud {
     $('aims').hidden = !aims;
     document.body.classList.toggle('aiming', small && aims);
     if (aims) for (const a of Object.keys(AIMS)) attr($(`aim-${a}`), 'aria-pressed', (b!.aim ?? 'first') === a);
+    text('p-zone-text', small ? 'Move' : 'Move to another network');
+    $('p-zone').hidden = !w.zones || !!tool || !!ghost || !selected.size || zones(w).length < 2;
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
-    if (tool === 'shield') {
+    if (tool === 'zone') {
+      text('p-title', 'Move drones');
+      text('p-text', `Click the mast ${selected.size === 1 ? 'this drone' : `these ${selected.size} drones`} should work around, or the Core.`);
+    } else if (tool === 'shield') {
       const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
       text('p-title', 'Shield wall');
       text('p-text', this.input.corner === null ? 'Click where the first corner goes, or on a pylon to continue from it.'
@@ -749,12 +771,12 @@ export class Hud {
       text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
-      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
+      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y) ? (ghost.type === 'net' ? 'There is a drone network here already. Masts go farther out.' : 'No drone network here. Build a network mast first.') : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);
       text('p-text', b.raise ? `On its way to Mark ${(b.mark ?? 1) + 1}, and still working. Brought: ${RESOURCES.filter((r) => billOf(b)[r]).map((r) => `${broughtTo(b)[r]} of ${billOf(b)[r]} ${NOUN[r]}`).join(', ')}. ${crewOf(w, b.id) ? `Drones on it: ${crewOf(w, b.id)}` : 'Drones come once the parts have been made.'}` : b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
-        ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'gate' ? gateText(w, b) : b.type === 'workshop' ? shopText(b) : b.type === 'stop' ? stopText(w, b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
+        ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'gate' ? gateText(w, b) : b.type === 'workshop' ? shopText(b) : b.type === 'stop' ? stopText(w, b) : b.type === 'net' ? netText(w, b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${b.type === 'cannon' ? nestText(w, b) : ''}${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : w.queue.length ? `${upgrade(w.queue[0])!.name} waits until a nest is destroyed. Pick something else in Research, or go and break one.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
@@ -772,7 +794,7 @@ export class Hud {
       const n = new Map<string, number>();
       for (const d of w.drones) if (selected.has(d.id)) n.set(STATUS[d.status], (n.get(STATUS[d.status]) ?? 0) + 1);
       text('p-title', `${selected.size} ${selected.size === 1 ? 'drone' : 'drones'}`);
-      text('p-text', [...n].map(([s, k]) => (selected.size === 1 ? s : `${k} ${s}`)).join(' · '));
+      text('p-text', [...n].map(([s, k]) => (selected.size === 1 ? s : `${k} ${s}`)).join(' · ') + homes(w, w.drones.filter((d) => selected.has(d.id))));
     }
   }
 
@@ -846,6 +868,10 @@ export class Hud {
     for (const sh of shields(w)) for (const t of sh.tiles) g.fillRect(t % n, Math.floor(t / n), 1, 1);
     g.fillStyle = '#e6d9ea';
     for (const b of w.belts) g.fillRect(b.tile % n, Math.floor(b.tile / n), 1, 1);
+    // Drone networks.
+    g.strokeStyle = '#7fe9ffb0';
+    g.lineWidth = n / 140;
+    for (const z of zones(w)) { g.beginPath(); g.arc(z.x, z.y, z.reach, 0, 7); g.stroke(); }
     // Track, and where each train is.
     for (const l of linesOf(w)) {
       g.strokeStyle = '#ffc23c';

@@ -19,7 +19,8 @@ const free = (w: World, type: BuildingType, ok: (x: number, y: number) => boolea
   for (let y = 0; y < w.size; y++) for (let x = 0; x < w.size; x++) if (ok(x, y) && canPlace(w, type, x, y)) spots.push([x, y]);
   return spots.sort((a, b) => Math.hypot(a[0] - m, a[1] - m) - Math.hypot(b[0] - m, b[1] - m))[0];
 };
-const calm = (w: World) => { w.nextWave = Infinity; return w; };
+/** Without waves, and without drone networks: tests/zones.test.ts has those. */
+const calm = (w: World) => { w.nextWave = Infinity; delete w.zones; return w; };
 
 describe('machine upgrades', () => {
   const ready = (research = ['furnaces']) => {
@@ -121,7 +122,7 @@ describe('wide maps', () => {
     expect(small.high ?? small.vents ?? small.nests).toBeUndefined();
   });
   it.each(SEEDS)('seed %i has everything, in reach', (seed) => {
-    const w = createWide(seed), n = w.size, mid = n / 2, far = (i: number) => Math.hypot((i % n) + 0.5 - mid, Math.floor(i / n) + 0.5 - mid);
+    const w = calm(createWide(seed)), n = w.size, mid = n / 2, far = (i: number) => Math.hypot((i % n) + 0.5 - mid, Math.floor(i / n) + 0.5 - mid);
     expect(nestsOf(w)).toHaveLength(NEST.count);
     const high = w.high!.flatMap((h, i) => (h ? [i] : []));
     expect(high.length).toBeGreaterThan(120);

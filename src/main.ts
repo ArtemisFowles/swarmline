@@ -2,6 +2,7 @@ import './style.css';
 import { beltAt, wholeLine } from './sim/belts';
 import { GATE, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
 import { UPGRADES, allowed, unlocked } from './sim/research';
+import { zones } from './sim/zones';
 import { INSIDE, linesOf } from './sim/trains';
 import { goalsOf } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
@@ -161,6 +162,8 @@ function onKey(k: string) {
   if ((k === 'j' || k === 'k') && !unlocked(world, 'stop')) hud.toast(allowed(world, 'lab') ? 'Trains have to be researched first' : 'There are no trains here');
   else if (k === 'j') input.startPlacing('stop');
   else if (k === 'k') input.use('rail');
+  if (k === 'i' && unlocked(world, 'net')) input.startPlacing('net');
+  if (k === 'p') { if (input.selected.size && world.zones && zones(world).length < 2) hud.toast('Build a network mast first'); else if (input.selected.size) input.pickZone(); else if (world.zones) hud.toast('Select some drones first'); }
   if (k === '7') input.startPlacing('smelter');
   if (k === '8') input.startPlacing('factory');
   if (k === 'tab') input.flipDepot();
@@ -228,6 +231,7 @@ $('demolish').onclick = demolish;
 $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'rail', 'remove'] as const) $(t).onclick = () => input.use(t);
+$('p-zone').onclick = () => input.pickZone();
 $('p-close').onclick = () => { if (!input.cancelTool()) input.reset(); };
 $('build-open').onclick = () => { hud.open = !hud.open; };
 $('more').onclick = () => { hud.more = !hud.more; };
@@ -318,7 +322,7 @@ function frame(now: number) {
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
   renderer.watched = input.enemy;
-  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area(), input.rail() ?? doomedRail());
+  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
   hud.update(world, speed, now / 1000);
   sound.update(speed > 0 && !world.lost && !waits);
   if ($<HTMLDialogElement>('shop').open) { if (waits || !world.siege) $<HTMLDialogElement>('shop').close(); else drawShop(); }

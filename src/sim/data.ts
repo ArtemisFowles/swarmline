@@ -38,7 +38,7 @@ export const DRONE = {
   startCount: 2,
 };
 
-export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | 'fabricator' | 'rig' | 'stop' | SpecialTurret
+export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | 'fabricator' | 'rig' | 'stop' | 'net' | SpecialTurret
   /** The end of the open game. */
   | 'gate'
   /** Only in the story. */
@@ -158,6 +158,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     blurb: 'Stands on ore and digs up everything under and right beside it. Lead a belt out of it.' },
   stop: { name: 'Train station', w: 3, h: 3, cost: amounts({ blue: 60, plate: 40, sprocket: 20, coil: 30 }), storage: each(200), droneCap: 0, hp: 400, buildable: true,
     blurb: 'Lay track to another station and a train runs between them. It takes there whatever you choose here.' },
+  net: { name: 'Network mast', w: 2, h: 2, cost: amounts({ blue: 30, red: 10 }), storage: NONE, droneCap: 0, hp: 300, buildable: true,
+    blurb: 'Drones can work around it, once you send some here to stay.' },
   mortar: { name: 'Mortar', w: 2, h: 2, cost: amounts({ blue: 50, plate: 15 }), storage: NONE, droneCap: 0, hp: 240, buildable: true,
     blurb: 'Lobs shells that hurt everything where they land. Cannot hit anything close.',
     turret: { kind: 'mortar', feeds: ['shell'], range: 14, damage: 20, shotsPerSecond: 0.5, shotsPerOre: 2, maxShots: 12 } },
@@ -289,6 +291,9 @@ export const BELT = {
   hp: 24,
 };
 
+/** Drone networks: how far those of the Core and of a mast reach, in tiles, and how close together masts may stand. */
+export const NETWORK = { core: 26, mast: 16, apart: 12 };
+
 /**
  * Trains. Track costs plates, more of them where it needs a bridge. `length`: of a whole train in tiles. It pulls out once
  * `worth` items are ready at either end, or after `patience` seconds with any at all. Above the speed `rams` it hurts whatever
@@ -389,7 +394,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, rail: 0, cannon: 0, gate: 24, smelter: 6, factory: 6, assembler: 6, fabricator: 6, rig: 6, lab: 9, bay: 12, depot: 16, stop: 12, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
+  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, rail: 0, cannon: 0, gate: 24, smelter: 6, factory: 6, assembler: 6, fabricator: 6, rig: 6, lab: 9, bay: 12, depot: 16, stop: 12, net: 14, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,
