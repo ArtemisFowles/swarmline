@@ -1,3 +1,4 @@
+import { cellAt, spotAt } from '../sim/maze';
 import { onPad, padNear } from '../sim/siege';
 import { options, recipeOf, unlocked } from '../sim/research';
 import { beltAt } from '../sim/belts';
@@ -31,7 +32,7 @@ export class Input {
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
   private start = { x: 0, y: 0 };
-  private mode: 'none' | 'click' | 'box' | 'pan' | 'belt' | 'area' = 'none';
+  private mode: 'none' | 'click' | 'box' | 'pan' | 'paint' | 'belt' | 'area' = 'none';
   private pinched = false;
   /** The middle button is down and has not been dragged: letting go picks what is under it. */
   private picking = false;
@@ -73,6 +74,9 @@ export class Input {
     this.ghost = this.trace = this.tool = this.corner = this.areaFrom = null;
     return had;
   }
+
+  /** Passes on an order from a button. */
+  tell(c: Command) { this.send(c); }
 
   reset() { this.cancelTool(); this.selected.clear(); this.building = this.belt = this.enemy = null; }
 
@@ -170,7 +174,7 @@ export class Input {
     g.y = Math.max(0, Math.min(n - d.h, Math.round(p.y - d.h / 2)));
     // In tower defense turrets jump to the nearest pad.
     const pad = this.world().siege && padNear(this.world(), p.x, p.y);
-    if (pad) Object.assign(g, onPad(g.type, pad));
+    if (pad) Object.assign(g, onPad(g.type, pad), { spot: BUILDINGS[g.type].turret && spotAt(this.world(), pad.x, pad.y) });
     g.ok = canPlace(this.world(), g.type, g.x, g.y);
     const c = centre(g);
     g.holds = this.depotFor ?? (g.type === 'depot' ? nearestPatch(this.world(), c.x, c.y) : 'blue');
@@ -215,7 +219,22 @@ export class Input {
       const t = this.tileAt(e.clientX, e.clientY);
       this.mode = 'belt';
       this.trace = t < 0 ? null : new Trace(this.world(), t);
+    } else if (this.ghost?.type === 'block') {
+      // Walls go down as the pointer is drawn along. A finger might be the first of two, so it waits until it moves.
+      this.mode = 'paint';
+      this.painted = -1;
+      if (!this.touch) this.paint(e.clientX, e.clientY);
     } else this.mode = 'click';
+  }
+
+  /** The square a wall was drawn on last. */
+  private painted = -1;
+  private paint(sx: number, sy: number) {
+    this.moveGhost(sx, sy);
+    const g = this.ghost, c = g && centre(g), cell = c ? cellAt(c.x, c.y) : -1;
+    if (!g || cell === this.painted) return;
+    this.painted = cell;
+    if (g.ok) this.confirmPlace(true);
   }
 
   private move(e: PointerEvent) {
@@ -235,6 +254,11 @@ export class Input {
       if (far) this.picking = false;
       if (this.mode === 'pan' && !this.picking) this.pan(x0, y0, e.clientX, e.clientY);
       if (this.mode === 'box') this.showBox(e.clientX, e.clientY);
+      if (this.mode === 'paint' && (far || !this.touch)) {
+        // In small steps, so that a quick stroke leaves no gaps.
+        const steps = Math.ceil(Math.hypot(e.clientX - x0, e.clientY - y0) / 8);
+        for (let k = 1; k <= steps; k++) this.paint(x0 + ((e.clientX - x0) * k) / steps, y0 + ((e.clientY - y0) * k) / steps);
+      }
       if (!this.touch) this.moveGhost(e.clientX, e.clientY);
     }
     p.x = e.clientX;
@@ -248,6 +272,7 @@ export class Input {
     this.mode = 'none';
     this.boxEl.hidden = true;
     if (mode === 'click') this.click(e);
+    if (mode === 'paint' && this.touch) this.paint(e.clientX, e.clientY);
     if (mode === 'pan' && this.picking) this.pick(e.clientX, e.clientY);
     if (mode === 'area') {
       const a = this.area();

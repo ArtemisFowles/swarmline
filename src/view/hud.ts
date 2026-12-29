@@ -2,7 +2,8 @@ import { beltAt, destination, merges } from '../sim/belts';
 import { inGoo, origins, waveMix } from '../sim/combat';
 import { BRANCHES, LAB, TIERS, beltRate, blocked, maxShots, options, rates, recipeOf, tierOpen, allowed, unlocked, type Tier } from '../sim/research';
 import { shields } from '../sim/shields';
-import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res } from '../sim/data';
+import { middleOf, whyNot } from '../sim/maze';
 import { lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, missionOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
@@ -32,8 +33,9 @@ const inWords = (w: World, wave: number) => waveMix(w, wave).map((m) => {
 const KEYS = {
   siege: [
     ['1 to 9', 'Pick a turret, then click a square patch on high ground to place it. Hold Shift to place several'],
+    ['0', 'In the Basin: walls. Drag to draw a row, and put turrets on top of walls whenever you like'],
     ['Click a creature', 'See its health, what it is weak to and what it resists'],
-    ['Click a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it'],
+    ['Click a turret', 'See its figures and kills, choose which creatures it shoots at, pick an upgrade once it has earned one, or sell it'],
     ['Middle-click a turret', 'Build another one like it'],
     ['Delete', 'Sell the selected turret'],
     ['X', 'Sell tool: click a turret, or drag over several'],
@@ -48,7 +50,7 @@ const KEYS = {
   siegeTouch: [
     ['Place a turret', 'Pick it below, tap a square patch on high ground, then press Place here'],
     ['Tap a creature', 'See its health, what it is weak to and what it resists'],
-    ['Tap a turret', 'See its figures and kills, pick an upgrade once it has earned one, or sell it'],
+    ['Tap a turret', 'See its figures and kills, choose which creatures it shoots at, pick an upgrade once it has earned one, or sell it'],
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
   ],
@@ -130,14 +132,21 @@ export class Hud {
 
   constructor(private r: Renderer, private input: Input) {
     this.price(false);
+    $('aims').append(...(Object.keys(AIMS) as Aim[]).map((aim) => {
+      const b = document.createElement('button');
+      b.id = `aim-${aim}`;
+      b.textContent = AIMS[aim];
+      b.onclick = () => { if (this.input.building !== null) this.input.tell({ type: 'aim', id: this.input.building, aim }); };
+      return b;
+    }));
   }
 
   private siege = false;
   /** Writes what everything costs: items from the base, or credits in tower defense, where keys also differ. */
   private price(siege: boolean) {
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) {
-      const type = b.dataset.build as BuildingType, d = BUILDINGS[type], t = siege ? TOWERS[type] : undefined, key = b.querySelector('kbd');
-      if (key) { key.dataset.key ??= key.textContent!; key.textContent = t ? `${TOWER_TYPES.indexOf(type) + 1}` : key.dataset.key; }
+      const type = b.dataset.build as BuildingType, d = BUILDINGS[type], t = siege ? wareOf(type) : undefined, key = b.querySelector('kbd');
+      if (key) { key.dataset.key ??= key.textContent!; key.textContent = t && type !== 'block' ? `${TOWER_TYPES.indexOf(type) + 1}` : key.dataset.key; }
       b.style.order = t ? `${TOWER_TYPES.indexOf(type)}` : '';
       if (t) { b.querySelector('span')!.replaceChildren(`${t.cost} credits`); b.title = t.text; b.setAttribute('aria-disabled', 'false'); continue; }
       b.removeAttribute('aria-disabled');
@@ -216,12 +225,12 @@ export class Hud {
   }
 
   /** The figures of the turret that is selected or in hand, and what each upgrade on offer would make of them. */
-  private facts(w: World, b: { type: BuildingType; ups?: Upgrade3[] } | undefined, ups: Upgrade3[]) {
+  private facts(w: World, b: { type: BuildingType; ups?: Upgrade3[]; spot?: SpotKind } | undefined, ups: Upgrade3[]) {
     const box = $('facts'), foe = b ? undefined : w.enemies.find((e) => e.id === this.input.enemy), on = !!foe || (!!w.siege && !!b && !!TOWERS[b.type]);
     document.body.classList.toggle('told', on);
     if (box.hidden === on) box.hidden = !on;
     if (!on) { this.factKey = ''; return; }
-    const now = foe ? foeFacts(w, foe) : factsOf(w, b!), then = foe ? [] : ups.map((u) => factsOf(w, { type: b!.type, ups: [...(b!.ups ?? []), u] }));
+    const now = foe ? foeFacts(w, foe) : factsOf(w, b!), then = foe ? [] : ups.map((u) => factsOf(w, { type: b!.type, spot: b!.spot, ups: [...(b!.ups ?? []), u] }));
     // The total changes with more than one of the choices, so it only shows what it is now.
     const rows = now.map((f, k) => [f.name, f.value, f.name === 'Total' ? '' : then.map((t) => t[k].value).find((v) => v !== f.value) ?? '']);
     const name = foe ? ENEMIES[foe.type ?? 'crawler'].name : BUILDINGS[b!.type].name, key = JSON.stringify([name, rows]);
@@ -331,7 +340,7 @@ export class Hud {
       text('s-cash', String(Math.floor(siege.cash)));
       text('shop-n', siege.hearts ? 'Swarm heart ready' : '');
       $('shop-open').classList.toggle('main', siege.hearts > 0);
-      for (const type of TOWER_TYPES) attr(document.querySelector(`[data-build=${type}]`)!, 'aria-disabled', TOWERS[type]!.cost > siege.cash);
+      for (const type of [...TOWER_TYPES, 'block' as const]) attr(document.querySelector(`[data-build=${type}]`)!, 'aria-disabled', wareOf(type)!.cost > siege.cash);
     }
     const core = getCore(w), cap = droneCap(w), idle = w.drones.filter((d) => !d.job).length;
     // Buildings can be paid for from any storage, so the total is what counts.
@@ -470,10 +479,13 @@ export class Hud {
     $('switch').hidden = !machine;
     if (machine) { text('switch', b.paused ? 'Switch on' : 'Switch off'); $('switch').classList.toggle('main', !!b.paused); }
     $('demolish').hidden = !!tool || !!ghost || !b || b.type === 'core' || !!BUILDINGS[b.type].device || !!BUILDINGS[b.type].neutral;
-    text('demolish', w.siege && b && TOWERS[b.type] ? `Sell for ${sellPrice(b.type)}` : 'Remove');
+    text('demolish', w.siege && b && wareOf(b.type) ? `Sell for ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
     for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}`, u.text); }
     this.facts(w, ghost ?? (tool ? undefined : b), ups.map((u) => u.id));
+    const aims = !!w.siege && !!b && !tool && !ghost && canAim(b.type);
+    $('aims').hidden = !aims;
+    if (aims) for (const a of Object.keys(AIMS)) attr($(`aim-${a}`), 'aria-pressed', (b!.aim ?? 'first') === a);
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
     if (tool === 'shield') {
       const plan = this.input.plan(), fresh = plan ? plan.points.filter((t) => !w.buildings.some((o) => o.y * w.size + o.x === t)).length : 0;
@@ -485,7 +497,7 @@ export class Hud {
       const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;
       const belts = a ? w.belts.filter((t) => { const x = t.tile % w.size, y = Math.floor(t.tile / w.size); return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1; }).length : 0;
       text('p-title', w.siege ? 'Sell' : 'Remove');
-      text('p-text', w.siege ? (n ? `${n} ${n === 1 ? 'turret' : 'turrets'}` : 'Click a turret, or drag over several, to sell them.') : n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : 'Drag over an area to clear everything in it except the Core.');
+      text('p-text', w.siege ? (n ? `${n} ${w.siege.maze ? (n === 1 ? 'square' : 'squares') : n === 1 ? 'turret' : 'turrets'}` : 'Click a turret, or drag over several, to sell them.') : n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : 'Drag over an area to clear everything in it except the Core.');
     } else if (tool === 'belt') {
       const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
@@ -493,16 +505,16 @@ export class Hud {
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
         : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
     } else if (ghost && w.siege) {
-      const t = TOWERS[ghost.type]!, short = Math.ceil(t.cost - w.siege.cash);
+      const t = wareOf(ghost.type)!, short = Math.ceil(t.cost - w.siege.cash);
       text('p-title', BUILDINGS[ghost.type].name);
-      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? t.text : 'Turrets stand on the square patches on high ground. Each patch holds one.');
+      text('p-text', short > 0 ? `${short} more credits needed` : ghost.ok ? (ghost.spot ? `On this square: ${SPOTS[ghost.spot].text}. ` : '') + t.text : w.siege.maze ? `${whyNot(w, ghost.type, ghost.x, ghost.y) ?? ''}.` : 'Turrets stand on the square patches on high ground. Each patch holds one.');
     } else if (b && w.siege && TOWERS[b.type]) {
       const next = nextRank(b), n = b.kills ?? 0, rank = b.ups?.length ?? 0;
       text('p-title', `${BUILDINGS[b.type].name}${rank ? ` ${'★'.repeat(rank)}` : ''}`);
       text('p-text', `${n} ${n === 1 ? 'kill' : 'kills'}, assists included. ${canRank(b) ? 'Pick an upgrade:' : next ? `Next upgrade at ${next}. ${TOWERS[b.type]!.text}` : `Fully upgraded. ${TOWERS[b.type]!.text}`}`);
     } else if (b && w.siege) {
       text('p-title', BUILDINGS[b.type].name);
-      text('p-text', TOWERS[b.type]?.text ?? `Keep them away from it. ${w.siege.lives} lives left.`);
+      text('p-text', wareOf(b.type)?.text ?? `Keep them away from it. ${w.siege.lives} lives left.`);
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
       text('p-text', ghost.ok ? `${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : 'Blocked here. Find clear ground.');
@@ -594,8 +606,10 @@ export class Hud {
       for (const l of lanes) { g.beginPath(); for (const p of l) g.lineTo(p.x, p.y); g.stroke(); }
     }
     const dot = (x: number, y: number, r: number, c: string) => { g.fillStyle = c; g.fillRect(x - r, y - r, r * 2, r * 2); };
+    if (w.siege?.maze) for (const o of w.siege.maze.spots) { const c = middleOf(o.cell); g.fillStyle = { range: '#4fdcff', power: '#ff6a5a', rate: '#ffc93c', learn: '#a8f05a' }[o.kind]; g.fillRect(c.x - 1, c.y - 1, 2, 2); }
     for (const b of w.buildings) {
       const d = BUILDINGS[b.type];
+      if (b.type === 'block') { g.fillStyle = '#c4a9c8'; g.fillRect(b.x - 1, b.y - 1, 3.05, 3.05); continue; }
       g.fillStyle = b.done ? '#ffffff' : '#ffffff88';
       g.fillRect(b.x, b.y, d.w, d.h);
     }

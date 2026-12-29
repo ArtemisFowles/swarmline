@@ -1,5 +1,5 @@
 import type { MissionId } from './missions';
-import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3 } from './data';
+import { ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -69,6 +69,10 @@ export interface Building {
   /** Tower defense: creatures killed or helped to kill, and what was picked at each rank. */
   kills?: number;
   ups?: Upgrade3[];
+  /** The basin: what the square it stands on does for it. */
+  spot?: SpotKind;
+  /** Tower defense: which creature it goes for, the one closest to getting through if missing. */
+  aim?: Aim;
 }
 
 /** 0 right (+x), 1 down (+y), 2 left, 3 up. */
@@ -104,6 +108,8 @@ export interface Enemy {
   y: number;
   hp: number;
   timer: number;
+  /** The basin: the square it is on its way to. */
+  to?: number;
   /** An ordinary crawler if missing. */
   type?: EnemyType;
   /** The wave it belongs to. Creatures sent on demand belong to none. */
@@ -153,9 +159,16 @@ export interface MissionState {
   /** When things happened, by name. */
   flags: Record<string, number>;
 }
-/** The last three are the tower defense maps. */
-export type ModeId = 'endless' | 'rush' | 'order' | 'weekly' | 'switchback' | 'fork' | 'crossfire';
+/** The last four are the tower defense maps. */
+export type ModeId = 'endless' | 'rush' | 'order' | 'weekly' | 'switchback' | 'fork' | 'crossfire' | 'maze';
 
+/** Tower defense in the open basin. All places are squares of its grid. */
+export interface MazeState {
+  start: number; end: number; rocks: number[];
+  spots: { cell: number; kind: SpotKind }[];
+  /** Goes up whenever something is built or sold. */
+  rev: number;
+}
 /** Tower defense: what the player has, and the creatures of launched waves that have not set out yet. */
 export interface SiegeState {
   cash: number; lives: number;
@@ -165,6 +178,8 @@ export interface SiegeState {
   offer?: RelicId[]; given?: boolean;
   /** Set once every turret is known to stand on a pad. */
   pads?: number;
+  /** Set in the open basin, which has no lanes. */
+  maze?: MazeState;
   queue: { type: EnemyType; wave: number; lane: number; at: number; side: number }[] }
 
 export interface World {

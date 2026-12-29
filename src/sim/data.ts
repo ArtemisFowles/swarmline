@@ -35,7 +35,9 @@ export const DRONE = {
 
 export type BuildingType = 'core' | 'depot' | 'bay' | 'turret' | 'heavy' | 'pylon' | 'smelter' | 'factory' | 'lab' | 'assembler' | SpecialTurret
   /** Only in the story. */
-  | 'workshop' | PartType | 'station' | 'crystal';
+  | 'workshop' | PartType | 'station' | 'crystal'
+  /** Only in the tower defense basin: a wall that fills one square. */
+  | 'block';
 /** One-off machines, put together in a workshop and then carried into place. */
 export type PartType = 'drill' | 'resonator' | 'mast' | 'lens' | 'heart';
 /** Turrets that have to be researched. */
@@ -165,6 +167,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   lens: { name: 'Beacon lens', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'The second piece of the landing beacon.' },
   heart: { name: 'Beacon heart', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, device: true, blurb: 'The last piece of the landing beacon.' },
   station: { name: 'Survey station', w: 2, h: 2, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, neutral: true, blurb: 'Left behind by Dr Roe’s survey team.' },
+  block: { name: 'Wall', w: 1, h: 1, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: true, blurb: 'Creatures have to walk around it.' },
   crystal: { name: 'Singing crystal', w: 3, h: 3, cost: NONE, storage: NONE, droneCap: 0, hp: 500, buildable: false, neutral: true, blurb: 'Far too big to mine. It hums.' },
 };
 
@@ -300,7 +303,7 @@ export const REPAIR = { delaySeconds: 10, hpPerSecond: 3 };
  * Production comes right after turrets, because losing it hurts most. Pylons are never wanted for themselves.
  */
 export const SWARM = {
-  reluctance: { turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, smelter: 6, factory: 6, assembler: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
+  reluctance: { block: 0, turret: 0, heavy: 0, mortar: 0, flame: 0, venom: 0, frost: 0, arc: 0, laser: 0, beacon: 0, smelter: 6, factory: 6, assembler: 6, lab: 9, bay: 12, depot: 16, core: 24, pylon: 60, workshop: 6, drill: 3, resonator: 3, mast: 3, lens: 3, heart: 3, station: 500, crystal: 500 } satisfies Record<BuildingType, number>,
   /** Unfinished sites are poor bait, whatever they will become. */
   site: 30,
   belt: 36,
@@ -335,6 +338,25 @@ export const TOWERS: Partial<Record<BuildingType, { cost: number; text: string }
   beacon: { cost: 150, text: 'Everything around it takes 50% more damage from all your turrets.' },
   laser: { cost: 320, text: 'Burns through everything in a straight line. Put it where it looks along a lane.' },
 };
+/** The basin: what a wall costs, and squares that make the turret on them better. */
+export const WALL = { cost: 2, text: 'Creatures walk around it. Drag to build a row. A turret can take its place later.' };
+/** What something costs in tower defense, if it can be bought there at all. */
+export const wareOf = (type: BuildingType) => TOWERS[type] ?? (type === 'block' ? WALL : undefined);
+export type SpotKind = 'range' | 'power' | 'rate' | 'learn';
+export const SPOTS: Record<SpotKind, { name: string; gain: number; short: string; text: string }> = {
+  range: { name: 'Lookout', gain: 0.5, short: 'RANGE +50%', text: '50% more range' },
+  power: { name: 'Hot vein', gain: 0.25, short: 'DAMAGE +25%', text: '25% more damage' },
+  rate: { name: 'Power vent', gain: 0.25, short: 'FIRE RATE +25%', text: '25% faster fire' },
+  learn: { name: 'Proving ground', gain: 1, short: 'KILLS x2', text: 'every kill counts twice towards upgrades' },
+};
+export const SPOT_KINDS = Object.keys(SPOTS) as SpotKind[];
+/** How waves differ in the basin: more time to build before the first, and how much tougher creatures get with each. */
+export const BASIN = { cash: 220, firstSeconds: 90, growth: 1.16 };
+/** Tower defense: which of the creatures in range a turret goes for. The first is the default. */
+export type Aim = 'first' | 'last' | 'strong' | 'weak' | 'fast' | 'slow';
+export const AIMS: Record<Aim, string> = { first: 'Most progressed', last: 'Least progressed', strong: 'Highest health', weak: 'Lowest health', fast: 'Fastest', slow: 'Slowest' };
+/** Turrets that hit everything around them have nothing to choose. */
+export const canAim = (type: BuildingType) => !!TOWERS[type] && type !== 'frost' && type !== 'beacon';
 export const TOWER_TYPES = Object.keys(TOWERS) as BuildingType[];
 
 export type TurretKind = 'gun' | SpecialTurret;

@@ -532,6 +532,13 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     return k.done();
   },
   /** A giant cluster of the blue mineral. */
+  block() {
+    const k = new Kit();
+    k.add(block(2.98, 1.05, 2.98, 0.22, 0.12, 0.05), 'slate');
+    k.add(block(2.4, 0.16, 2.4, 0.3, 0.06), 'steel', 0, 1.02, 0);
+    for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) k.add(block(0.34, 0.14, 0.34, 0.08, 0.04), 'amber', x * 1.12, 1.05, z * 1.12, [0, 0, 0], false);
+    return k.done();
+  },
   crystal() {
     const g = new THREE.Group(), m = crystalMaterial('blue'), geo = crystals('blue');
     m.emissive.set('#3a3ad0');

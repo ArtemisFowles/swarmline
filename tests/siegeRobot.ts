@@ -1,5 +1,6 @@
 import { BUILDINGS, SIEGE, TICKS_PER_SECOND, TOWERS, upgradesFor, type BuildingType, type GoodId, type RelicId } from '../src/sim/data';
 import { canBuildTower, canRank, goodPrice, createSiege, groundOf, onPad, siegeLanes, siegeMap, type SiegeId } from '../src/sim/siege';
+import { MAZE, middleOf, route } from '../src/sim/maze';
 import { command, step } from '../src/sim/sim';
 import { centre, type World } from '../src/sim/world';
 
@@ -49,6 +50,36 @@ export function playSiege(id: SiegeId, plan: BuildingType[], { waves = SIEGE.wav
     }
     step(w);
     if (w.cleared > seen) { seen = w.cleared; log.push(`${seen}:${w.siege!.lives}L/${w.siege!.cash}c/${w.enemies.length}`); }
+  }
+  return { w, log };
+}
+
+/** Plays the basin: rows of walls with a gap at alternating ends, and turrets in place of the walls that see the most of the way. `rows`: how far apart, 0 for no walls. */
+export function playMaze(seed: number, plan: BuildingType[], { waves = SIEGE.waves, rows = 2, relic = undefined as RelicId | undefined, goods = true } = {}) {
+  const w = createSiege('maze', seed), s = w.siege!, m = s.maze!, N = MAZE.side, log: string[] = [];
+  if (relic) s.offer = [relic];
+  const put = (type: BuildingType, cell: number) => { const at = onPad(type, middleOf(cell)); if (!canBuildTower(w, type, at.x, at.y)) return false; command(w, { type: 'place', building: type, ...at, drones: [] }); return true; };
+  const x = (c: number) => c % N, y = (c: number) => Math.floor(c / N), across = Math.abs(x(m.start) - x(m.end)) > Math.abs(y(m.start) - y(m.end));
+  const along = across ? x : y, from = Math.min(along(m.start), along(m.end)), to = Math.max(along(m.start), along(m.end)), walls: number[] = [];
+  if (rows) for (let k = from + 1, n = 0; k < to; k += rows, n++) for (let j = 0; j < N - 1; j++) { const i = n % 2 ? j : N - 1 - j; walls.push(across ? i * N + k : k * N + i); }
+  let next = 0, wall = 0, seen = 0;
+  while (!w.lost && w.cleared < waves && w.tick < 60 * 60 * TICKS_PER_SECOND) {
+    if (w.tick % 20 === 0) {
+      for (const o of w.buildings) if (canRank(o)) { const list = upgradesFor(o.type); command(w, { type: 'upgrade', id: o.id, pick: list[(o.ups?.length ?? 0) % list.length].id }); }
+      if (relic && s.hearts) command(w, { type: 'relic', relic });
+      if (goods && next > 9) for (const g of ['damage', 'rate', 'range'] as GoodId[]) if (s.goods[g] < Math.floor((next - 6) / 4) && s.cash >= goodPrice(w, g)) command(w, { type: 'buy', good: g });
+      // Most of the first credits go into the maze, but two turrets have to stand before the first wave.
+      while (wall < walls.length && s.cash >= (next < 2 ? 102 : 2)) put('block', walls[wall++]);
+      const type = plan[next < plan.length ? next : Math.floor(plan.length / 2) + ((next - plan.length) % Math.ceil(plan.length / 2))];
+      if (s.cash >= TOWERS[type]!.cost) {
+        const way = route(w).map(middleOf), on = new Set(route(w)), r = BUILDINGS[type].turret!.range;
+        const cells = Array.from({ length: N * N }, (_, c) => c).filter((c) => !on.has(c) && !m.rocks.includes(c)).map((c) => ({ c, n: way.filter((p) => Math.hypot(p.x - middleOf(c).x, p.y - middleOf(c).y) <= r).length + (m.spots.some((o) => o.cell === c) ? 4 : 0) })).sort((a, b) => b.n - a.n);
+        for (const { c } of cells.slice(0, 60)) if (put(type, c)) break;
+        next++;
+      }
+    }
+    step(w);
+    if (w.cleared > seen) { seen = w.cleared; log.push(`${seen}:${s.lives}L/${Math.round(s.cash)}c/${w.enemies.length}`); }
   }
   return { w, log };
 }

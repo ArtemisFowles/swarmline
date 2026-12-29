@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Res } from '../sim/data';
+import { SPOTS, type Res } from '../sim/data';
+import { middleOf } from '../sim/maze';
 import { LANE, groundOf, siegeMap, squeeze } from '../sim/siege';
 import { rng, type World } from '../sim/world';
 
@@ -71,7 +72,36 @@ export function groundTexture(w: World, px: number): THREE.CanvasTexture {
     p.stroke();
   };
   // Lanes: a trodden band with a dark edge, and chevrons that show which way they run.
-  const site = siegeMap(w);
+  const site = siegeMap(w), maze = w.siege?.maze;
+  if (maze) {
+    // Squares with something special about them, and a worn patch where creatures come out.
+    const tint = { range: '#4fdcff', power: '#ff6a5a', rate: '#ffc93c', learn: '#a8f05a' }, m = middleOf(maze.start);
+    const glow = p.createRadialGradient(m.x, m.y, 1, m.x, m.y, 4.5);
+    glow.addColorStop(0, '#d6ab92'); glow.addColorStop(1, '#d6ab9200');
+    p.fillStyle = glow;
+    p.fillRect(m.x - 5, m.y - 5, 10, 10);
+    for (const s of maze.spots) {
+      const { x, y } = middleOf(s.cell);
+      p.fillStyle = '#2a1730cc';
+      p.fillRect(x - 1.44, y - 1.44, 2.88, 2.88);
+      p.fillStyle = `${tint[s.kind]}40`;
+      p.fillRect(x - 1.44, y - 1.44, 2.88, 2.88);
+      line([[x - 1.36, y - 1.36], [x + 1.36, y - 1.36], [x + 1.36, y + 1.36], [x - 1.36, y + 1.36], [x - 1.36, y - 1.36]], 0.15, tint[s.kind]);
+      p.fillStyle = '#ffffff';
+      p.textAlign = 'center';
+      p.textBaseline = 'middle';
+      const words = SPOTS[s.kind].short.split(' '), last = words.pop()!;
+      // Canvas text below a few pixels is unreliable, so it is drawn big and scaled down.
+      p.save();
+      p.translate(x, y);
+      p.scale(0.01, 0.01);
+      p.font = '700 58px "Saira Semi Condensed", system-ui, sans-serif';
+      p.fillText(words.join(' '), 0, -42, 250);
+      p.font = '700 88px "Saira Semi Condensed", system-ui, sans-serif';
+      p.fillText(last, 0, 38, 250);
+      p.restore();
+    }
+  }
   if (site) {
     const lanes = groundOf(site, n).lanes.map((l) => l.map((q) => [q.x, q.y]));
     for (const [width, color] of [[LANE.half * 2 + 0.5, '#4c3349'], [LANE.half * 2, '#c79a84'], [LANE.half * 2 - 0.5, '#d6ab92']] as [number, string][]) for (const l of lanes) {

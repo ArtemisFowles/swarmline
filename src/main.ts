@@ -125,7 +125,7 @@ function removeBelts(all: boolean) {
 const BASE_KEYS = ['0', 'tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
 function onKey(k: string) {
   if (world.siege) {
-    const type = TOWER_TYPES[+k - 1];
+    const type = k === '0' && world.siege.maze ? 'block' : TOWER_TYPES[+k - 1];
     if (type) { input.startPlacing(type); return; }
     if (k === 'b') { drawShop(); return; }
     if (BASE_KEYS.includes(k)) return;

@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { COLD, RELICS, type RelicId, FOES, GOODS, MATCH, RANKS, SIEGE, TOWERS, TOWER_TYPES, upgradesFor, type BuildingType } from '../src/sim/data';
 import { makeEnemy, waveMix } from '../src/sim/combat';
 import { chillOf, reach, shotDamage, shotTicks } from '../src/sim/research';
-import { SIDE, CHOKE, PAD, SIEGE_MAPS, factsOf, foeFacts, offered, onPad, canRank, createSiege, goodPrice, groundOf, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
+import { SIDE, CHOKE, PAD, SIEGE_MAPS, factsOf, foeFacts, offered, onPad, canRank, createSiege, goodPrice, groundOf, type SiegeId, isHigh, laneLength, sellPrice, squeeze } from '../src/sim/siege';
 import { buildingAt, canPlace, command, step } from '../src/sim/sim';
 import { centre, makeBuilding, migrate, type World } from '../src/sim/world';
 import { playSiege, spot } from './siegeRobot';
 
 const MIX: BuildingType[] = ['turret', 'turret', 'turret', 'heavy', 'frost', 'heavy', 'venom', 'arc', 'mortar', 'heavy', 'beacon', 'arc', 'laser', 'heavy', 'flame', 'arc', 'laser', 'venom'];
-const rich = (id: 'switchback' | 'fork' | 'crossfire' = 'switchback') => { const w = createSiege(id); w.siege!.cash = 10000; return w; };
+const rich = (id: SiegeId = 'switchback') => { const w = createSiege(id); w.siege!.cash = 10000; return w; };
 const buy = (w: World, building: BuildingType) => { command(w, { type: 'place', building, ...spot(w, building)!, drones: [] }); return w.buildings[w.buildings.length - 1]; };
 
 describe('tower defense', () => {

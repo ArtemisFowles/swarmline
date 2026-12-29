@@ -3,9 +3,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
 import { LAB, bonus, maxShots, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
+import { type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res } from '../sim/data';
 import { craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
+import { MAZE, cellAt, fillsPad, middleOf, route, wallAt } from '../sim/maze';
 import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
@@ -170,7 +171,7 @@ type Label = { id: number; text: string; warn: boolean; health: number; meter?: 
 /** How high the high ground of tower defense is. */
 const RISE = 1.1;
 
-export interface Ghost { type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
+export interface Ghost { spot?: SpotKind; type: BuildingType; x: number; y: number; ok: boolean; holds: Res }
 
 export class Renderer {
   readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 250);
@@ -310,7 +311,8 @@ export class Renderer {
       new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.8 }));
     this.welds = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#c2f04a' }));
     this.welds.frustumCulled = false;
-    this.scene.add(this.welds, this.routes, this.outline, this.sparkMesh, this.range);
+    this.wayMesh.frustumCulled = false;
+    this.scene.add(this.wayMesh, this.welds, this.routes, this.outline, this.sparkMesh, this.range);
   }
 
   /** Builds everything that only changes with a new map. */
@@ -335,6 +337,10 @@ export class Renderer {
     this.beams = [];
     this.rings = [];
     this.puffs = [];
+    this.maze = !!w.siege?.maze;
+    this.wallKey = this.wayKey = '';
+    this.walls.clear();
+    this.map.add(this.walls);
     const n = w.size, rand = rng(w.seed + 99), site = siegeMap(w), high = this.high = site ? groundOf(site, n).high : null;
 
     const sun = new THREE.DirectionalLight('#fff0dc', 2.6);
@@ -359,7 +365,7 @@ export class Renderer {
       const top = new THREE.Mesh(p.top, new THREE.MeshStandardMaterial({ map: tex, color: '#e6d2e2', emissive: '#5a4660', emissiveIntensity: 0.55, roughness: 1 })), sides = new THREE.Mesh(p.sides, solid);
       top.receiveShadow = sides.receiveShadow = sides.castShadow = top.castShadow = true;
       this.map.add(top, sides, new THREE.LineSegments(p.rim, new THREE.LineBasicMaterial({ color: '#ffe3b0' })));
-      for (const l of groundOf(site, n).lanes) {
+      for (const l of w.siege?.maze ? [[middleOf(w.siege.maze.start)]] : groundOf(site, n).lanes) {
         const hole = new THREE.Mesh(burrow(), solid);
         hole.position.set(l[0].x, 0, l[0].y);
         hole.castShadow = hole.receiveShadow = true;
@@ -374,8 +380,9 @@ export class Renderer {
       this.map.add(disc);
     }
     const lines: number[] = [];
+    if (this.maze) for (let i = MAZE.rim; i <= n - MAZE.rim; i += MAZE.cell) lines.push(i, 0.03, MAZE.rim, i, 0.03, n - MAZE.rim, MAZE.rim, 0.03, i, n - MAZE.rim, 0.03, i);
     // High ground shows its pads instead of a grid.
-    if (site) for (const p of groundOf(site, n).pads) for (let k = 0; k < 4; k++) for (const a of [k, k + 1]) lines.push(p.x + (a % 4 === 0 || a === 3 ? -1 : 1) * PAD * 0.47, RISE + 0.04, p.y + (a % 4 < 2 ? -1 : 1) * PAD * 0.47);
+    else if (site) for (const p of groundOf(site, n).pads) for (let k = 0; k < 4; k++) for (const a of [k, k + 1]) lines.push(p.x + (a % 4 === 0 || a === 3 ? -1 : 1) * PAD * 0.47, RISE + 0.04, p.y + (a % 4 < 2 ? -1 : 1) * PAD * 0.47);
     else for (let i = 0; i <= n; i++) lines.push(i, 0.02, 0, i, 0.02, n, 0, 0.02, i, n, 0.02, i);
     this.grid = new THREE.LineSegments(
       new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)),
@@ -395,7 +402,7 @@ export class Renderer {
       const slots: { tile: number; at: THREE.Matrix4 }[] = [];
       for (let k = 0; k < n * n * 0.026; k++) {
         const x = rand() * n, y = rand() * n, tile = Math.floor(y) * n + Math.floor(x), s = 0.8 + rand() * 0.7;
-        if (w.rocks[tile] || w.oreMax[tile] || high?.[tile] || (site && onLane(x, y))) continue;
+        if (w.rocks[tile] || w.oreMax[tile] || high?.[tile] || this.maze || (site && onLane(x, y))) continue;
         slots.push({ tile, at: new THREE.Matrix4().compose(new THREE.Vector3(x, 0, y), q.setFromAxisAngle(up, rand() * 6.28), new THREE.Vector3(s, s, s)) });
       }
       const mesh = new THREE.InstancedMesh(geo, solid, Math.max(1, slots.length));
@@ -724,15 +731,52 @@ export class Renderer {
   /** High ground of a tower defense map, one entry per tile. */
   private high: Uint8Array | null = null;
   /** Turrets are drawn larger in tower defense, to fill their pad. */
-  private grown(b: { type: BuildingType }) { return this.high && b.type !== 'core' ? (BUILDINGS[b.type].w > 1 ? 1.45 : 2.2) : 1; }
+  private grown(b: { type: BuildingType }) { return this.high && b.type !== 'core' && b.type !== 'block' ? (BUILDINGS[b.type].w > 1 ? 1.45 : 2.2) : 1; }
   /** The creature whose figures are on show. */
   watched: number | null = null;
-  private rise(b: { type: BuildingType }) { return this.high && b.type !== 'core' ? RISE : 0; }
+  /** The basin of tower defense: turrets and walls stand on the ground. */
+  private maze = false;
+  private walls = new THREE.Group();
+  private wallKey = '';
+  private wayMesh = new THREE.InstancedMesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0.45, 0, 0, -0.25, 0, -0.55, 0, 0, 0, 0.45, 0, 0, 0, 0, 0, -0.25, 0, 0.55], 3)), new THREE.MeshBasicMaterial({ color: '#ffe3b0', side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false }), 700);
+  private wayKey = '';
+  /** Walls are drawn all at once, since there can be hundreds, and arrows show the way creatures will take. */
+  private drawMaze(w: World, ghost: Ghost | null) {
+    this.wayMesh.visible = this.maze;
+    if (!this.maze) return;
+    const rev = w.siege!.maze!.rev, m4 = new THREE.Matrix4();
+    if (this.wallKey !== `${rev}`) {
+      this.wallKey = `${rev}`;
+      this.walls.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
+      this.walls.clear();
+      const at = w.buildings.filter((b) => b.type === 'block').map((b) => centre(b));
+      if (at.length) for (const part of modelOf('block').children as THREE.Mesh[]) {
+        const mesh = new THREE.InstancedMesh(part.geometry, part.material, at.length);
+        at.forEach((c, k) => mesh.setMatrixAt(k, m4.makeTranslation(c.x, 0, c.y)));
+        mesh.frustumCulled = false;
+        mesh.castShadow = mesh.receiveShadow = part.castShadow;
+        this.walls.add(mesh);
+      }
+    }
+    // With something in hand, the arrows already show the way around it.
+    const c = ghost && centre(ghost), also = ghost?.ok && c && !wallAt(w, cellAt(c.x, c.y)) ? cellAt(c.x, c.y) : -1, key = `${w.seed},${rev},${also}`;
+    if (key === this.wayKey) return;
+    this.wayKey = key;
+    const way = route(w, also).map(middleOf), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    let k = 0;
+    way.slice(1).forEach((b, i) => {
+      const a = way[i], turn = q.setFromAxisAngle(up, -Math.atan2(b.y - a.y, b.x - a.x));
+      for (const t of [0.25, 0.75]) if (k < 700) this.wayMesh.setMatrixAt(k++, m4.compose(new THREE.Vector3(a.x + (b.x - a.x) * t, 0.07, a.y + (b.y - a.y) * t), turn, one));
+    });
+    this.wayMesh.count = k;
+    this.wayMesh.instanceMatrix.needsUpdate = true;
+  }
+  private rise(b: { type: BuildingType }) { return this.high && !this.maze && b.type !== 'core' ? RISE : 0; }
   private up = new THREE.Plane(new THREE.Vector3(0, 1, 0), -RISE);
   /** The place under a screen position, on top of high ground where there is some. `top`: as if it were high everywhere. */
   spotAt(sx: number, sy: number, top = false): { x: number; y: number } {
     const low = this.groundAt(sx, sy);
-    if (!this.high) return low;
+    if (!this.high || this.maze) return low;
     const p = this.ray.ray.intersectPlane(this.up, new THREE.Vector3());
     if (!p) return low;
     const n = Math.sqrt(this.high.length), x = Math.floor(p.x), y = Math.floor(p.z);
@@ -767,7 +811,8 @@ export class Renderer {
     this.flyBullets();
     this.drawBugs(w, alpha);
     this.drawEffects(w, alpha);
-    for (const b of w.buildings) this.drawBuilding(w, b);
+    for (const b of w.buildings) if (b.type !== 'block') this.drawBuilding(w, b);
+    this.drawMaze(w, ghost);
     for (const [id, v] of this.buildings) {
       if (!getBuilding(w, id)) { this.things.remove(v.g); this.buildings.delete(id); }
     }
@@ -828,7 +873,7 @@ export class Renderer {
         this.range.scale.setScalar(reach(w, o));
       }
       this.outline.position.set(c.x, 0.05 + this.rise(o), c.y);
-      if (w.siege && def.turret) this.outline.scale.set(PAD, 1, PAD);
+      if (w.siege && fillsPad(o.type)) this.outline.scale.set(PAD, 1, PAD);
       else this.outline.scale.set(def.w + 0.15, 1, def.h + 0.15);
     }
     this.gl.render(this.scene, this.camera);
@@ -1320,7 +1365,7 @@ export class Renderer {
     // Turrets never run dry here, so all they show is their rank.
     if (w.siege) { const c = centre(w.buildings[0]); return [...w.buildings.flatMap((b) => {
       const up = canRank(b), ranks = b.ups?.length ?? 0, m = centre(b), down = this.toGround(0, PAD * 0.5 + 0.1);
-      return up || ranks ? [{ id: b.id, text: up ? 'Upgrade' : '★'.repeat(ranks), warn: up, health: 1, ...this.toScreen(m.x + down.x, m.y + down.y, RISE) }] : [];
+      return up || ranks ? [{ id: b.id, text: up ? 'Upgrade' : '★'.repeat(ranks), warn: up, health: 1, ...this.toScreen(m.x + down.x, m.y + down.y, this.rise(b)) }] : [];
     }), { id: w.buildings[0].id, text: `${w.siege.lives} ${w.siege.lives === 1 ? 'life' : 'lives'} left`, warn: w.siege.lives <= 5, health: 1, ...this.toScreen(c.x, c.y + 2.2) }]; }
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
     const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({

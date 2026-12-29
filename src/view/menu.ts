@@ -1,8 +1,8 @@
 import { doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
 import { ORDER } from '../sim/objectives';
-import { HARD, HARDS, type Hard, NOUN, SIEGE, TICKS_PER_SECOND, WAVES } from '../sim/data';
+import { HARD, HARDS, type Hard, NOUN, SIEGE, WALL, TICKS_PER_SECOND, WAVES } from '../sim/data';
 import { MISSIONS, hardOf, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
-import { SIEGE_MAPS, isSiege } from '../sim/siege';
+import { BASIN_MAP, SIEGE_MAPS, isSiege } from '../sim/siege';
 import type { Sound } from '../audio/sound';
 import type { ModeId, World } from '../sim/world';
 
@@ -24,6 +24,7 @@ const MODES: { id: ModeId; name: string; about: string; more: string }[] = [
 ];
 /** Tower defense has one card in the menu, which leads to its maps. */
 const SIEGES = SIEGE_MAPS.map((m) => ({ id: m.id as ModeId, name: m.name, about: m.about, more: `${m.about} Creatures follow the lanes to your Core. Place turrets on the high ground beside them. They cost credits, stand at once and never run out of ammo. Every kill pays for more, and turrets with enough kills earn an upgrade of your choice. Look at what comes next: every creature fears a different turret. The shop has upgrades for all turrets, and one big choice after wave ${SIEGE.heartAfter}. You have ${SIEGE.lives} lives and ${SIEGE.waves} waves to beat, and you can play on after that.` }));
+SIEGES.push({ id: 'maze', name: BASIN_MAP.name, about: 'No lanes: build your own maze out of walls. A new basin every time.', more: `A wide open basin, different every time. Creatures take the shortest way to your Core, around whatever you build. Walls cost ${WALL.cost} credits: use them to make that way as long and winding as you can, but always leave one open. Turrets block the way too, and can take the place of a wall. Glowing squares make a turret better. Beat ${SIEGE.waves} waves to win, then see how much longer you can hold.` });
 const ALL_MODES = [...MODES, ...SIEGES];
 const WHO: Record<Speaker, { name: string; role: string; face: string }> = {
   tarr: { name: 'Tarr', role: 'Engineer, Long Patience', face: '<circle cx="24" cy="21" r="10"/><path d="M6 46c1-11 8-15 18-15s17 4 18 15z"/><path d="M12 22a12 12 0 0 1 24 0" fill="none" stroke="currentColor" stroke-width="3"/><rect x="9" y="19" width="6" height="9" rx="2"/><path d="M12 28c1 4 4 6 8 6" fill="none" stroke="currentColor" stroke-width="2.5"/>' },
@@ -166,7 +167,7 @@ export class Menu {
   sieges() {
     const d = $<HTMLDialogElement>('brief');
     $('brief-title').textContent = 'Tower Defense';
-    $('brief-text').replaceChildren(el('p', '', `Creatures follow the lanes to your Core. Buy turrets with credits and place them on high ground. Every kill pays for more.`));
+    $('brief-text').replaceChildren(el('p', '', `Stop the creatures before they reach your Core. Buy turrets with credits. Every kill pays for more.`));
     $('brief-goals').replaceChildren(...SIEGES.map((m) => {
       const b = el('button', 'card') as HTMLButtonElement, w = this.act.saved(m.id);
       b.append(el('b', '', m.name), el('span', '', m.about), el('i', '', [w ? `Under way, wave ${w.wave}` : '', this.best(m.id) || (w ? '' : 'No score yet')].filter(Boolean).join('. ')));

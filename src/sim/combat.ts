@@ -2,7 +2,7 @@ import { beltAt } from './belts';
 import { QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
-import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, toGo } from './siege';
+import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
 import { centre, rng, stamp, type Building, type Enemy, type World } from './world';
@@ -493,8 +493,8 @@ export function stepTurret(w: World, b: Building, ev: GameEvent[]) {
     const d = far(e);
     if (!open(e) || d > range || (t.kind === 'mortar' && d < EFFECTS.mortar.closest)) continue;
     // Venom looks for one that is not poisoned yet.
-    // On a lane, whichever is closest to getting through matters most.
-    const rank = (w.siege ? toGo(w, e) : d) + (t.kind === 'venom' && e.poison ? 1000 : 0);
+    // In tower defense the player can say which creatures matter most.
+    const rank = (w.siege ? choice(w, b, e) : d) + (t.kind === 'venom' && e.poison ? 1e12 : 0);
     if (rank < best) { best = rank; target = e; }
   }
   if (!target) return;

@@ -184,3 +184,6 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:820px){#facts{left:8px;width:min(240px,calc(100vw - 128px));padding:6px 10px 8px}#f-list{font-size:13px;gap:1px 8px}#f-name{font-size:15px}.told #goal>:not(#wave){display:none}}
 #shop-heart{padding:3px 10px;border-radius:6px;background:var(--raised);font-size:15px}#shop-heart.has{background:var(--hot);color:#2a1730}@media(max-width:560px){#shop header{flex-wrap:wrap}#shop-heart{order:1}}
 #facts{z-index:3}
+/* Which creature a turret goes for. */
+#aims{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;padding:2px 2px 2px 10px;background:var(--raised);border-radius:8px}#aims[hidden]{display:none}#aims em{margin-right:8px;font-style:normal;color:var(--soft);font-size:15px}#aims button{padding:6px 10px;background:none}#aims button:hover{background:#573760}#aims button[aria-pressed=true]{background:var(--ore);color:#0b2136}
+@media(max-width:620px){#aims{padding:2px;display:grid;grid-template-columns:repeat(3,1fr);width:100%}#aims[hidden],#aims em{display:none}#aims button{padding:7px 4px;font-size:13px}}

@@ -1,12 +1,13 @@
 import { CRAFTS_HELD,
   AUTO_LOAD, BELT, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, PARTS, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
-  amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type GoodId, type RelicId,
+  amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId,
 } from './data';
 import { beltAt, neighbour, stepBelts, waysOut } from './belts';
 import { sendGroup, stepCombat } from './combat';
 import { LAB, TIERS, UPGRADES, allowed, blocked, bonus, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
+import { fillsPad } from './maze';
 import { PAD, canBuildTower, covers, siegeCommand, stepSiege } from './siege';
 import { missionOf, reserved, type Line } from './missions';
 import { landed, partDone, stepMission } from './story';
@@ -47,6 +48,7 @@ export type Command =
   | { type: 'buy'; good: GoodId }
   | { type: 'relic'; relic: RelicId }
   | { type: 'upgrade'; id: number; pick: Upgrade3 }
+  | { type: 'aim'; id: number; aim: Aim }
   | { type: 'queue-drone' }
   | { type: 'cancel-drone' };
 
@@ -150,7 +152,7 @@ export const crewOf = (w: World, site: number) =>
 export function buildingAt(w: World, tx: number, ty: number): Building | undefined {
   return w.buildings.find((b) => {
     const d = BUILDINGS[b.type];
-    if (w.siege && d.turret) return covers(b, tx + 0.5, ty + 0.5);
+    if (w.siege && fillsPad(b.type)) return covers(b, tx + 0.5, ty + 0.5);
     return tx >= b.x && ty >= b.y && tx < b.x + d.w && ty < b.y + d.h;
   });
 }
@@ -158,7 +160,7 @@ export function buildingAt(w: World, tx: number, ty: number): Building | undefin
 /** Everything removable that touches an area. */
 export const inArea = (w: World, x0: number, y0: number, x1: number, y1: number) => w.buildings.filter((b) => {
   const d = BUILDINGS[b.type];
-  if (w.siege) { const c = centre(b), r = PAD / 2; return !!d.turret && c.x - r < x1 + 1 && c.x + r > x0 && c.y - r < y1 + 1 && c.y + r > y0; }
+  if (w.siege) { const c = centre(b), r = PAD / 2; return fillsPad(b.type) && c.x - r < x1 + 1 && c.x + r > x0 && c.y - r < y1 + 1 && c.y + r > y0; }
   return d.buildable && b.x <= x1 && b.y <= y1 && b.x + d.w > x0 && b.y + d.h > y0;
 });
 
