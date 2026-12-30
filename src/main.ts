@@ -22,6 +22,7 @@ import { Coop, type Spot } from './net/coop';
 import { pulse } from './net/link';
 import { sumOf } from './net/sync';
 import { Renderer } from './view/renderer';
+import { pacer } from './view/pace';
 
 const YAW_KEY = 'swarmline-view-turn';
 
@@ -558,7 +559,9 @@ function advance(now: number, most: number): boolean {
 }
 // Nothing is drawn while the page is in the background, but a co-op game has to go on for the partner.
 pulse(() => { if (document.hidden && (coop.together || racing())) { advance(performance.now(), 1); if (racing()) others(1); else coop.tell(null); } });
+const due = pacer();
 function frame(now: number) {
+  if (!due(now)) { requestAnimationFrame(frame); return; }
   const dt = Math.min(0.1, (now - last) / 1000);
   if (!demo) input.update(dt);
   const waits = advance(now, coop.together || racing() ? 1 : 0.1);
