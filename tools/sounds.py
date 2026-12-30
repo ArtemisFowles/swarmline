@@ -71,6 +71,12 @@ def horn(f, long, gain=1.0, late=0.0):
     return np.concatenate([np.zeros(int(late * SR)), a * e * gain / 3])
 
 
+def own(name):
+    """One of the game's own sounds, made in code."""
+    x = np.fromfile(os.path.join(OWN, f'{name}.f32'), np.float32).astype(float)
+    return x / np.abs(x).max()
+
+
 def mix(*parts, room=0.0, size=1.0):
     n = max(len(p) for p in parts)
     x = sum(np.pad(p, (0, n - len(p))) for p in parts)
@@ -103,17 +109,19 @@ def soft(x, top=0.95):
     return np.where(a < knee, x, np.sign(x) * (knee + (top - knee) * np.tanh((a - knee) / (top - knee))))
 
 
-def save(name, takes, more=0.0, own=None):
+def save(name, takes, more=0.0):
     """`more`: decibels above the sound it replaces."""
-    old = np.fromfile(os.path.join(OWN, f'{own or name}.f32'), np.float32).astype(float)
+    old = np.fromfile(os.path.join(OWN, f'{name}.f32'), np.float32).astype(float)
     goal = loud(old) * 10 ** (more / 20)
     for k, x in enumerate(takes):
         x = x - x.mean()
         for _ in range(3):
             x = soft(x * goal / loud(x))
         x[:16] *= np.linspace(0, 1, 16)
-        f = os.path.join(OUT, f'{name}-{k + 1}.mp3')
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '80k', f], input=x.astype(np.float32).tobytes(), check=True)
+        # Some browsers cannot read a very short MP3, so those are kept as they are.
+        brief = len(x) < SR
+        f = os.path.join(OUT, f'{name}-{k + 1}.{"wav" if brief else "mp3"}')
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', *(['-c:a', 'pcm_s16le'] if brief else ['-c:a', 'libmp3lame', '-b:a', '80k']), '-map_metadata', '-1', '-fflags', '+bitexact', f], input=x.astype(np.float32).tobytes(), check=True)
         S = np.abs(np.fft.rfft(x)) ** 2
         q = np.fft.rfftfreq(len(x), 1 / SR)
         print(f'{name}-{k + 1:<2} {len(x) / SR:4.1f}s peak {np.abs(x).max():.2f} loud {20 * np.log10(loud(x) / goal):+5.1f} dB  under 120 Hz {S[q < 120].sum() / S.sum():4.0%}  on a small speaker {20 * np.log10(loud(filt(x, 200)) / loud(filt(old, 200))):+5.1f} dB  {os.path.getsize(f) // 1024} kB')
@@ -121,11 +129,11 @@ def save(name, takes, more=0.0, own=None):
 
 # ---- Turrets ----
 
-# The small gun: short dry cracks. Four real shots, no two the same.
-save('gun', [mix(rec(f, at, 0.2, 1, p, lo=90, out=0.7), sub(170, 80, 0.12, 0.35, 0.03)) for f, at, p in
-             [('PPSh_P_16P', 0, 1.1), ('PPSh_P_16P', 5.0, 1.16), ('AR-15_D_24P', 0, 1.25), ('PPSh_P_16P', 8.9, 1.05)]])
+# The small gun: a crack made in code, with a real shot over it and a knock below. No two of the four are the same.
+save('gun', [mix(own('gun') * 0.8, rec(f, at, 0.3, 1, p, lo=90, out=0.6), sub(190, 85, 0.16, 0.5, 0.035)) for f, at, p in
+             [('PPSh_P_16P', 0, 1.1), ('PPSh_P_16P', 5.0, 1.16), ('AR-15_D_24P', 0, 1.25), ('PPSh_P_16P', 8.9, 1.05)]], 2)
 # The heavy one: a big rifle, slowed down, with a kick in the chest and an echo.
-save('heavy', [mix(rec(f, at, 0.5, 1, 0.72, out=0.7), sub(130, 52, 0.4, 0.5, 0.07), rec('impactMetal_003', 0, 0.3, 0.25), room=0.25, size=0.7) for f, at in
+save('heavy', [mix(own('heavy') * 0.8, rec(f, at, 0.5, 1, 0.72, lo=110, out=0.7), sub(150, 62, 0.35, 0.3, 0.06), rec('impactMetal_003', 0, 0.3, 0.25), room=0.25, size=0.7) for f, at in
                [('Mosin_Na_M_26P', 0.7), ('Savage_1_T_27P', 0.5), ('Mosin_Na_M_26P', 5.8)]], 1)
 # A mortar leaves its tube with a hollow thump.
 save('mortar', [mix(rec('lowFrequency_explosion_001', 0, 0.7, 1, p), rec('wood_hammer_01', 0, 0.2, 0.5, 0.5), sub(190 * p, 58, 0.5, 0.9, 0.09), room=0.2, size=0.6) for p in (1, 1.12)], 1)
@@ -147,7 +155,7 @@ save('laser', [mix(rec(a, 0, 0.42, 1, p, lo=120), rec('laserSmall_001', 0, 0.2, 
 # ---- Fighting ----
 
 save('hit', [mix(rec(a, 0, 0.12, 1, p, out=0.7), sub(240, 110, 0.06, 0.4, 0.015)) for a, p in (('impactsplat07', 1.3), ('impactsplat08', 1.2), ('impactsplat04', 1.4), ('impactsplat02', 1.4))])
-save('splat', [mix(rec(a, 0, 0.5, 1, p, out=0.6), rec(b, 0, 0.35, g, q, out=0.6), sub(150, 60, 0.15, 0.4, 0.04)) for a, p, b, g, q in
+save('splat', [mix(rec(a, 0, 0.5, 1, p, out=0.6), rec(b, 0, 0.35, g * 0.4, q, out=0.6), sub(150, 60, 0.15, 0.4, 0.04)) for a, p, b, g, q in
                [('impactsplat01', 0.95, 'bug_01', 0.25, 0.8), ('impactsplat03', 1, 'pain100_1', 0.3, 0.85), ('impactsplat05', 1.05, 'bug_02', 0.25, 0.75), ('impactsplat06', 0.9, 'insectoralienshort', 0.25, 0.9), ('impactsplat02', 0.85, 'pain75_1', 0.3, 0.8)]])
 save('bite', [mix(rec(a, 0, 0.3, 1, p), rec('metal_hit_03', 0, 0.25, g, 0.9), sub(150, 70, 0.12, 0.4, 0.03)) for a, p, g in (('crunchybite', 0.9, 0.5), ('eat_02', 0.85, 0.4), ('eat_04', 0.8, 0.35))])
 save('spit', [mix(rec(a, 0, 0.45, 1, p)) for a, p in (('spit_01', 0.75), ('spit_02', 0.95))])
