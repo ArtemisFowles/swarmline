@@ -54,8 +54,9 @@ describe('the research tree', () => {
       for (const o of UPGRADES) if (stepOf(o) > stepOf(from) && stepOf(o) < stepOf(u)) expect(Math.abs(o.row - from.row), `${id} to ${u.id} behind ${o.id}`).toBeGreaterThan(0.47);
     }
   });
+  // The Gate only waits for a nest to fall.
   it('brings branches together on the way up', () => {
-    for (const u of UPGRADES.filter((o) => stepOf(o) >= 5 && !o.task)) expect(u.after.length, u.id).toBeGreaterThan(1);
+    for (const u of UPGRADES.filter((o) => stepOf(o) >= 5 && !o.task && o.id !== 'gate')) expect(u.after.length, u.id).toBeGreaterThan(1);
   });
   it('only asks for what can be made by then, and for better things the further it goes', () => {
     for (const u of UPGRADES) {
@@ -63,7 +64,7 @@ describe('the research tree', () => {
       for (const r of asksFor(u)) expect(have.has(r), `${u.id} needs ${r}`).toBe(true);
       if (stepOf(u)) expect(u.cost.blue ?? u.cost.red, u.id).toBeUndefined();
       if (u.task) expect(asksFor(u), u.id).toEqual([]);
-      else if (stepOf(u) === 5 || stepOf(u) === 6) expect(asksFor(u), u.id).toEqual(['frame', 'processor']);
+      else if (u.id !== 'gate' && (stepOf(u) === 5 || stepOf(u) === 6)) expect(asksFor(u), u.id).toEqual(['frame', 'processor']);
     }
   });
   it('unlocks every item and building that is held back', () => {
@@ -264,6 +265,14 @@ it('a version 8 save swaps its points for the new tree, and gets verdanite', () 
   expect(m).toMatchObject({ version: WORLD_VERSION, queue: [], given: {}, research: ['damage1', 'laser'] });
   expect('points' in m).toBe(false);
   expect([m.red.filter((r) => r === 2).length, getCore(m).ore.frame]).toEqual([42, 0]);
+});
+
+describe('the Gate', () => {
+  it('can be researched as soon as a nest has fallen, without the technologies beside it', () => {
+    const path = pathTo(createWorld(1), 'gate');
+    expect(upgrade('gate')!.after).toEqual(['spoils']);
+    for (const id of ['network', 'fortress', 'plasma']) expect(path).not.toContain(id);
+  });
 });
 
 describe('drone bays', () => {

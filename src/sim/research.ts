@@ -93,7 +93,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'rail', name: 'Railgun', text: 'New turret: a slug through everything in a very long line', after: ['damage2', 'laser', 'spoils'], cost: { frame: 40, processor: 40 }, unlocks: 'rail', row: 4.2 },
   { id: 'cannon', name: 'Siege cannon', text: 'New turret: destroys nests from very far away, with warheads', after: ['fabricator', 'damage2'], cost: { frame: 20, processor: 30 }, unlocks: 'cannon', teaches: ['warhead'], where: 'nests', row: 6 },
   // The end of the open game.
-  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['network', 'fortress', 'plasma'], cost: { alloy: 150, frame: 80, processor: 80 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 1.7 },
+  { id: 'gate', name: 'The Gate', text: 'New building: the way home, and its modules', after: ['spoils'], cost: { alloy: 150, frame: 80, processor: 80 }, unlocks: 'gate', teaches: ['module'], where: 'open', row: 5.4 },
 ];
 const BY_ID = new Map(UPGRADES.map((u) => [u.id, u]));
 export const upgrade = (id: string) => BY_ID.get(id);
