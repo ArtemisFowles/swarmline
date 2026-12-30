@@ -11,6 +11,7 @@
 <canvas id="view" aria-label="Game map"></canvas>
 <div id="labels" aria-hidden="true"></div>
 <div id="box" hidden></div>
+<div id="partner" hidden aria-hidden="true"><svg viewBox="0 0 20 22" width="20" height="22"><path d="M2 1l15 12-7 1-4 7z" fill="currentColor" stroke="#1a0d1f" stroke-width="1.6" stroke-linejoin="round"/></svg><span></span></div>
 
 <header id="top">
   <div id="crew">
@@ -49,6 +50,7 @@
 <aside id="side">
   <canvas id="mini" width="192" height="192" aria-label="Minimap. Click to move the camera"></canvas>
   <div id="s-stock"></div>
+  <button id="co-tag" hidden></button>
 </aside>
 
 <footer id="dock">
@@ -193,7 +195,17 @@
   <h1 id="brief-title"></h1>
   <div id="brief-text"></div>
   <div id="brief-goals"></div>
-  <div class="acts"><button id="brief-go" class="main"></button><button id="brief-new">Start again</button><button id="brief-back">Back</button></div>
+  <div class="acts"><button id="brief-go" class="main"></button><button id="brief-new">Start again</button><button id="brief-coop">Multiplayer co-op</button><button id="brief-back">Back</button></div>
+</dialog>
+
+<dialog id="coop" aria-labelledby="co-title">
+  <h1 id="co-title"></h1>
+  <p id="co-about">Two of you run one base together: the same resources, buildings, drones and research. Either of you can do everything, so talk to each other. The game runs and is saved in your browser, so keep it open.</p>
+  <section id="co-host"><div class="seed"><b id="co-code"></b><span id="co-copy"></span></div><p id="co-wait" role="status"></p><button id="co-again" hidden>Try again</button></section>
+  <h2 id="co-join-title">Joining somebody instead?</h2>
+  <form id="co-form" class="seed"><label for="co-in">Code or link</label><input id="co-in" autocomplete="off" autocapitalize="characters" placeholder="Type or paste it"><button>Join</button></form>
+  <p id="co-note" role="status"></p>
+  <div class="acts"><button id="co-go" class="main">Start</button><button id="co-more" class="main" hidden></button><button id="co-back">Back</button></div>
 </dialog>
 
 <script type="module" src="/src/main.ts"></script>

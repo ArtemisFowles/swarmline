@@ -13,19 +13,23 @@ import { createWide, createWorld, migrate, type ModeId, type World } from './sim
 import { $, Hud, SMALL } from './view/hud';
 import { Sound } from './audio/sound';
 import { Input } from './view/input';
-import { Menu, type Slot } from './view/menu';
+import { Lobby } from './view/lobby';
+import { Menu, clock, type Slot } from './view/menu';
+import { Coop, type Spot } from './net/coop';
+import { pulse } from './net/link';
+import { sumOf } from './net/sync';
 import { Renderer } from './view/renderer';
 
 const YAW_KEY = 'swarmline-view-turn';
 
 /** Each kind of game has its own saved game, so that starting one never loses another. */
-const saveKey = (s: Slot) => (s === 'open' ? 'swarmline-save' : `swarmline-save-${s}`);
+const saveKey = (s: Slot, together = false) => (together ? `swarmline-coop-${s}` : s === 'open' ? 'swarmline-save' : `swarmline-save-${s}`);
 const LAST_KEY = 'swarmline-last';
 const progress = loadProgress();
 
-function loadSave(s: Slot): World | null {
+function loadSave(s: Slot, together = false): World | null {
   try {
-    const w = migrate(JSON.parse(localStorage.getItem(saveKey(s)) ?? 'null'));
+    const w = migrate(JSON.parse(localStorage.getItem(saveKey(s, together)) ?? 'null'));
     // The basin used to be another game.
     if (w?.siege?.maze && w.siege.dealt === undefined) return null;
     // Last week's map is over.
@@ -37,11 +41,13 @@ const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission ||
 function save() {
   try {
     localStorage.setItem(YAW_KEY, String(renderer.yaw));
-    if (!slot) return;
-    localStorage.setItem(LAST_KEY, slot);
+    // A co-op game is kept by whoever hosts it, apart from the games played alone.
+    if (!slot || coop.guest) return;
+    const key = saveKey(slot, coop.playing);
+    if (!coop.playing) localStorage.setItem(LAST_KEY, slot);
     // A finished mission or scored game leaves nothing to go back to.
-    if (slot !== 'open' && over(world)) localStorage.removeItem(saveKey(slot));
-    else localStorage.setItem(saveKey(slot), JSON.stringify(world));
+    if (slot !== 'open' && over(world)) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(world));
   } catch { /* storage unavailable: play without saving */ }
 }
 
@@ -58,17 +64,39 @@ const sound = new Sound(renderer, () => world);
 renderer.onHit = (x, y) => sound.play('hit', { x, y });
 renderer.onDeath = (x, y) => sound.play('splat', { x, y });
 const menu = new Menu(progress, sound, {
-  saved: (s) => { const w = s === slot ? world : loadSave(s); return w && !over(w) ? w : null; },
-  resume: (s) => { if (s === slot) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
+  saved: (s) => { const w = s === slot && !coop.playing ? world : loadSave(s); return w && !over(w) ? w : null; },
+  resume: (s) => { if (s === slot && !coop.playing) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
   begin: (s, seed) => {
     // A scored game given up partway still counts for the waves it beat.
-    const old = s === slot ? world : loadSave(s);
+    const old = s === slot && !coop.playing ? world : loadSave(s);
     if (old?.mode && !onClock(old.mode)) record(progress, old);
     play(s, s === 'maze' && seed ? createSiege('maze', seed) : fresh(s));
   },
   close: () => $<HTMLDialogElement>('menu').close(),
   slot: () => slot,
   basin: () => (slot === 'maze' ? world.seed : null),
+  together: (s, name) => { save(); lobby.open(s, name); },
+  coop: () => (coop.playing ? { host: coop.host, code: coop.code } : null),
+  leave: () => { save(); coop.leave(); slot = null; menu.open(); },
+});
+const coop: Coop = new Coop({
+  slot: () => slot!, world: () => world, speed: () => speed,
+  play: (s, w, at) => { slot = s; start(w); applySpeed(at); },
+  swap: (w) => {
+    world = w;
+    input.trace = null;
+    if (coop.guest) { const { x, y } = renderer.target, far = renderer.distance; renderer.load(w); renderer.target.set(x, y); renderer.distance = far; } else renderer.swap();
+  },
+  events: (ev, mine) => handle(mine ? ev : ev.filter((e) => e.type !== 'notice')),
+  order: (c) => command(world, c),
+  setSpeed: applySpeed,
+  toast: (t) => hud.toast(t),
+  changed: () => { lobby.draw(); },
+  ended: (why, code) => { slot = null; menu.open(); lobby.open(null, '', code ? `${why} Join again to go back in.` : why); $<HTMLInputElement>('co-in').value = code; },
+}, __RULES__);
+const lobby = new Lobby(coop, {
+  saved: (s) => { const w = loadSave(s, true); return w && !over(w) ? clock(w.tick) : null; },
+  start: (s, saved) => play(s, (saved && loadSave(s, true)) || fresh(s), true),
 });
 
 function handle(events: GameEvent[]) {
@@ -90,8 +118,10 @@ function handle(events: GameEvent[]) {
     if (e.type === 'heart') hud.toast(`You got a swarm heart! ${input.touch ? 'Spend it' : 'Press B to spend it'} in the shop`);
     if (e.type === 'leak') { hud.leaked(); if (e.lives) hud.toast('One got through to the Core'); }
     if (e.type === 'won' || e.type === 'lost') {
-      menu.ending(world, record(progress, world));
-      if (e.type === 'won') setSpeed(0);
+      // Records are for games played alone.
+      menu.ending(world, !coop.playing && record(progress, world));
+      if (coop.guest) { $('end-same').hidden = $('end-new').hidden = true; }
+      if (e.type === 'won' && !coop.guest) setSpeed(0);
       save();
     }
   }
@@ -102,8 +132,14 @@ function doomedRail() {
   const l = a && linesOf(world).find((o) => o.tiles.slice(INSIDE, -INSIDE).some((t) => t % n >= a.x0 && t % n <= a.x1 && Math.floor(t / n) >= a.y0 && Math.floor(t / n) <= a.y1));
   return l ? { tiles: l.tiles, ok: false } : null;
 }
-function send(c: Command) { handle(command(world, c)); }
-function setSpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
+function send(c: Command) {
+  if (coop.guest) { coop.ask(c); return; }
+  handle(command(world, c));
+  coop.ordered(c);
+}
+function applySpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
+/** In a co-op game, for both players. */
+function setSpeed(s: number) { if (coop.playing) coop.setSpeed(s); else applySpeed(s); }
 const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) => d.id));
 const pickAll = () => input.select(world.drones.map((d) => d.id));
 
@@ -120,7 +156,7 @@ function keepShown() {
 const toggleLabels = () => { hud.showLabels = !hud.showLabels; keepShown(); };
 /** The game waits while the research or swarm screen is open. */
 let before = 1;
-const show = (draw: () => void) => { before = speed; setSpeed(0); draw(); };
+const show = (draw: () => void) => { if (!coop.playing) { before = speed; setSpeed(0); } draw(); };
 const drawTree = () => hud.research(world, (id, first) => { send({ type: 'research', id, first }); drawTree(); });
 const drawShop = () => hud.shop(world, (good) => { send({ type: 'buy', good }); drawShop(); }, (relic) => { send({ type: 'relic', relic }); drawShop(); });
 const drawSwarm = () => hud.swarm(world, (enemy, on) => { send({ type: 'use-enemy', enemy, on }); drawSwarm(); }, (enemy) => {
@@ -207,16 +243,20 @@ function start(w: World) {
   renderer.distance = w.siege ? (innerWidth < innerHeight ? 105 : 92) : innerWidth < innerHeight ? 46 : 34;
   menu.hush();
   sound.reset();
-  for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close();
-  setSpeed(1);
+  for (const id of ['end', 'brief', 'menu', 'coop', 'research', 'swarm', 'shop', 'help']) $<HTMLDialogElement>(id).close();
+  applySpeed(1);
   if (w.lost) menu.ending(w, false);
 }
 const fresh = (s: Slot): World => (s === 'open' ? createWide(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
   : createWide(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
-function play(s: Slot, w: World) {
+function play(s: Slot, w: World, together = false) {
   save();
+  if (!together) coop.leave();
   slot = s;
+  // Before the lobby closes, or it would take that for giving up.
+  coop.playing = together;
   start(w);
+  if (together) coop.begin();
   save();
 }
 
@@ -249,7 +289,7 @@ for (const [id, close, key] of [['research', 'r-close', 't'], ['swarm', 'swarm-c
   const d = $<HTMLDialogElement>(id);
   $(close).onclick = () => d.close();
   // The shop never stopped the game, so there is nothing to start again.
-  if (id !== 'shop') d.addEventListener('close', () => setSpeed(before));
+  if (id !== 'shop') d.addEventListener('close', () => { if (!coop.playing) setSpeed(before); });
   // Other keys are ignored while a screen is open, so its own key closes it here, before it could open it again.
   addEventListener('keydown', (e) => {
     if (!d.open || e.key.toLowerCase() !== key || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -268,9 +308,9 @@ $('help-close').onclick = () => $<HTMLDialogElement>('help').close();
 $('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resumeSpeed); };
 $('end-same').onclick = () => {
   if (world.mission) menu.setHard(hardOf(world));
-  play(slot!, slot === 'open' ? createWorld(world.seed, undefined, world.size) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!));
+  play(slot!, slot === 'open' ? createWorld(world.seed, undefined, world.size) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!), coop.playing);
 };
-$('end-new').onclick = () => (slot === 'maze' ? play('maze', fresh('maze')) : play('open', fresh('open')));
+$('end-new').onclick = () => (slot === 'maze' ? play('maze', fresh('maze'), coop.playing) : play('open', fresh('open'), coop.playing));
 $('end-menu').onclick = () => menu.open();
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });
@@ -293,7 +333,13 @@ mini.addEventListener('pointerdown', (e) => { mini.setPointerCapture(e.pointerId
 mini.addEventListener('pointermove', jump);
 
 addEventListener('resize', () => renderer.resize());
-addEventListener('pagehide', save);
+addEventListener('pagehide', () => {
+  save();
+  // From here on nothing is saved, or the shared game would take the place of one played alone.
+  if (coop.playing) slot = null;
+  if (coop.role) coop.leave();
+});
+addEventListener('pageshow', (e) => { if (e.persisted && !slot) menu.open(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 setInterval(save, 5000);
 
@@ -307,26 +353,89 @@ if (recent) world = loadSave(recent)!;
 start(world);
 $<HTMLDialogElement>('end').close();
 menu.open();
+// An invite link leads straight to the game it is for.
+const joinHash = () => {
+  if (!/^#join=/.test(location.hash)) return;
+  const code = location.hash;
+  history.replaceState(null, '', location.href.split('#')[0]);
+  if (coop.playing) return;
+  lobby.open(null);
+  lobby.join(code);
+};
+joinHash();
+addEventListener('hashchange', joinHash);
+
+/** What this player is doing, for the partner to see. */
+function doing(): Spot | null {
+  const p = input.pointer && !document.querySelector('dialog[open]') ? renderer.spotAt(input.pointer.x, input.pointer.y) : null;
+  if (!p) return null;
+  const g = input.ghost, t = input.tool, n = input.selected.size;
+  return { x: +p.x.toFixed(2), y: +p.y.toFixed(2), doing: g ? `placing: ${BUILDINGS[g.type].name}` : t === 'belt' ? 'drawing belts' : t === 'rail' ? 'laying track' : t === 'shield' ? 'building walls' : t === 'remove' ? 'removing' : n ? `${n} ${n === 1 ? 'drone' : 'drones'}` : '' };
+}
+const glide = { x: 0, y: 0, on: false };
+function drawPartner(dt: number) {
+  const el = $('partner'), tag = $('co-tag'), at = coop.playing ? coop.at : null;
+  tag.hidden = !coop.playing;
+  if (coop.playing) {
+    const says = coop.partner ? 'Co-op: go to partner' : `Partner away. Code ${coop.code}`;
+    if (tag.textContent !== says) tag.textContent = says;
+    tag.classList.toggle('away', !coop.partner);
+  }
+  el.hidden = !at;
+  if (!at) { glide.on = false; return; }
+  const k = glide.on ? 1 - Math.exp(-dt * 14) : 1;
+  glide.x += (at.x - glide.x) * k; glide.y += (at.y - glide.y) * k; glide.on = true;
+  const p = renderer.toScreen(glide.x, glide.y);
+  el.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)`;
+  const says = at.doing || 'Partner', name = el.lastElementChild!;
+  if (name.textContent !== says) name.textContent = says;
+}
+$('co-tag').onclick = () => { if (coop.at) renderer.target.set(coop.at.x, coop.at.y); else hud.toast(coop.partner ? 'Your partner is not pointing at the map' : `Your partner can come back with the code ${coop.code}`); };
+/** Screens that stay open while a co-op game runs are drawn again when something on them changes. */
+let screens = '';
+function freshen() {
+  const tree = $<HTMLDialogElement>('research').open, swarm = $<HTMLDialogElement>('swarm').open;
+  const now = tree || swarm ? JSON.stringify([tree, swarm, world.queue, world.research, world.leftOut]) : '';
+  if (now !== screens && screens) { if (tree) drawTree(); if (swarm) drawSwarm(); }
+  screens = now;
+}
 
 // Fixed-rate simulation, free-rate drawing.
 let last = performance.now(), owed = 0;
-function frame(now: number) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+/** Runs the game up to now. Returns whether it waits. */
+function advance(now: number, most: number): boolean {
+  const dt = Math.min(most, (now - last) / 1000);
   last = now;
-  input.update(dt);
-  // The game waits while any screen covers it, except the shop.
-  const waits = !!document.querySelector('dialog[open]:not(#shop)');
+  // The game waits while any screen covers it, except the shop. A co-op game never does.
+  const waits = !coop.playing && !!document.querySelector('dialog[open]:not(#shop)');
+  if (coop.guest) {
+    if (speed) menu.update(dt);
+    owed = coop.catchUp(dt, () => renderer.beforeStep(world));
+    return false;
+  }
   if (!waits) { owed += dt * speed * TICKS_PER_SECOND; if (speed) menu.update(dt); }
   while (owed >= 1) {
     renderer.beforeStep(world);
     handle(step(world));
+    coop.stepped();
     owed--;
   }
+  if (coop.host) coop.flush();
+  return waits;
+}
+// Nothing is drawn while the page is in the background, but a co-op game has to go on for the partner.
+pulse(() => { if (document.hidden && coop.playing) { advance(performance.now(), 1); coop.tell(null); } });
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  input.update(dt);
+  const waits = advance(now, coop.playing ? 1 : 0.1);
+  if (coop.playing) { freshen(); coop.tell(doing()); }
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? beltCost(world, plan) : 0;
   renderer.watched = input.enemy;
   renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue') && !input.trace?.blocked, input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
   hud.update(world, speed, now / 1000);
+  drawPartner(dt);
   sound.update(speed > 0 && !world.lost && !waits);
   if ($<HTMLDialogElement>('shop').open) { if (waits || !world.siege) $<HTMLDialogElement>('shop').close(); else drawShop(); }
   requestAnimationFrame(frame);
@@ -334,4 +443,4 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 // For tests and tinkering in the browser console.
-Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, sound, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });
+Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, sound, coop, sumOf, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });

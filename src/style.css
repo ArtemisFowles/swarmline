@@ -244,3 +244,8 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 .seed label{font-weight:600}.seed input{font:inherit;font-size:17px;width:170px;flex:0 1 170px;min-height:44px;padding:6px 12px;color:var(--ink);background:#1f1024;border:2px solid var(--line);border-radius:6px;user-select:text;-webkit-user-select:text}.seed input:focus{outline:0;border-color:var(--ore)}.seed input::placeholder{color:#a88fad}
 #brief .seed-note{margin:0;font-size:15px}.unseen{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0}#m-seed:not(:empty){margin-top:14px}
 .long{color:var(--ink)!important;font-weight:700}
+
+#coop{width:min(580px,calc(100vw - 32px));max-width:none}#coop h2{margin:22px 0 8px;font-size:18px}#coop p{margin:0 0 14px}#coop #co-wait,#coop #co-note{margin:10px 0 0;color:var(--ink)}#coop .here{color:var(--hot)!important;font-weight:700}
+#co-code{font-size:34px!important;letter-spacing:.12em}#co-copy{display:flex;flex-wrap:wrap;gap:8px}#co-again{margin-top:10px}#coop button:disabled{opacity:.45;cursor:default}
+#partner{position:fixed;left:0;top:0;z-index:2;pointer-events:none;color:#7ff0c0;will-change:transform}#partner span{position:absolute;left:18px;top:14px;white-space:nowrap;padding:1px 8px;border-radius:5px;background:#7ff0c0;color:#123;font-size:14px;font-weight:700}
+#co-tag{width:100%;margin-top:6px;padding:4px 8px;font-size:14px;color:#7ff0c0;white-space:normal}#co-tag.away{color:var(--hot)}

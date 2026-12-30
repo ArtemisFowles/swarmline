@@ -5,6 +5,7 @@ import { MISSIONS, hardOf, missionOf, type Line, type MissionId, type Speaker } 
 import { scoreOf, BASIN_MAP, SIEGE_MAPS, isSiege } from '../sim/siege';
 import type { Sound } from '../audio/sound';
 import type { ModeId, World } from '../sim/world';
+import { inviteLink } from './lobby';
 
 // The menu, the briefing before a game, the screen after it, and what people say during it.
 
@@ -53,6 +54,11 @@ function stars(n: number) {
 }
 
 export interface Actions {
+  /** Finds a partner for a game of this kind, or without one joins somebody else's. */
+  together: (s: Slot | null, name: string) => void;
+  /** The co-op game under way: who hosts it, and its code. */
+  coop: () => { host: boolean; code: string } | null;
+  leave: () => void;
   /** The saved game of that kind, if one is under way. */
   saved: (s: Slot) => World | null;
   resume: (s: Slot) => void;
@@ -77,7 +83,7 @@ async function copy(text: string, beside: HTMLElement): Promise<boolean> {
   box.remove();
   return ok;
 }
-const copier = (label: string, text: string) => {
+export const copier = (label: string, text: string) => {
   const b = el('button', '', label) as HTMLButtonElement;
   b.type = 'button';
   b.onclick = async () => {
@@ -158,7 +164,13 @@ export class Menu {
   open() {
     this.levels();
     const basin = this.act.basin();
-    $('m-seed').replaceChildren(...(basin === null ? [] : [seedRow(basin)]));
+    const coop = this.act.coop();
+    if (coop) {
+      const row = el('div', 'seed'), leave = el('button', '', coop.host ? 'End co-op' : 'Leave co-op') as HTMLButtonElement;
+      leave.onclick = () => this.act.leave();
+      row.append(el('span', '', 'Co-op game, code'), el('b', '', coop.code), copier('Copy invite link', inviteLink(coop.code)), leave);
+      $('m-seed').replaceChildren(row, el('p', '', 'The game goes on while this menu is open.'));
+    } else $('m-seed').replaceChildren(...(basin === null ? [] : [seedRow(basin)]));
     const p = this.progress, first = nextMission(p, this.hard), slot = this.act.slot();
     $('menu-back').hidden = !slot;
     const last = $('menu-go');
@@ -187,11 +199,17 @@ export class Menu {
       return b;
     }));
     $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')), this.siegeCard(),
-      card('open', 'Open map', 'The long game: build up, clear the nests and open the Gate. Takes an hour and a half or more.', this.progress.gate ? `Gate opened in ${clock(this.progress.gate)}` : 'The Gate is still closed'));
+      card('open', 'Open map', 'The long game: build up, clear the nests and open the Gate. Takes an hour and a half or more.', this.progress.gate ? `Gate opened in ${clock(this.progress.gate)}` : 'The Gate is still closed'), this.joinCard());
     const d = $<HTMLDialogElement>('menu');
     if (!d.open) d.showModal();
   }
 
+  private joinCard() {
+    const b = el('button', 'card') as HTMLButtonElement;
+    b.append(el('b', '', 'Join co-op'), el('span', '', 'Got a code or a link from a friend? Run one base together. To host, pick any game here and choose Multiplayer co-op.'), el('i', '', 'Two players'));
+    b.onclick = () => this.act.together(null, '');
+    return b;
+  }
   private siegeCard() {
     const b = el('button', 'card') as HTMLButtonElement, foot = el('i'), going = SIEGES.filter((m) => this.act.saved(m.id)), beat = SIEGES.filter((m) => { const b = this.progress.best[m.id]; return !!b && (m.id === 'maze' ? !!b.trial && !!medalFor(b.score) : b.score >= SIEGE.waves); }).length;
     foot.textContent = going.length ? `Under way: ${going.map((m) => m.name).join(', ')}` : beat ? `${beat} of ${SIEGES.length} maps beaten` : `${SIEGES.length} maps`;
@@ -212,7 +230,7 @@ export class Menu {
       b.onclick = () => this.brief(m.id);
       return b;
     }));
-    $('brief-go').hidden = $('brief-new').hidden = true;
+    $('brief-go').hidden = $('brief-new').hidden = $('brief-coop').hidden = true;
     $('brief-back').onclick = () => d.close();
     if (!d.open) d.showModal();
     d.scrollTop = 0;
@@ -252,6 +270,8 @@ export class Menu {
     fresh.hidden = !w;
     fresh.textContent = id === 'open' ? 'New map' : id === 'maze' ? 'New basin' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
     fresh.onclick = begin;
+    $('brief-coop').hidden = !!m;
+    $('brief-coop').onclick = () => { d.close(); this.act.together(id, mode?.name ?? 'Open map'); };
     if (!d.open) d.showModal();
     if (!read) { $('brief-goals').querySelector<HTMLElement>('[aria-pressed=true]')?.focus(); return; }
     d.scrollTop = 0;

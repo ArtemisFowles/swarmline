@@ -42,6 +42,8 @@ export class Input {
   /** Which ore new depots hold, once the player has chosen with Tab. */
   private depotFor: Res | null = null;
   touch = matchMedia('(pointer: coarse)').matches;
+  /** Where the pointer is on the screen, if it is over the map. */
+  pointer: { x: number; y: number } | null = null;
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
   private start = { x: 0, y: 0 };
@@ -59,7 +61,7 @@ export class Input {
     c.addEventListener('pointerdown', (e) => this.down(e));
     c.addEventListener('pointermove', (e) => this.move(e));
     c.addEventListener('pointerup', (e) => this.up(e));
-    c.addEventListener('pointerleave', () => { this.hover = null; });
+    c.addEventListener('pointerleave', () => { this.hover = this.pointer = null; });
     c.addEventListener('pointercancel', (e) => this.cancel(e));
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -358,6 +360,7 @@ export class Input {
 
   private move(e: PointerEvent) {
     const p = this.pointers.get(e.pointerId);
+    this.pointer = { x: e.clientX, y: e.clientY };
     this.hover = this.tool ? this.tileAt(e.clientX, e.clientY) : null;
     if (!p) { if (e.pointerType !== 'touch') this.moveGhost(e.clientX, e.clientY); return; }
     const x0 = p.x, y0 = p.y;

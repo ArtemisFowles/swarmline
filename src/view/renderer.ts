@@ -294,6 +294,8 @@ export class Renderer {
   }
 
   /** Builds everything that only changes with a new map. */
+  /** Another copy of the same game takes over: only what is kept for each belt has to be made again. */
+  swap() { this.beltKey = this.wallKey = this.wayKey = ''; }
   load(w: World) {
     const clear = (g: THREE.Group) => {
       g.traverse((o) => {
