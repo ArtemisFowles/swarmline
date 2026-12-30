@@ -60,6 +60,7 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - Buildings are placed as sites, and drones carry the ore to them.
 - Turrets fire ammo or raw cyrium. They hold little and empty in seconds, so what matters is how fast ore reaches them.
 - With auto-load on, idle drones top turrets up, and miners are borrowed when a turret runs low. A drone can also be assigned to a turret by hand.
+- Behind the menu, `src/demo.ts` plays the real game by a script: a base that builds itself and holds off an attack, always the same.
 - Every game except the story can be played by two people together: pick one, choose Multiplayer co-op, and send the code or link. The host's browser runs and saves the game; the other follows it step by step (`src/net`). PeerJS only helps the two find each other.
 - Belts move ore along the grid:
   - pointing into a building delivers to it (the Core, a depot or a turret)

@@ -34,6 +34,7 @@ const PIPS = Object.entries(PIP).map(([k, c]) => [k as keyof typeof PIP, new THR
 const COLD_BUG = new THREE.Color(0.35, 0.75, 6);
 /** The bar under a special turret has the colour of what it is loaded with. */
 const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0', alloy: '#9fe0c4', warhead: '#ff7a5a' };
+const DARK = new THREE.Color(C.dark), HAZE = new THREE.Color('#2a1535');
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
 export const DEFAULT_YAW = 25;
@@ -213,7 +214,7 @@ export class Renderer {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.scene.background = new THREE.Color(C.dark);
+    this.scene.background = DARK;
     this.nets.frustumCulled = false;
     this.scene.add(this.rails.group, this.nets, this.map, this.things);
     this.scene.add(new THREE.HemisphereLight('#eceaff', '#5a4a7a', 1.05));
@@ -294,6 +295,16 @@ export class Renderer {
   }
 
   /** Builds everything that only changes with a new map. */
+  private tilt = TILT;
+  /** For the menu: the camera leans farther over, and the picture moves over to leave room for the menu. Without a view, back to normal. */
+  film(v?: { x: number; y: number; far: number; turn: number }) {
+    this.tilt = v ? THREE.MathUtils.degToRad(46) : TILT;
+    const w = innerWidth, h = innerHeight, aside = v && w > 900;
+    if (aside) this.camera.setViewOffset(w, h, -w * 0.17, h * 0.02, w, h); else if (v && w <= 760) this.camera.setViewOffset(w, h, 0, h * 0.2, w, h); else this.camera.clearViewOffset();
+    // Haze swallows the far edge of the map.
+    if (v) { const f = v.far * (w < h ? 1.25 : 1); this.scene.fog = new THREE.Fog('#2a1535', f * 1.05, f * 2.1); this.scene.background = HAZE; } else { this.scene.fog = null; this.scene.background = DARK; }
+    if (v) { this.target.set(v.x, v.y); this.distance = v.far * (w < h ? 1.25 : 1); this.yaw = v.turn; }
+  }
   /** Another copy of the same game takes over: only what is kept for each belt has to be made again. */
   swap() { this.beltKey = this.wallKey = this.wayKey = ''; }
   load(w: World) {
@@ -327,6 +338,8 @@ export class Renderer {
     const n = w.size, rand = rng(w.seed + 99), site = siegeMap(w), high = this.high = site ? groundOf(site, n).high : null, land = this.land = w.high ?? null, chasm = land && w.rocks.map((r) => +(r !== 2));
     this.size = n;
 
+    // Its shadow is a big picture, which would stay behind.
+    this.sun?.dispose();
     const sun = this.sun = new THREE.DirectionalLight('#fff0dc', 2.6);
     this.sunAt = '';
     sun.position.set(n / 2 - 22, 45, n / 2 - 14);
@@ -592,8 +605,8 @@ export class Renderer {
     this.moveSun();
     this.target.x = Math.min(size, Math.max(0, this.target.x));
     this.target.y = Math.min(size, Math.max(0, this.target.y));
-    const back = Math.sin(TILT) * this.distance;
-    this.camera.position.set(this.target.x + Math.sin(this.yaw) * back, Math.cos(TILT) * this.distance, this.target.y + Math.cos(this.yaw) * back);
+    const back = Math.sin(this.tilt) * this.distance;
+    this.camera.position.set(this.target.x + Math.sin(this.yaw) * back, Math.cos(this.tilt) * this.distance, this.target.y + Math.cos(this.yaw) * back);
     this.camera.lookAt(this.target.x, 0, this.target.y);
     this.camera.updateMatrixWorld();
     inkWidth.value = Math.min(0.042, this.distance * 0.0011);
@@ -991,7 +1004,7 @@ export class Renderer {
     this.played = Math.min(0.4, Math.max(0, clock - this.playedTo));
     this.playedTo = clock;
     this.placeCamera(w.size);
-    this.toCamera.setFromUnitVectors(FACE.set(0, 1, 0), GLOW_POS.set(Math.sin(this.yaw) * Math.sin(TILT), Math.cos(TILT), Math.cos(this.yaw) * Math.sin(TILT)));
+    this.toCamera.setFromUnitVectors(FACE.set(0, 1, 0), GLOW_POS.set(Math.sin(this.yaw) * Math.sin(this.tilt), Math.cos(this.tilt), Math.cos(this.yaw) * Math.sin(this.tilt)));
     this.drawRocks(w);
     this.drawOre(w);
     this.drawStory(w);

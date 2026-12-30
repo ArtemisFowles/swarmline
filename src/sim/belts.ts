@@ -151,12 +151,12 @@ export const onBridge = (w: World, tile: number) => {
   const b = beltAt(w, tile);
   return !!deckAt(w, tile) || (!!b && rises(w, b).length > 0);
 };
-/** Whether a bridge can go where a plan has one: straight across a plain belt, with a belt on the ground or more of the bridge before and after. */
+/** Whether a bridge can go where a plan has one: straight across a plain belt (one that runs into it from behind will go up onto the bridge), with a belt on the ground or more of the bridge before and after. */
 export function fits(w: World, plan: BeltPlan[], p: BeltPlan): boolean {
   const under = beltAt(w, p.tile), across = (d: Dir) => d % 2 !== p.dir % 2;
   const clear = (t: number) => t >= 0 && !w.rocks[t] && !w.high?.[t] && !railsAt(w, t).length && !buildingAt(w, t % w.size, Math.floor(t / w.size));
   if (!clear(p.tile) || (!under && !deckAt(w, p.tile))) return false;
-  if (under && (!waysOut(under).every(across) || rises(w, under).length || (net(w).feeders.get(under) ?? []).some((f) => !across(f.dir)))) return false;
+  if (under && (!waysOut(under).every(across) || rises(w, under).length || (net(w).feeders.get(under) ?? []).some((f) => f.dir === opposite(p.dir)))) return false;
   return [p.dir, opposite(p.dir)].every((d) => {
     const t = neighbour(w, p.tile, d), deck = deckAt(w, t);
     if (plan.some((o) => o.up && o.tile === t)) return true;

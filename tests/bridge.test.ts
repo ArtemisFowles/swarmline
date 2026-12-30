@@ -132,6 +132,18 @@ describe('belt bridges', () => {
     run(w, 40);
     expect(to[0].ore.plate).toBe(60);
   });
+  it('can carry on a belt that ran into the other one until now', () => {
+    const { w, to } = crossing();
+    lay(w, [7, 10], [15, 10]);
+    expect(deckAt(w, at(15, 10))).toBeUndefined();
+    const t = trace(w, true, [14, 10], [24, 10]);
+    expect(t.blocked).toBe(false);
+    command(w, { type: 'lay-belt', belts: t.belts() });
+    expect(deckAt(w, at(15, 10))).toBeDefined();
+    run(w, 40);
+    expect(to[0].ore.blue).toBe(0);
+    expect(w.buildings.find((b) => b.x === 24)!.ore.blue).toBeGreaterThan(10);
+  });
   it('are saved with the game', () => {
     const { w } = crossing();
     lay(w, [7, 10], [24, 10]);

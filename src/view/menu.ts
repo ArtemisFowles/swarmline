@@ -6,6 +6,7 @@ import { scoreOf, BASIN_MAP, SIEGE_MAPS, isSiege } from '../sim/siege';
 import type { Sound } from '../audio/sound';
 import type { ModeId, World } from '../sim/world';
 import { inviteLink } from './lobby';
+import { picture, type Art } from './pictures';
 
 // The menu, the briefing before a game, the screen after it, and what people say during it.
 
@@ -102,6 +103,14 @@ function seedRow(seed: number, score?: number): HTMLElement {
   return row;
 }
 
+/** The picture that goes with each game. */
+const ART: Record<Slot, Art> = {
+  open: 'gate', endless: 'brute', rush: 'laser', order: 'fabricator', weekly: 'crystal', switchback: 'heavy', fork: 'mortar', crossfire: 'arc', maze: 'frost',
+  touchdown: 'core', seam: 'rig', fire: 'drill', trail: 'station', quiet: 'resonator', landing: 'mast',
+};
+type Page = 'story' | 'modes' | 'sound';
+const PAGES: Record<Page, string> = { story: 'Story: Bring Them Down', modes: 'Challenges', sound: 'Sound' };
+
 const HARD_KEY = 'swarmline-hard';
 export class Menu {
   /** The difficulty new missions start at. Kept between visits. */
@@ -137,7 +146,9 @@ export class Menu {
     $('menu-back').onclick = () => act.close();
     $('brief-back').onclick = () => brief.close();
     // There is nothing behind the menu until a game has been chosen.
-    menu.addEventListener('cancel', (e) => { if (!act.slot()) e.preventDefault(); });
+    menu.addEventListener('cancel', (e) => { if (this.page) { e.preventDefault(); this.show(null); } else if (!act.slot()) e.preventDefault(); });
+    $('m-close').onclick = () => this.show(null);
+    $('m-sound').onclick = () => this.show('sound');
     menu.addEventListener('close', () => { if (!act.slot()) this.open(); });
     $('comm').onclick = () => this.next();
   }
@@ -161,7 +172,35 @@ export class Menu {
     document.querySelectorAll('.talking').forEach((e) => e.classList.remove('talking'));
   }
 
+  /** The part of the menu that is unfolded. */
+  private page: Page | null = null;
+  private show(page: Page | null) {
+    const from = this.page;
+    this.page = page;
+    $('m-page').hidden = !page;
+    $('menu').classList.toggle('paged', !!page);
+    for (const k of Object.keys(PAGES) as Page[]) $(`p-${k}`).hidden = k !== page;
+    for (const b of $('m-nav').querySelectorAll<HTMLElement>('[data-page]')) b.setAttribute('aria-expanded', `${b.dataset.page === page}`);
+    $('m-sound').setAttribute('aria-expanded', `${page === 'sound'}`);
+    if (page) { $('m-title').textContent = PAGES[page]; $('m-page').scrollTop = 0; $('m-title').focus(); }
+    else if (from) (from === 'sound' ? $('m-sound') : $('m-nav').querySelector<HTMLElement>(`[data-page=${from}]`))?.focus();
+  }
+  /** One way to play, in the first part of the menu. */
+  private way(art: Art, title: string, about: string, going: boolean, go: () => void, page?: Page) {
+    const b = el('button', going ? 'way going' : 'way') as HTMLButtonElement, words = el('span');
+    words.append(el('b', '', title), el('i', '', about));
+    b.append(picture(art), words);
+    if (page) b.dataset.page = page;
+    b.onclick = go;
+    return b;
+  }
   open() {
+    this.draw();
+    this.show(null);
+    const d = $<HTMLDialogElement>('menu');
+    if (!d.open) d.showModal();
+  }
+  private draw() {
     this.levels();
     const basin = this.act.basin();
     const coop = this.act.coop();
@@ -183,7 +222,7 @@ export class Menu {
     }
     const card = (id: Slot, title: string, about: string, note: string, extra?: HTMLElement) => {
       const b = el('button', 'card') as HTMLButtonElement, head = el('b', '', title), w = this.act.saved(id);
-      b.append(head, el('span', '', about));
+      b.append(picture(ART[id]), head, el('span', '', about));
       const foot = el('i');
       if (extra) foot.append(extra);
       foot.append(w ? `Under way, ${clock(w.tick)}${w.mission ? `, ${HARD[hardOf(w)].name}` : ''}` : note);
@@ -192,40 +231,32 @@ export class Menu {
       b.onclick = () => this.brief(id);
       return b;
     };
-    $('m-hard').replaceChildren(...this.hards(() => this.open()));
+    $('m-hard').replaceChildren(...this.hards(() => { this.draw(); $('m-hard').querySelector<HTMLElement>('[aria-pressed=true]')?.focus(); }));
     $('m-story').replaceChildren(...MISSIONS.map((m, k) => {
       const n = starsOf(p, m.id, this.hard), b = card(m.id, `${k + 1}. ${m.name}`, m.about, n ? `Best ${clock(p.missions[doneKey(m.id, this.hard)]!.time)}` : `About ${m.minutes} minutes`, stars(n));
       if (m === first) b.classList.add('next');
       return b;
     }));
-    $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')), this.siegeCard(),
-      card('open', 'Open map', 'The long game: build up, clear the nests and open the Gate. Takes an hour and a half or more.', this.progress.gate ? `Gate opened in ${clock(this.progress.gate)}` : 'The Gate is still closed'), this.joinCard());
-    const d = $<HTMLDialogElement>('menu');
-    if (!d.open) d.showModal();
-  }
-
-  private joinCard() {
-    const b = el('button', 'card') as HTMLButtonElement;
-    b.append(el('b', '', 'Join co-op'), el('span', '', 'Got a code or a link from a friend? Run one base together. To host, pick any game here and choose Multiplayer co-op.'), el('i', '', 'Two players'));
-    b.onclick = () => this.act.together(null, '');
-    return b;
-  }
-  private siegeCard() {
-    const b = el('button', 'card') as HTMLButtonElement, foot = el('i'), going = SIEGES.filter((m) => this.act.saved(m.id)), beat = SIEGES.filter((m) => { const b = this.progress.best[m.id]; return !!b && (m.id === 'maze' ? !!b.trial && !!medalFor(b.score) : b.score >= SIEGE.waves); }).length;
-    foot.textContent = going.length ? `Under way: ${going.map((m) => m.name).join(', ')}` : beat ? `${beat} of ${SIEGES.length} maps beaten` : `${SIEGES.length} maps`;
-    if (going.length) b.classList.add('going');
-    b.append(el('b', '', 'Tower Defense'), el('span', '', 'No drones, no mining. Buy turrets on high ground and stop the swarm before it reaches the Core.'), foot);
-    b.onclick = () => this.sieges();
-    return b;
+    $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')));
+    const got = MISSIONS.reduce((n, m) => n + starsOf(p, m.id, this.hard), 0), going = (ids: Slot[]) => ids.filter((id) => this.act.saved(id));
+    const inStory = going(MISSIONS.map((m) => m.id)), inSiege = going(SIEGES.map((m) => m.id)), inModes = going(MODES.map((m) => m.id)), open = this.act.saved('open');
+    const under = (ids: Slot[]) => `Under way: ${ids.map((id) => this.name(id)).join(', ')}`;
+    $('m-nav').replaceChildren(
+      this.way('ship', 'Story', inStory.length ? under(inStory) : `Six missions, ${got} of ${MISSIONS.length * 3} stars`, !!inStory.length, () => this.show('story'), 'story'),
+      this.way('gate', 'Open map', open ? `Under way, ${clock(open.tick)}` : 'The long game: build, expand, open the Gate', !!open, () => this.brief('open')),
+      this.way('heavy', 'Tower Defense', inSiege.length ? under(inSiege) : `${SIEGES.length} maps, turrets only`, !!inSiege.length, () => this.sieges()),
+      this.way('brute', 'Challenges', inModes.length ? under(inModes) : 'Endless, Ten Waves, Big Order, Weekly Map', !!inModes.length, () => this.show('modes'), 'modes'),
+      this.way('drone', 'Join co-op', 'Got a code? Run one base together', false, () => this.act.together(null, '')));
   }
   /** Choosing a tower defense map. */
   sieges() {
     const d = $<HTMLDialogElement>('brief');
     $('brief-title').textContent = 'Tower Defense';
+    $('brief-art').replaceChildren();
     $('brief-text').replaceChildren(el('p', '', `Stop the creatures before they reach your Core. Buy turrets with credits. Every kill pays for more.`));
     $('brief-goals').replaceChildren(...SIEGES.map((m) => {
       const b = el('button', 'card') as HTMLButtonElement, w = this.act.saved(m.id);
-      b.append(el('b', '', m.name), el('span', '', m.about), el('i', '', [w ? `Under way, wave ${w.wave}` : '', this.best(m.id) || (w ? '' : 'No score yet')].filter(Boolean).join('. ')));
+      b.append(picture(ART[m.id]), el('b', '', m.name), el('span', '', m.about), el('i', '', [w ? `Under way, wave ${w.wave}` : '', this.best(m.id) || (w ? '' : 'No score yet')].filter(Boolean).join('. ')));
       if (w) b.classList.add('going');
       b.onclick = () => this.brief(m.id);
       return b;
@@ -254,6 +285,7 @@ export class Menu {
 
   brief(id: Slot, read = true) {
     const m = MISSIONS.find((o) => o.id === id), mode = ALL_MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
+    $('brief-art').replaceChildren(picture(ART[id]));
     $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
     $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a big new map. Build up your factories, go after the nests that the swarm comes from, and open the Gate: four stages, each needing hundreds of items, and each bringing the whole swarm down on you. Every map is different. You can carry on for as long as you like afterwards.`)]),
       ...(id === 'open' ? [el('p', 'long', 'This one takes a long time to play: an hour and a half or more. It saves by itself, so you can stop whenever you like and carry on later.')] : []),
@@ -274,8 +306,8 @@ export class Menu {
     $('brief-coop').onclick = () => { d.close(); this.act.together(id, mode?.name ?? 'Open map'); };
     if (!d.open) d.showModal();
     if (!read) { $('brief-goals').querySelector<HTMLElement>('[aria-pressed=true]')?.focus(); return; }
+    go.focus({ preventScroll: true });
     d.scrollTop = 0;
-    go.focus();
     this.stopReading();
     if (m) this.readAloud($('brief-text'), m.brief);
   }

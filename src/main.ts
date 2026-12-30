@@ -15,6 +15,8 @@ import { Sound } from './audio/sound';
 import { Input } from './view/input';
 import { Lobby } from './view/lobby';
 import { Menu, clock, type Slot } from './view/menu';
+import { Demo } from './demo';
+import { drawPictures } from './view/pictures';
 import { Coop, type Spot } from './net/coop';
 import { pulse } from './net/link';
 import { sumOf } from './net/sync';
@@ -40,7 +42,7 @@ function loadSave(s: Slot, together = false): World | null {
 const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode) && (!w.siege || !!w.siege.maze));
 function save() {
   try {
-    localStorage.setItem(YAW_KEY, String(renderer.yaw));
+    localStorage.setItem(YAW_KEY, String(left?.yaw ?? renderer.yaw));
     // A co-op game is kept by whoever hosts it, apart from the games played alone.
     if (!slot || coop.guest) return;
     const key = saveKey(slot, coop.playing);
@@ -56,6 +58,9 @@ const newSeed = () => 1 + Math.floor(Math.random() * LAST_SEED);
 let slot: Slot | null = null;
 let world = createWorld(newSeed());
 let speed = 1, resumeSpeed = 1;
+
+/** While the menu is open, a demo plays behind it. This is where the player's own view was left. */
+let demo: Demo | null = null, left: { x: number; y: number; far: number; yaw: number } | null = null;
 
 const renderer = new Renderer($<HTMLCanvasElement>('view'));
 const input = new Input(renderer, () => world, send, $('box'), onKey);
@@ -85,6 +90,7 @@ const coop: Coop = new Coop({
   swap: (w) => {
     world = w;
     input.trace = null;
+    if (demo) return;
     if (coop.guest) { const { x, y } = renderer.target, far = renderer.distance; renderer.load(w); renderer.target.set(x, y); renderer.distance = far; } else renderer.swap();
   },
   events: (ev, mine) => handle(mine ? ev : ev.filter((e) => e.type !== 'notice')),
@@ -100,8 +106,7 @@ const lobby = new Lobby(coop, {
 });
 
 function handle(events: GameEvent[]) {
-  renderer.effects(events, world.tick / TICKS_PER_SECOND);
-  sound.events(events);
+  if (!demo) { renderer.effects(events, world.tick / TICKS_PER_SECOND); sound.events(events); }
   for (const e of events) {
     if (e.type === 'notice') hud.toast(e.text);
     if (e.type === 'objective') hud.toast(`Done: ${goalsOf(world)[e.index].title}`);
@@ -234,11 +239,19 @@ function onKey(k: string) {
   if (k === 'escape') { if (!input.cancelTool()) input.reset(); }
 }
 
-function start(w: World) {
+/** Whether the map of the current game has been drawn. At first the menu covers it, so that can wait. */
+let drawn = true;
+function start(w: World, covered = false) {
   world = w;
   input.reset();
   hud.reset();
-  renderer.load(w);
+  // Whatever the menu showed is over.
+  if (left) renderer.yaw = left.yaw;
+  demo = left = null;
+  document.body.classList.remove('splash');
+  renderer.film();
+  drawn = !covered;
+  if (drawn) renderer.load(w);
   hud.openingView(w);
   renderer.distance = w.siege ? (innerWidth < innerHeight ? 105 : 92) : innerWidth < innerHeight ? 46 : 34;
   menu.hush();
@@ -247,6 +260,40 @@ function start(w: World) {
   applySpeed(1);
   if (w.lost) menu.ending(w, false);
 }
+/** Has the demo play for as long as the menu is open. */
+function behindMenu(dt: number): boolean {
+  const open = $<HTMLDialogElement>('menu').open;
+  if (!open) {
+    if (demo && left) {
+      const { x, y, far, yaw } = left;
+      demo = left = null;
+      document.body.classList.remove('splash');
+      renderer.film();
+      renderer.yaw = yaw;
+      renderer.load(world);
+      renderer.target.set(x, y);
+      renderer.distance = far;
+    } else if (!drawn) renderer.load(world);
+    drawn = true;
+    return false;
+  }
+  if (!demo || demo.done) {
+    left ??= { x: renderer.target.x, y: renderer.target.y, far: renderer.distance, yaw: renderer.yaw };
+    demo = new Demo();
+    // Without motion there is one still picture, of the base at work.
+    if (still.matches) demo.run(28, () => {}, () => {});
+    document.body.classList.add('splash');
+    renderer.load(demo.world);
+  }
+  const d = demo, alpha = d.run(still.matches ? 0 : dt, () => renderer.beforeStep(d.world), (ev) => renderer.effects(ev, d.world.tick / TICKS_PER_SECOND));
+  renderer.film(d.view());
+  $('fade').style.opacity = still.matches ? '0' : d.dark.toFixed(2);
+  renderer.watched = null;
+  renderer.draw(d.world, alpha, d.world.tick / TICKS_PER_SECOND + alpha / TICKS_PER_SECOND, new Set(), null, null, null, true, null, null, null, null, null);
+  drawPictures();
+  return true;
+}
+const still = matchMedia('(prefers-reduced-motion: reduce)');
 const fresh = (s: Slot): World => (s === 'open' ? createWide(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
   : createWide(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
 function play(s: Slot, w: World, together = false) {
@@ -350,7 +397,7 @@ try {
 renderer.resize();
 const recent = menu.last();
 if (recent) world = loadSave(recent)!;
-start(world);
+start(world, true);
 $<HTMLDialogElement>('end').close();
 menu.open();
 // An invite link leads straight to the game it is for.
@@ -410,12 +457,12 @@ function advance(now: number, most: number): boolean {
   const waits = !coop.playing && !!document.querySelector('dialog[open]:not(#shop)');
   if (coop.guest) {
     if (speed) menu.update(dt);
-    owed = coop.catchUp(dt, () => renderer.beforeStep(world));
+    owed = coop.catchUp(dt, () => { if (!demo) renderer.beforeStep(world); });
     return false;
   }
   if (!waits) { owed += dt * speed * TICKS_PER_SECOND; if (speed) menu.update(dt); }
   while (owed >= 1) {
-    renderer.beforeStep(world);
+    if (!demo) renderer.beforeStep(world);
     handle(step(world));
     coop.stepped();
     owed--;
@@ -427,9 +474,10 @@ function advance(now: number, most: number): boolean {
 pulse(() => { if (document.hidden && coop.playing) { advance(performance.now(), 1); coop.tell(null); } });
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
-  input.update(dt);
+  if (!demo) input.update(dt);
   const waits = advance(now, coop.playing ? 1 : 0.1);
   if (coop.playing) { freshen(); coop.tell(doing()); }
+  if (behindMenu(dt)) { sound.update(false); requestAnimationFrame(frame); return; }
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? beltCost(world, plan) : 0;
   renderer.watched = input.enemy;
@@ -443,4 +491,4 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 // For tests and tinkering in the browser console.
-Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, sound, coop, sumOf, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });
+Object.assign(window, { swarmline: { get world() { return world; }, renderer, input, send, play, fresh, menu, sound, coop, sumOf, get demo() { return demo; }, step: (n: number) => { for (; n > 0 && !world.lost && !over(world); n--) handle(step(world)); } } });

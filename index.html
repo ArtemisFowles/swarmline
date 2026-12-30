@@ -11,6 +11,7 @@
 <canvas id="view" aria-label="Game map"></canvas>
 <div id="labels" aria-hidden="true"></div>
 <div id="box" hidden></div>
+<div id="fade" aria-hidden="true"></div>
 <div id="partner" hidden aria-hidden="true"><svg viewBox="0 0 20 22" width="20" height="22"><path d="M2 1l15 12-7 1-4 7z" fill="currentColor" stroke="#1a0d1f" stroke-width="1.6" stroke-linejoin="round"/></svg><span></span></div>
 
 <header id="top">
@@ -179,20 +180,25 @@
 </dialog>
 
 <dialog id="menu" aria-labelledby="menu-title">
-  <header><h1 id="menu-title">Swarmline</h1><button id="menu-go" class="main"></button><button id="menu-back" class="main">Back to game</button><button id="help-open">Controls</button></header>
-  <div id="m-seed"></div>
-  <h2>Story: Bring Them Down</h2>
-  <div id="m-hard"></div>
-  <div id="m-story" class="cards"></div>
-  <h2>More ways to play</h2>
-  <div id="m-modes" class="cards"></div>
-  <h2>Sound</h2>
-  <div id="vol"><label>Effects <input id="vol-effects" type="range" min="0" max="100"></label><label>Voices <input id="vol-voices" type="range" min="0" max="100"></label><button id="vol-off"></button></div>
-  <p>Games and best scores are kept in this browser. The voices are computer generated.</p>
+  <div id="m-home">
+    <h1 id="menu-title" tabindex="-1" autofocus><svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><path d="M32 3l25 14.5v29L32 61 7 46.5v-29z" fill="#2a1730" stroke="#ffc93c" stroke-width="4" stroke-linejoin="round"/><path d="M19 20l10 12-10 12h8l10-12-10-12z" fill="#fbf4fb"/><path d="M32 20l10 12-10 12h8l10-12-10-12z" fill="#ffc93c"/></svg><span>Swarmline</span></h1>
+    <div id="m-belt" aria-hidden="true"><i></i></div>
+    <button id="menu-go" class="main"></button><button id="menu-back" class="main">Back to game</button>
+    <div id="m-seed"></div>
+    <nav id="m-nav" aria-label="Ways to play"></nav>
+    <div id="m-foot"><button id="m-sound">Sound</button><button id="help-open">Controls</button></div>
+  </div>
+  <div id="m-page" hidden>
+    <header><h2 id="m-title" tabindex="-1"></h2><button id="m-close">Back</button></header>
+    <section id="p-story"><div id="m-hard"></div><div id="m-story" class="cards"></div></section>
+    <section id="p-modes"><div id="m-modes" class="cards"></div></section>
+    <section id="p-sound"><div id="vol"><label>Effects <input id="vol-effects" type="range" min="0" max="100"></label><label>Voices <input id="vol-voices" type="range" min="0" max="100"></label><button id="vol-off"></button></div>
+    <p>The voices are computer generated.</p></section>
+  </div>
 </dialog>
 
 <dialog id="brief" aria-labelledby="brief-title">
-  <h1 id="brief-title"></h1>
+  <div id="brief-art"></div><h1 id="brief-title"></h1>
   <div id="brief-text"></div>
   <div id="brief-goals"></div>
   <div class="acts"><button id="brief-go" class="main"></button><button id="brief-new">Start again</button><button id="brief-coop">Multiplayer co-op</button><button id="brief-back">Back</button></div>
