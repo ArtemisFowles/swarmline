@@ -4,7 +4,7 @@ import { ram } from './combat';
 import { reserved } from './missions';
 import { bonus } from './research';
 import { buildingAt, type GameEvent } from './sim';
-import type { Building, Dir, Line, World } from './world';
+import type { Building, Dir, Line, Track, World } from './world';
 
 // Trains. A line is a stretch of track between two stations, with one train that goes back and forth on it.
 // Track crosses belts, shields, chasms and high ground, and the swarm has no interest in it. The stations are
@@ -24,7 +24,17 @@ const HOLD = HALF + TRAIN.clear;
 /** Lines don't cross this close to the end of one, where trains stand. */
 const APRON = Math.ceil(DOCK + HOLD);
 
+/** How high track runs on high ground and over a belt, with room for what lies on it, and how much it climbs in a tile. */
+export const RAILS = { high: 1.1, over: 1.15, slope: 0.42 };
+/** Free tiles that track needs between a station and whatever it climbs over. */
+export const CLIMB = Math.ceil(RAILS.over / RAILS.slope);
+
 export const linesOf = (w: World): Line[] => w.lines ?? [];
+export const tracksOf = (w: World): Track[] => w.tracks ?? [];
+/** All track, finished or not. */
+export const railsOf = (w: World): Track[] => [...linesOf(w), ...tracksOf(w)];
+/** Whether it leads from station to station, with a train on it. */
+const runs = (l: Track): l is Line => 'at' in l;
 type Site = { x: number; y: number; turned?: boolean };
 /** The two ways out of a station: which way each goes, and the tiles through the station that lead there. */
 const lanes = (w: World, b: Site): { dir: Dir; tiles: number[] }[] => {
@@ -33,11 +43,11 @@ const lanes = (w: World, b: Site): { dir: Dir; tiles: number[] }[] => {
 };
 const same = (a: number[], b: number[]) => a.every((t, i) => t === b[i]);
 /** Whether a station at this place would be the one at an end of a line. */
-const endsHere = (w: World, l: Line, b: Site) => lanes(w, b).some(({ tiles }) => same(tiles, l.tiles) || same(tiles, l.tiles.slice(-INSIDE).reverse()));
+const endsHere = (w: World, l: Track, b: Site) => lanes(w, b).some(({ tiles }) => same(tiles, l.tiles) || (runs(l) && same(tiles, l.tiles.slice(-INSIDE).reverse())));
 /** Where a lost station was, if there is one close to a place, so that a new one can take over its track. */
 export function lostStation(w: World, x: number, y: number): Site | undefined {
-  for (const l of linesOf(w)) for (const end of [false, true]) {
-    if (endOf(w, l, end)) continue;
+  for (const l of railsOf(w)) for (const end of [false, true]) {
+    if (endOf(w, l, end) || (end && !runs(l))) continue;
     const t = end ? l.tiles.slice(-INSIDE) : l.tiles.slice(0, INSIDE), xs = t.map((i) => i % w.size), ys = t.map((i) => Math.floor(i / w.size)), turned = ys[0] === ys[1];
     const at = { x: Math.min(...xs) - (turned ? 0 : 1), y: Math.min(...ys) - (turned ? 1 : 0), turned }, d = footprint({ type: 'stop', turned });
     if (Math.hypot(at.x + d.w / 2 - x, at.y + d.h / 2 - y) < 3) return at;
@@ -48,52 +58,108 @@ export const stationAt = (w: World, tile: number): Building | undefined => {
   return b?.type === 'stop' ? b : undefined;
 };
 /** The station at the start of a line, or with `end` the one at its end, if it is there. */
-export const endOf = (w: World, l: Line, end: boolean) => stationAt(w, l.tiles[end ? l.tiles.length - 1 : 0]);
+export const endOf = (w: World, l: Track, end: boolean) => stationAt(w, l.tiles[end ? l.tiles.length - 1 : 0]);
 export const linesAt = (w: World, b: Building) => linesOf(w).filter((l) => endOf(w, l, false) === b || endOf(w, l, true) === b);
+/** The unfinished track that starts in a station, and the one on a tile. */
+export const trackFrom = (w: World, b: Building) => tracksOf(w).find((l) => endOf(w, l, false) === b);
+export const trackAt = (w: World, tile: number) => tracksOf(w).find((l) => l.tiles.includes(tile));
 
-const maps = new WeakMap<Line[], { count: number; at: Map<number, Line[]> }>();
-/** Which lines run over each tile, with the ends inside the stations. */
-function railMap(w: World): Map<number, Line[]> {
-  const lines = linesOf(w), old = maps.get(lines);
-  if (old?.count === lines.length) return old.at;
-  const at = new Map<number, Line[]>();
-  for (const l of lines) for (const t of l.tiles) at.set(t, [...(at.get(t) ?? []), l]);
-  if (lines.length) maps.set(lines, { count: lines.length, at });
+const maps = new WeakMap<World, { lines?: Line[]; tracks?: Track[]; count: number; at: Map<number, Track[]> }>();
+/** Which track runs over each tile, with the ends inside the stations. */
+function railMap(w: World): Map<number, Track[]> {
+  const all = railsOf(w), old = maps.get(w);
+  if (old && old.lines === w.lines && old.tracks === w.tracks && old.count === all.length) return old.at;
+  const at = new Map<number, Track[]>();
+  for (const l of all) for (const t of l.tiles) at.set(t, [...(at.get(t) ?? []), l]);
+  maps.set(w, { lines: w.lines, tracks: w.tracks, count: all.length, at });
   return at;
 }
-export const railsAt = (w: World, tile: number): Line[] => railMap(w).get(tile) ?? [];
+export const railsAt = (w: World, tile: number): Track[] => railMap(w).get(tile) ?? [];
 /** Whether track keeps a building off a tile. A new station may go exactly where the one at the end of a line was. */
 export const railBlocks = (w: World, tile: number, station: Site | null) => railsAt(w, tile).some((l) => !station || !endsHere(w, l, station));
 
 /** Track over a chasm or high ground stands on trestles. */
 export const bridged = (w: World, tile: number) => w.rocks[tile] === 2 || !!w.high?.[tile];
-export const railCost = (w: World, tiles: number[]) => Math.ceil(tiles.slice(INSIDE, -INSIDE).reduce((n, t) => n + (bridged(w, t) ? TRAIN.bridge : TRAIN.track), 0));
+const plates = (w: World, tiles: number[]) => Math.ceil(tiles.reduce((n, t) => n + (bridged(w, t) ? TRAIN.bridge : TRAIN.track), 0));
+export const railCost = (w: World, tiles: number[]) => plates(w, tiles.slice(INSIDE, -INSIDE));
+/** The same for track that only starts in a station. */
+const partCost = (w: World, tiles: number[]) => plates(w, tiles.slice(INSIDE));
 
-export interface RailPlan { tiles: number[]; /** It ends in a second station and can be laid. */ ok: boolean; cost: number; /** How many other lines it crosses. */ crosses?: number; why?: string }
+/** On high ground or right beside it, also at a corner. The edges of it stick out over the tiles around it. */
+function nearHigh(w: World, t: number): boolean {
+  if (!w.high) return false;
+  const x = t % w.size, y = Math.floor(t / w.size);
+  for (let v = y - 1; v <= y + 1; v++) for (let u = x - 1; u <= x + 1; u++) if (u >= 0 && v >= 0 && u < w.size && v < w.size && w.high[v * w.size + u]) return true;
+  return false;
+}
+/**
+ * How high track runs at each of its tiles: level across whatever it has to clear, and climbing towards that in good
+ * time. Where lines cross, both are equally high.
+ */
+export function railHeights(w: World, all: Track[], belt = (t: number) => !!beltAt(w, t)): number[][] {
+  const ground = (t: number | undefined) => (t !== undefined && w.high?.[t] ? RAILS.high : 0);
+  const out = all.map((l) => {
+    const h = l.tiles.map((t) => (nearHigh(w, t) ? RAILS.high : 0));
+    for (let i = INSIDE; i < l.tiles.length - (runs(l) ? INSIDE : 0); i++) if (belt(l.tiles[i])) for (const k of [i - 1, i, i + 1]) if (k < h.length) h[k] = Math.max(h[k], ground(l.tiles[i]) + RAILS.over);
+    return h;
+  });
+  const seen = new Map<number, [number, number][]>();
+  all.forEach((l, k) => l.tiles.forEach((t, i) => seen.set(t, [...(seen.get(t) ?? []), [k, i]])));
+  const shared = [...seen.values()].filter((o) => o.length > 1);
+  for (let round = 0, more = true; more && round < 12; round++) {
+    more = false;
+    for (const h of out) {
+      for (let i = 1; i < h.length; i++) h[i] = Math.max(h[i], h[i - 1] - RAILS.slope);
+      for (let i = h.length - 2; i >= 0; i--) h[i] = Math.max(h[i], h[i + 1] - RAILS.slope);
+    }
+    for (const o of shared) {
+      const top = Math.max(...o.map(([k, i]) => out[k][i]));
+      for (const [k, i] of o) if (out[k][i] < top) { out[k][i] = top; more = true; }
+    }
+  }
+  return out;
+}
+/** The stations that track would leave in midair, because it has to climb right outside. */
+function floating(w: World, all: Track[], belt?: (t: number) => boolean): Set<number> {
+  const out = new Set<number>(), high = railHeights(w, all, belt);
+  all.forEach((l, k) => { for (const i of runs(l) ? [INSIDE - 1, l.tiles.length - INSIDE] : [INSIDE - 1]) if (high[k][i] > (w.high?.[l.tiles[i]] ? RAILS.high : 0) + 1e-6) out.add(l.tiles[i]); });
+  return out;
+}
+/** Whether belts on these tiles would lie under track that has no room to climb over them. */
+export function tooSteep(w: World, tiles: number[]): boolean {
+  if (!tiles.some((t) => railsAt(w, t).length && !beltAt(w, t))) return false;
+  const all = railsOf(w), was = floating(w, all), more = new Set(tiles);
+  return [...floating(w, all, (t) => more.has(t) || !!beltAt(w, t))].some((t) => !was.has(t));
+}
+
+export interface RailPlan { tiles: number[]; /** It ends in a second station and can be laid. */ ok: boolean; /** It does not reach a station yet, and whether it can be laid like that. */ open?: boolean; part?: boolean; cost: number; /** How many other lines it crosses. */ crosses?: number; why?: string }
 
 /** Whether the line on a tile runs straight across the way a new one is going. Only then may they cross. */
 function crossable(w: World, tile: number, dir: Dir): boolean {
   return railsAt(w, tile).every((l) => {
     const i = l.tiles.indexOf(tile), a = l.tiles[i - 1], b = l.tiles[i + 1];
-    if (i < APRON || i >= l.tiles.length - APRON) return false;
+    if (i < APRON || (runs(l) && i >= l.tiles.length - APRON)) return false;
     return Math.abs(a - b) === (dir % 2 ? 2 : 2 * w.size);
   });
 }
 
 /** The easiest way from one tile to another, or from the mouth of a station to that of another: short, with few bends, and around rocks and buildings. */
-function route(w: World, from: number, to: number, a: Building | undefined, z: Building | undefined, used: Set<number>, neat: boolean): number[] | null {
+function route(w: World, from: number, to: number, a: Building | undefined, z: Building | undefined, used: Set<number>, neat: boolean, clear: boolean, /** It ends on the loose end of other track. */ joins: boolean): number[] | null {
   const cost = new Map<number, number>(), came = new Map<number, number>();
   const mouths = (b: Building) => lanes(w, b).map((l) => ({ tile: l.tiles[INSIDE - 1], dir: l.dir }));
   const doors = z && mouths(z), enters = (t: number, d: Dir) => !!doors?.some((m) => m.tile === t && (m.dir + 2) % 4 === d);
-  const open = (t: number, d: Dir) => {
-    if (w.rocks[t] === 1 || used.has(t) || reserved(w, t) || onBridge(w, t)) return false;
-    return buildings(w).has(t) ? enters(t, d) : crossable(w, t, d);
-  };
   // Best is a stretch straight out of a station, as long as the locomotive that waits there.
   const by = (t: number, b?: Building) => {
     if (!b) return false;
     const d = footprint(b), x = t % w.size, y = Math.floor(t / w.size);
-    return Math.max(b.x - x, x - b.x - d.w + 1, b.y - y, y - b.y - d.h + 1) <= 3;
+    return Math.max(b.x - x, x - b.x - d.w + 1, b.y - y, y - b.y - d.h + 1) <= CLIMB;
+  };
+  const open = (t: number, d: Dir) => {
+    if (joins && t === to) return true;
+    if (w.rocks[t] === 1 || used.has(t) || reserved(w, t) || onBridge(w, t)) return false;
+    // Track has to come down again before it gets to a station.
+    if (clear && !buildings(w).has(t)) for (const b of [a, z]) if (by(t, b) && (beltAt(w, t) || (nearHigh(w, t) && !w.high![b!.y * w.size + b!.x]))) return false;
+    return buildings(w).has(t) ? enters(t, d) : crossable(w, t, d);
   };
   // Costs are small whole numbers, so tiles to look at next can be kept in a row of buckets.
   const buckets: number[][] = [[]];
@@ -133,46 +199,63 @@ function buildings(w: World): Map<number, number> {
   return at;
 }
 
-/** Track through all these points in turn. The first has to be in a station, and so does the last for it to be laid. */
+/**
+ * Track through all these points in turn. The first has to be in a station or on unfinished track, which it goes on
+ * from. If the last is in another station, or on the track that starts there, the line is complete.
+ */
 export function planRail(w: World, points: number[]): RailPlan {
-  const none = (why: string, tiles: number[] = []): RailPlan => ({ tiles, ok: false, cost: 0, why });
-  const from = stationAt(w, points[0]), taken = 'A station has room for one train. Build another station beside it';
-  if (!from) return none('Track starts at a train station');
-  const last = points[points.length - 1], to = stationAt(w, last);
+  const last = points[points.length - 1], here = stationAt(w, points[0]), there = stationAt(w, last);
+  const old = here ? trackFrom(w, here) : trackAt(w, points[0]), met = there ? trackFrom(w, there) : trackAt(w, last);
+  const from = old ? endOf(w, old, false) : here, to = met ? endOf(w, met, false) : there, open = !to;
+  const none = (why: string, tiles: number[] = []): RailPlan => ({ tiles, ok: false, open, cost: 0, why }), taken = 'A station has room for one train. Build another station beside it';
+  if (!from || (met && !to)) return none(old || met ? 'The station this track starts from is gone. Build it again first' : 'Track starts at a train station');
   if (points.length < 2 || (to === from && points.length === 2)) return none('Pick where the track goes');
   if (to === from) return none('Track has to lead to another station');
   if (to && linesAt(w, from).some((l) => linesAt(w, to).includes(l))) return none('These stations are already connected');
   if (linesAt(w, from).length || (to && linesAt(w, to).length)) return none(taken);
-  let tiles: number[] = [];
-  for (const [k, p] of points.slice(1).entries()) {
-    const z = k === points.length - 2 ? to : undefined, at = tiles[tiles.length - 1] ?? -1, a = k ? undefined : from;
+  let tiles: number[] = old ? [...old.tiles] : [];
+  for (const [k, q] of points.slice(1).entries()) {
+    const ends = k === points.length - 2, joins = ends && !!met, z = ends && !met ? to : undefined, p = joins ? met!.tiles[met!.tiles.length - 1] : q;
+    const at = tiles[tiles.length - 1] ?? -1, a = tiles.length ? undefined : from;
     if (p === at) continue;
-    const used = new Set(tiles.slice(0, -1)), part = route(w, at, p, a, z, used, true) ?? route(w, at, p, a, z, used, false);
+    const used = new Set([...tiles.slice(0, -1), ...(met?.tiles ?? [])]);
+    let part: number[] | null = null;
+    for (const [neat, clear] of [[true, true], [false, true], [true, false], [false, false]]) if ((part = route(w, at, p, a, z, used, neat, clear, joins))) break;
     if (!part) return none('No way through here for track', tiles);
     // All the way through the stations at both ends.
     const lane = (b: Building, mouth: number) => lanes(w, b).find((l) => l.tiles[INSIDE - 1] === mouth)!.tiles.slice(0, -1);
-    tiles = [...tiles, ...(a ? lane(a, part[0]) : []), ...part.slice(a ? 0 : 1), ...(z ? lane(z, part[part.length - 1]).reverse() : [])];
+    tiles = [...tiles, ...(a ? lane(a, part[0]) : []), ...part.slice(a ? 0 : 1), ...(z ? lane(z, part[part.length - 1]).reverse() : []), ...(joins ? [...met!.tiles].reverse().slice(1) : [])];
   }
+  const others = (t: number) => railsAt(w, t).filter((l) => l !== old && l !== met), end = tiles.length - (open ? 0 : INSIDE);
   // A corner may have been put on another line, where there can't be a bend.
-  if (tiles.slice(INSIDE, -1).some((t, i) => railsAt(w, t).length && Math.abs(tiles[i + INSIDE - 1] - tiles[i + INSIDE + 1]) % (2 * w.size) !== 0 && Math.abs(tiles[i + INSIDE - 1] - tiles[i + INSIDE + 1]) !== 2)) return none('Track can only cross other track straight on', tiles);
-  const cost = railCost(w, tiles);
-  if (!to) return { tiles, ok: false, cost };
-  if (tiles.length < TRAIN.shortest + 2 * INSIDE) return none(`Too close. Track has to be at least ${TRAIN.shortest} tiles long`, tiles);
-  const others = new Set(tiles.slice(INSIDE, -INSIDE).flatMap((t) => railsAt(w, t).map((l) => l.id)));
+  if (tiles.some((t, i) => i >= INSIDE && i < tiles.length - 1 && others(t).length && Math.abs(tiles[i - 1] - tiles[i + 1]) !== 2 * w.size && Math.abs(tiles[i - 1] - tiles[i + 1]) !== 2)) return none('Track can only cross other track straight on', tiles);
   // Near its own stations a train would stand in the way of the other line.
-  if (tiles.some((t, i) => i >= INSIDE && i < tiles.length - INSIDE && (i < APRON || i >= tiles.length - APRON) && railsAt(w, t).length)) return none(`Too close to a station to cross other track. Leave ${APRON - INSIDE} tiles`, tiles);
-  return { tiles, ok: true, cost, crosses: others.size };
+  if (tiles.some((t, i) => i >= INSIDE && i < end && (i < APRON || (!open && i >= tiles.length - APRON)) && others(t).length)) return none(`Too close to a station to cross other track. Leave ${APRON - INSIDE} tiles`, tiles);
+  if (!open && tiles.length < TRAIN.shortest + 2 * INSIDE) return none(`Too close. Track has to be at least ${TRAIN.shortest} tiles long`, tiles);
+  const rest = railsOf(w).filter((l) => l !== old && l !== met), was = floating(w, rest), self = open ? { id: -1, tiles } : ({ id: -1, tiles, at: 0 } as Line);
+  if ([...floating(w, [...rest, self])].some((t) => !was.has(t))) return none(`Track has to climb over belts and up to high ground. Leave ${CLIMB} free tiles between those and a station`, tiles);
+  const paid = [old, met].reduce((n, l) => n + (l ? partCost(w, l.tiles) : 0), 0), cost = Math.max(0, (open ? partCost(w, tiles) : railCost(w, tiles)) - paid);
+  const crosses = new Set(tiles.slice(INSIDE, end).flatMap((t) => others(t).map((l) => l.id))).size;
+  if (open) return { tiles, ok: false, open, part: tiles.length > (old?.tiles.length ?? INSIDE) && !others(last).length, cost, crosses };
+  return { tiles, ok: true, cost, crosses };
 }
 
+/** Lays track that doesn't reach another station yet, in place of the part of it that was there. */
+export function layPart(w: World, tiles: number[]) {
+  w.tracks = [...tracksOf(w).filter((o) => o.tiles[0] !== tiles[0]), { id: w.nextId++, tiles }];
+  w.beltRev++;
+}
 export function layLine(w: World, tiles: number[]) {
+  if (w.tracks) w.tracks = w.tracks.filter((o) => o.tiles[0] !== tiles[0] && o.tiles[0] !== tiles[tiles.length - 1]);
   // A new list, so that what was worked out for the old one is forgotten.
   w.lines = [...linesOf(w), { id: w.nextId++, tiles, at: DOCK, way: 1, speed: 0, wait: TRAIN.wait * TICKS_PER_SECOND, load: {} }];
   w.beltRev++;
 }
 /** Takes up a line. Returns what it was made of and what the train carried. */
-export function liftLine(w: World, l: Line): Amounts {
-  w.lines = linesOf(w).filter((o) => o !== l);
+export function liftLine(w: World, l: Track): Amounts {
   w.beltRev++;
+  if (!runs(l)) { w.tracks = tracksOf(w).filter((o) => o !== l); return amounts({ plate: partCost(w, l.tiles) }); }
+  w.lines = linesOf(w).filter((o) => o !== l);
   return amounts({ ...l.load, plate: (l.load.plate ?? 0) + railCost(w, l.tiles) });
 }
 
@@ -217,7 +300,7 @@ function crossings(w: World, l: Line): number[][] {
   if (old) return old;
   const groups: number[][] = [];
   l.tiles.forEach((t, i) => {
-    const there = railsAt(w, t);
+    const there = railsAt(w, t).filter(runs);
     if (there.length < 2 || there.some((o) => { const k = o.tiles.indexOf(t); return k < APRON || k >= o.tiles.length - APRON; })) return;
     const last = groups[groups.length - 1];
     if (last && i - last[last.length - 1] <= 2 * HOLD) last.push(i); else groups.push([i]);

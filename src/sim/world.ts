@@ -122,10 +122,13 @@ export interface Belt {
 }
 
 /** Track from one station to another, and the train on it. */
-export interface Line {
+/** Track without a train: it starts in a station and does not reach another one yet. */
+export interface Track {
   id: number;
-  /** Every tile it runs over, from the middle of one station to the middle of the other. */
+  /** Every tile it runs over. A finished line goes all the way through the stations at both ends. */
   tiles: number[];
+}
+export interface Line extends Track {
   /** The middle of the train, in tiles from the start, which way it goes or will go next, and tiles a second. */
   at: number;
   way: 1 | -1;
@@ -265,6 +268,8 @@ export interface World {
   zones?: boolean;
   /** Train lines, if there are any. */
   lines?: Line[];
+  /** Track that has only been laid part of the way. */
+  tracks?: Track[];
   /** Pairs of pylons with a shield between them. */
   links: [number, number][];
   /** Goes up whenever belts or shields change, so derived data can be cached. */

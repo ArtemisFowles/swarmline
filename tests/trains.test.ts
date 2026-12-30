@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TRAIN, amounts, footprint, type BuildingType, type Res } from '../src/sim/data';
 import { buildingAt, canPlace, command, getCore, step, totalOre, type GameEvent } from '../src/sim/sim';
-import { DOCK, INSIDE, linesOf, lostStation, planRail } from '../src/sim/trains';
+import { CLIMB, DOCK, INSIDE, RAILS, layLine, linesOf, lostStation, planRail, railHeights, tracksOf } from '../src/sim/trains';
 import { centre, createWide, createWorld, makeBuilding, migrate, type Building, type Line, type World } from '../src/sim/world';
 
 /** A bare, wide field with a Core and no swarm. */
@@ -351,5 +351,123 @@ describe('better trains', () => {
     expect([plain.first, big.first, fast.first]).toEqual([150, 300, 150]);
     expect([plain.top, big.top, fast.top]).toEqual([8, 8, 12]);
     expect(fast.ticks).toBeLessThan(plain.ticks);
+  });
+});
+
+describe('unfinished track', () => {
+  const setup = () => {
+    const w = field(), p = put(w, 'stop', 10, 40, ['blue'], true), q = put(w, 'stop', 60, 40, [], true), d = put(w, 'depot', 100, 100);
+    d.holds = 'plate'; d.ore.plate = 100;
+    const lay = (part: boolean, ...points: number[]) => command(w, { type: 'lay-rail', points, ...(part ? { part } : {}) });
+    return { w, p, q, d, lay };
+  };
+  it('can be laid, gone on with and finished, for the same price in the end', () => {
+    const { w, p, q, d, lay } = setup();
+    lay(true, middle(w, p), tile(w, 30, 41));
+    expect(tracksOf(w)).toHaveLength(1);
+    expect(linesOf(w)).toHaveLength(0);
+    expect(d.ore.plate).toBeLessThan(100);
+    // From its loose end, and then from the station it starts in.
+    lay(true, tile(w, 30, 41), tile(w, 40, 41));
+    expect(tracksOf(w)).toHaveLength(1);
+    expect(tracksOf(w)[0].tiles.at(-1)).toBe(tile(w, 40, 41));
+    run(w, 1);
+    lay(false, middle(w, p), middle(w, q));
+    expect(tracksOf(w)).toHaveLength(0);
+    expect(linesOf(w)).toHaveLength(1);
+    const l = linesOf(w)[0];
+    expect(new Set(l.tiles).size).toBe(l.tiles.length);
+    for (let i = 1; i < l.tiles.length; i++) expect([1, w.size]).toContain(Math.abs(l.tiles[i] - l.tiles[i - 1]));
+    expect(d.ore.plate).toBe(100 - Math.ceil((l.tiles.length - 2 * INSIDE) * TRAIN.track));
+    p.ore.blue = 60;
+    run(w, 40);
+    expect(q.ore.blue).toBe(60);
+  });
+  it('can be laid from both ends and joined in the middle', () => {
+    const { w, p, q, lay } = setup();
+    lay(true, middle(w, p), tile(w, 30, 41));
+    lay(true, middle(w, q), tile(w, 45, 45));
+    expect(tracksOf(w)).toHaveLength(2);
+    lay(false, tile(w, 30, 41), tile(w, 45, 45));
+    expect(tracksOf(w)).toHaveLength(0);
+    const l = linesOf(w)[0];
+    expect(new Set(l.tiles).size).toBe(l.tiles.length);
+    for (let i = 1; i < l.tiles.length; i++) expect([1, w.size]).toContain(Math.abs(l.tiles[i] - l.tiles[i - 1]));
+    p.ore.blue = 60;
+    run(w, 40);
+    expect(q.ore.blue).toBe(60);
+  });
+  it('needs the plates, keeps buildings off, is saved, and gives everything back', () => {
+    const { w, p, d, lay } = setup();
+    d.ore.plate = 3;
+    lay(true, middle(w, p), tile(w, 30, 41));
+    expect(tracksOf(w)).toHaveLength(0);
+    d.ore.plate = 100;
+    lay(true, middle(w, p), tile(w, 30, 41));
+    expect(canPlace(w, 'depot', 25, 41)).toBe(false);
+    const o = migrate(JSON.parse(JSON.stringify(w)))!;
+    expect(tracksOf(o)).toEqual(tracksOf(w));
+    command(w, { type: 'demolish', id: p.id });
+    expect(tracksOf(w)).toHaveLength(0);
+    expect(totalOre(w, 'plate')).toBeGreaterThanOrEqual(100);
+    command(o, { type: 'remove-area', x0: 25, y0: 41, x1: 25, y1: 41 });
+    expect(tracksOf(o)).toHaveLength(0);
+  });
+});
+
+describe('climbing', () => {
+  const belts = (w: World, x: number) => { for (let y = 30; y < 55; y++) w.belts.push({ tile: tile(w, x, y), dir: 1, items: [] }); w.beltRev++; };
+  const setup = (x: number, wall = false) => {
+    const w = field(), p = put(w, 'stop', 10, 40, [], true), q = put(w, 'stop', 60, 40, [], true);
+    belts(w, x);
+    // Nowhere to go but straight.
+    if (wall) for (let k = 14; k < 60; k++) w.rocks[tile(w, k, 40)] = w.rocks[tile(w, k, 42)] = 1;
+    for (let k = 0; k < w.size; k++) if (wall) w.rocks[tile(w, 9, k)] = w.rocks[tile(w, 64, k)] = 1;
+    return { w, p, q, plan: planRail(w, [middle(w, p), middle(w, q)]) };
+  };
+  it('track clears a belt completely, never gets too steep, and is level in the stations', () => {
+    const { w, plan } = setup(30);
+    expect(plan.ok).toBe(true);
+    const h = railHeights(w, [{ id: 1, tiles: plan.tiles, at: 0 } as unknown as Line])[0], i = plan.tiles.findIndex((t) => t % w.size === 30);
+    for (const k of [i - 1, i, i + 1]) expect(h[k]).toBeCloseTo(RAILS.over);
+    for (let k = 1; k < h.length; k++) expect(Math.abs(h[k] - h[k - 1])).toBeLessThanOrEqual(RAILS.slope + 1e-9);
+    expect([...h.slice(0, INSIDE), ...h.slice(-INSIDE)].every((y) => y === 0)).toBe(true);
+  });
+  it('a belt needs some free tiles between it and a station, whichever came first', () => {
+    // The station ends at 13.
+    expect(setup(14 + CLIMB, true).plan.ok).toBe(true);
+    const near = setup(14 + CLIMB - 1, true).plan;
+    expect(near).toMatchObject({ ok: false, why: expect.stringContaining('climb') });
+    const w = field(), p = put(w, 'stop', 10, 40, [], true), q = put(w, 'stop', 60, 40, [], true);
+    layLine(w, planRail(w, [middle(w, p), middle(w, q)]).tiles);
+    const y = Math.floor(linesOf(w)[0].tiles[INSIDE] / w.size), lay = (x: number) => { command(w, { type: 'lay-belt', belts: [{ tile: tile(w, x, y), dir: 1 }] }); return w.belts.length; };
+    getCore(w).ore.blue = 50;
+    expect(lay(14)).toBe(0);
+    expect(lay(14 + CLIMB - 1)).toBe(0);
+    expect(lay(14 + CLIMB)).toBe(1);
+  });
+  it('track goes around a belt beside a station if it can', () => {
+    const w = field(), p = put(w, 'stop', 10, 40, [], true), q = put(w, 'stop', 60, 40, [], true);
+    w.belts.push({ tile: tile(w, 15, 41), dir: 1, items: [] });
+    w.beltRev++;
+    const plan = planRail(w, [middle(w, p), middle(w, q)]);
+    expect(plan.ok).toBe(true);
+    expect(plan.tiles).not.toContain(tile(w, 15, 41));
+  });
+  it('is up before it reaches high ground, whose edges stick out', () => {
+    const w = field(), p = put(w, 'stop', 10, 40, [], true), q = put(w, 'stop', 60, 40, [], true);
+    for (let y = 30; y < 55; y++) for (let x = 30; x < 35; x++) w.high![tile(w, x, y)] = 1;
+    const tiles = planRail(w, [middle(w, p), middle(w, q)]).tiles, h = railHeights(w, [{ id: 1, tiles }])[0];
+    tiles.forEach((t, i) => { if (t % w.size >= 29 && t % w.size <= 35 && t >= 30 * w.size && t < 55 * w.size) expect(h[i]).toBeGreaterThanOrEqual(RAILS.high); });
+  });
+  it('crossing lines are equally high where they meet', () => {
+    const w = field(), a = put(w, 'stop', 10, 40, [], true), b = put(w, 'stop', 60, 40, [], true), c = put(w, 'stop', 34, 15), d = put(w, 'stop', 34, 65);
+    layLine(w, planRail(w, [middle(w, a), middle(w, b)]).tiles);
+    layLine(w, planRail(w, [middle(w, c), middle(w, d)]).tiles);
+    const [l, o] = linesOf(w), t = l.tiles.find((k) => o.tiles.includes(k))!;
+    w.belts.push({ tile: l.tiles[l.tiles.indexOf(t) - 2], dir: 1, items: [] });
+    const [h, g] = railHeights(w, [l, o]);
+    expect(h[l.tiles.indexOf(t)]).toBeGreaterThan(0.5);
+    expect(g[o.tiles.indexOf(t)]).toBeCloseTo(h[l.tiles.indexOf(t)]);
   });
 });

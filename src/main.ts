@@ -3,7 +3,7 @@ import { beltAt, beltCost, beltKey, deckAt, wholeLine } from './sim/belts';
 import { GATE, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
 import { UPGRADES, allowed, unlocked } from './sim/research';
 import { zones } from './sim/zones';
-import { INSIDE, linesOf } from './sim/trains';
+import { INSIDE, railsOf } from './sim/trains';
 import { goalsOf, won } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
@@ -140,8 +140,8 @@ function handle(events: GameEvent[]) {
 /** The first line the remove tool would take up, shown in red. */
 function doomedRail() {
   const a = input.area(), n = world.size;
-  const l = a && linesOf(world).find((o) => o.tiles.slice(INSIDE, -INSIDE).some((t) => t % n >= a.x0 && t % n <= a.x1 && Math.floor(t / n) >= a.y0 && Math.floor(t / n) <= a.y1));
-  return l ? { tiles: l.tiles, ok: false } : null;
+  const l = a && railsOf(world).find((o) => o.tiles.slice(INSIDE, 'at' in o ? -INSIDE : undefined).some((t) => t % n >= a.x0 && t % n <= a.x1 && Math.floor(t / n) >= a.y0 && Math.floor(t / n) <= a.y1));
+  return l ? { tiles: l.tiles, ok: false, open: !('at' in l) } : null;
 }
 function send(c: Command) {
   if (coop.guest) { coop.ask(c); return; }
@@ -363,7 +363,7 @@ for (const [id, close, key] of [['research', 'r-close', 't'], ['swarm', 'swarm-c
   }, true);
 }
 for (const r of RESOURCES) $(`holds-${r}`).onclick = () => input.assignDepot(r);
-$('place-ok').onclick = () => input.confirmPlace();
+$('place-ok').onclick = () => (input.tool === 'rail' ? input.layPart() : input.confirmPlace());
 $('place-no').onclick = () => { input.cancelTool(); };
 $('menu-open').onclick = () => menu.open();
 $('help-open').onclick = () => hud.help();
@@ -572,7 +572,7 @@ function frame(now: number) {
   const cost = plan ? beltCost(world, plan) : 0;
   renderer.watched = input.enemy;
   renderer.over = input.pointed();
-  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue') && !input.trace?.blocked, input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
+  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue') && !input.trace?.blocked && !input.trace?.steep, input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
   hud.update(world, speed, now / 1000);
   $('pause').hidden = racing();
   drawPartner(dt);

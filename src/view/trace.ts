@@ -1,6 +1,7 @@
 import { beltAt, deckAt, destination, fits, inlet, neighbour, opposite, waysOut } from '../sim/belts';
 import { BUILDINGS } from '../sim/data';
 import { buildingAt, isStore, passesUnder, type BeltPlan } from '../sim/sim';
+import { tooSteep } from '../sim/trains';
 import type { Belt, Dir, World } from '../sim/world';
 
 /**
@@ -71,6 +72,9 @@ export class Trace {
   }
   /** Something is in the way of a bridge. */
   get blocked(): boolean { const plan = this.belts(); return plan.some((p) => p.up && !fits(this.w, plan, p)); }
+
+  /** It goes under track too close to a station for that to climb over it. */
+  get steep(): boolean { return tooSteep(this.w, this.tiles); }
 
   /** The path without its last belt or last stretch under a turret: what stops there points into it instead. */
   private get kept(): number[] {

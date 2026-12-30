@@ -4,10 +4,10 @@ import { options, recipeOf, unlocked } from '../sim/research';
 import { beltAt, deckAt } from '../sim/belts';
 import { lostStation } from '../sim/trains';
 import { BUILDINGS, type BuildingType, type Res, canTurn, footprint } from '../sim/data';
-import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
+import { buildingAt, canPlace, nearestPatch, totalOre, type Command, type Target } from '../sim/sim';
 import { planShield } from '../sim/shields';
 import { NOWHERE, homeOf, zoneAt, zones } from '../sim/zones';
-import { linesOf, planRail, stationAt, type RailPlan } from '../sim/trains';
+import { planRail, stationAt, trackAt, type RailPlan } from '../sim/trains';
 import { centre, type World } from '../sim/world';
 import type { Ghost, Renderer } from './renderer';
 import { Trace } from './trace';
@@ -79,6 +79,7 @@ export class Input {
     addEventListener('keydown', (e) => {
       if (document.querySelector('dialog[open]') || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      if (k === 'enter' && this.partial()) { e.preventDefault(); if (!e.repeat) this.layPart(); return; }
       if (k.startsWith('arrow') || k === ' ' || (k === 'tab' && this.ghost)) e.preventDefault();
       this.keys.add(k);
       if (!e.repeat) onKey(k);
@@ -148,22 +149,34 @@ export class Input {
     if (this.planned?.key !== key) this.planned = { key, plan: planRail(w, all) };
     return this.planned.plan;
   }
-  /** Track tool: the next point of the track. In another station, that finishes it. */
+  /** The track up to the last point that was picked, if it can be laid like that and finished later. */
+  partial(): RailPlan | null {
+    if (this.tool !== 'rail' || this.points.length < 2) return null;
+    const w = this.world(), key = `${this.points}:${w.beltRev}:${w.nextId}:${w.buildings.length}`;
+    if (this.partly?.key !== key) this.partly = { key, plan: planRail(w, this.points) };
+    return this.partly.plan.part ? this.partly.plan : null;
+  }
+  private partly: { key: string; plan: RailPlan } | null = null;
+  /** Lays the track as far as it has been picked. */
+  layPart() {
+    const plan = this.partial();
+    if (plan) this.layRail(this.points, plan);
+  }
+  private layRail(points: number[], plan: RailPlan) {
+    const paid = totalOre(this.world(), 'plate') >= plan.cost;
+    this.send({ type: 'lay-rail', points, ...(plan.part ? { part: true } : {}) });
+    if (paid && (plan.ok || plan.part)) this.points = [];
+  }
+  /** Track tool: the next point of the track. In another station, that finishes it. The same point again lays it that far. */
   private point(t: number) {
     const w = this.world(), n = this.points.length;
-    if (t < 0 || t === this.points[n - 1]) return;
-    if (!n) { if (stationAt(w, t)) this.points = [t]; else this.send({ type: 'lay-rail', points: [t] }); return; }
+    if (t < 0) return;
+    if (t === this.points[n - 1]) { this.layPart(); return; }
+    if (!n) { if (stationAt(w, t) || trackAt(w, t)) this.points = [t]; else this.send({ type: 'lay-rail', points: [t] }); return; }
     const from = stationAt(w, this.points[0]), to = stationAt(w, t);
     if (to && to === from) return;
-    const points = [...this.points, t];
-    if (!to) {
-      const plan = planRail(w, points);
-      if (plan.why) this.send({ type: 'lay-rail', points }); else this.points = points;
-      return;
-    }
-    const lines = linesOf(w).length;
-    this.send({ type: 'lay-rail', points });
-    if (linesOf(w).length > lines) this.points = [];
+    const points = [...this.points, t], plan = planRail(w, points);
+    if (plan.open && !plan.why) this.points = points; else this.layRail(points, plan);
   }
 
   /** The area being dragged with the remove tool, or the tile under the pointer. */
@@ -420,7 +433,7 @@ export class Input {
     if (mode === 'rail' && Math.hypot(e.clientX - this.start.x, e.clientY - this.start.y) > 5) {
       const t = this.tileAt(e.clientX, e.clientY);
       // A drag always begins in a station.
-      if (this.points.length && stationAt(this.world(), this.points[0]) !== stationAt(this.world(), t)) this.point(t);
+      if (this.points.length && t !== this.points[this.points.length - 1] && !(stationAt(this.world(), t) && stationAt(this.world(), this.points[0]) === stationAt(this.world(), t))) this.point(t);
     }
     if (mode === 'paint' && this.touch) this.paint(e.clientX, e.clientY);
     if (mode === 'hold') {

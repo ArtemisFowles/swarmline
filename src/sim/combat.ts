@@ -125,14 +125,16 @@ export function spawnPoint(w: World, angle: number): { x: number; y: number } {
 /** The points a wave comes from. */
 export const origins = (w: World, wave: number): { x: number; y: number }[] => {
   if (w.siege) return siegeLanes(w, wave).map((l) => laneStart(w, l));
-  const nests = nestsOf(w), angles = waveAngles(w, wave);
-  if (!nests.length) return angles.map((a) => spawnPoint(w, a));
-  // The nest closest to each direction, and never the same one twice.
-  const mid = w.size / 2;
-  return angles.slice(0, nests.length).map((a) => {
+  const angles = waveAngles(w, wave);
+  if (!w.nests) return angles.map((a) => spawnPoint(w, a));
+  // On maps with nests, one part comes out of the nest closest to the first direction and the other from the edge of
+  // the map. Without nests only the edge is left, so a base never has more sides to watch for having cleared them.
+  const nests = nestsOf(w), mid = w.size / 2, edge = angles[angles.length - 1];
+  if (!nests.length) return [spawnPoint(w, edge)];
+  return angles.map((a, k) => {
+    if (k) return spawnPoint(w, a);
     const off = (e: Enemy) => { const d = Math.atan2(e.y - mid, e.x - mid) - a; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };
     const near = nests.reduce((p, q) => (off(q) < off(p) ? q : p));
-    nests.splice(nests.indexOf(near), 1);
     return { x: near.x, y: near.y };
   });
 };

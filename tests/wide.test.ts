@@ -181,6 +181,15 @@ describe('wide maps', () => {
     w.enemies = [];
     expect(origins(w, 13).length).toBeGreaterThan(0);
   });
+  it('later waves also come from the edge, and clearing the nests leaves fewer sides to defend', () => {
+    const w = createWide(3), nests = nestsOf(w), isNest = (o: { x: number; y: number }) => nests.some((e) => e.x === o.x && e.y === o.y);
+    const some = Array.from({ length: 12 }, (_, k) => origins(w, 20 + k));
+    for (const o of some) expect(o.map(isNest)).toEqual([true, false]);
+    expect(new Set(some.map((o) => `${o[1].x},${o[1].y}`)).size).toBeGreaterThan(6);
+    expect(origins(w, 2).map(isNest)).toEqual([true]);
+    w.enemies = [];
+    for (let k = 0; k < 12; k++) expect(origins(w, 20 + k)).toHaveLength(1);
+  });
   it('a wave is beaten although nests still stand', () => {
     const w = createWide(3);
     w.nextWave = w.tick + 1;

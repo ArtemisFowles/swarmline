@@ -830,9 +830,35 @@ export function trackPieces() {
     k.add(box(0.1, 0.05, 0.54), 'rust', s * 0.36, 0.11, 0, flat3, false).add(box(0.05, 0.05, 0.54), 'silver', s * 0.36, 0.145, 0, flat3, false);
     k.light(box(0.06, 0.012, 0.08), 'azure', s * 0.47, 0.1, 0);
   }
-  for (const s of [-1, 1]) p.add(box(0.11, 1, 0.13).translate(0, 0.5, 0), 'steel', s * 0.3, 0, 0, flat3, false);
-  p.add(box(0.62, 0.06, 0.08), 'slate', 0, 0.8, 0, flat3, false).add(box(0.62, 0.05, 0.08), 'slate', 0, 0.4, 0, flat3, false);
-  return { piece: k.merged(), light: k.shining(), post: p.merged() };
+  // One tall. They are stretched to fit.
+  for (const s of [-1, 1]) {
+    p.add(box(0.17, 1, 0.2).translate(0, 0.5, 0), 'white', s * 0.46, 0, 0, flat3, false).add(box(0.27, 0.09, 0.32), 'dark', s * 0.46, 0.045, 0, flat3, false);
+    p.add(box(0.19, 0.07, 0.22), 'amber', s * 0.46, 0.62, 0, flat3, false);
+  }
+  p.add(box(0.8, 0.07, 0.09), 'steel', 0, 0.42, 0, flat3, false);
+  // The deck: a floor between two beams, in the colors of the bridges that belts go over.
+  const d = new Kit();
+  d.add(box(1.12, 0.07, 0.53), 'dark', 0, -0.05, 0, flat3, false).add(box(1.1, 0.07, 0.1), 'steel', 0, -0.13, 0, flat3, false);
+  for (const s of [-1, 1]) {
+    d.add(box(0.1, 0.25, 0.62), 'slate', s * 0.6, -0.07, 0, flat3, false).add(box(0.14, 0.07, 0.62), 'amber', s * 0.6, 0.085, 0, flat3, false);
+    d.light(box(0.02, 0.05, 0.24), 'cyan', s * 0.655, -0.05, 0);
+  }
+  return { piece: k.merged(), light: k.shining(), post: p.merged(), deck: d.merged(), glow: d.shining() };
+}
+/** What the siege cannon fires, pointing up, with its middle at 0: a finned rocket, and the flame behind it, which starts at 0. */
+export function missileModel() {
+  const k = new Kit(), f = new Kit();
+  k.add(cyl(0.2, 0.2, 0.95, 16), 'white', 0, 0, 0, flat3).add(cyl(0.215, 0.215, 0.09, 16), 'amber', 0, 0.3, 0, flat3, false).add(cyl(0.215, 0.215, 0.14, 16), 'slate', 0, -0.36, 0, flat3, false);
+  // The nose is rounded off in three steps.
+  k.add(cyl(0.155, 0.2, 0.18, 16), 'red', 0, 0.565, 0, flat3).add(cyl(0.085, 0.155, 0.16, 16), 'red', 0, 0.735, 0, flat3).add(cyl(0.015, 0.085, 0.11, 16), 'red', 0, 0.87, 0, flat3);
+  k.add(cyl(0.12, 0.17, 0.14, 14), 'dark', 0, -0.53, 0, flat3);
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(0.17, 0.02), new THREE.Vector2(0.44, -0.3), new THREE.Vector2(0.44, -0.58), new THREE.Vector2(0.17, -0.44)]), { depth: 0.05, bevelEnabled: false }).translate(0, 0, -0.025);
+    k.add(fin.rotateY((i * PI) / 2 + PI / 4), 'slate', 0, 0, 0, flat3);
+    k.light(box(0.02, 0.26, 0.05).translate(0.2, 0.06, 0).rotateY((i * PI) / 2), 'fire', 0, 0, 0);
+  }
+  f.light(cyl(0.13, 0.02, 0.9, 12).translate(0, -0.45, 0), 'fire', 0, 0, 0).light(cyl(0.075, 0.01, 0.5, 10).translate(0, -0.25, 0).scale(1, 1, 1), 'amber', 0, 0, 0);
+  return { body: k.merged(), light: k.shining(), flame: f.shining() };
 }
 /** Where a train rests on its rails. */
 const DECK = 0.17;

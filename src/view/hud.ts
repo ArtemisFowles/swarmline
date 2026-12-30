@@ -10,7 +10,7 @@ import { goalsOf } from '../sim/objectives';
 import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig, workersOf } from '../sim/sim';
 import { centre, guarded, type Building, type Drone, type DroneStatus, type World } from '../sim/world';
 import { homeOf, inReach, zones } from '../sim/zones';
-import { pointOn, cargoText, endOf, freight, trainStats, linesAt, linesOf } from '../sim/trains';
+import { CLIMB, railsOf, trackFrom, tracksOf, pointOn, cargoText, endOf, freight, trainStats, linesAt, linesOf } from '../sim/trains';
 import type { Input } from './input';
 import type { Renderer } from './renderer';
 
@@ -74,7 +74,7 @@ const KEYS = {
     ['Drone bays', 'Each allows 4 more drones. You can have 4 bays at first, 2 more with Bigger holds and 2 more with Better engines. More drones raises every bay from 4 to 6'],
     ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Where circles overlap, drones of both work. Use belts or trains to move things between them'],
     ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
-    ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track'],
+    ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track, or press Enter to stop there and finish it later'],
     ['6', 'Shield wall: click each corner in turn, at any angle. Click a pylon to join it. Right-click to end'],
     ['7, 8, 0', 'Smelter, ammo factory and assembler'],
     ['Z', 'Special turrets you have researched. Press again for the next one'],
@@ -151,7 +151,7 @@ function stopText(w: World, b: Building): string {
   const list = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}` : all[0]);
   const off = b.sends ?? [], here = RESOURCES.filter((r) => b.ore[r] && !off.includes(r)), lines = linesAt(w, b);
   const says = off.length ? `Sends ${list(off.map((r) => NOUN[r]))}: ${list(off.map((r) => String(b.ore[r])))} ready.` : 'Sends nothing yet. Choose below what goes on the train.';
-  return `${says} ${here.length ? `Arrived: ${list(here.map((r) => `${b.ore[r]} ${NOUN[r]}`))}. ` : ''}${lines.length ? '' : 'Lay track from here to another station.'}`;
+  return `${says} ${here.length ? `Arrived: ${list(here.map((r) => `${b.ore[r]} ${NOUN[r]}`))}. ` : ''}${lines.length ? '' : trackFrom(w, b) ? 'Its track isn’t finished. Pick Track and click here to go on.' : 'Lay track from here to another station.'}`;
 }
 /** Who works around a mast. */
 function netText(w: World, b: Building): string {
@@ -160,7 +160,9 @@ function netText(w: World, b: Building): string {
 }
 /** What the train of a line is up to. */
 function lineText(w: World, id: number): string {
-  const l = linesOf(w).find((o) => o.id === id)!, here = endOf(w, l, l.way < 0), there = endOf(w, l, l.way > 0);
+  const l = linesOf(w).find((o) => o.id === id);
+  if (!l) return 'It doesn’t reach another station yet. Pick Track and click it to go on from where it stops.';
+  const here = endOf(w, l, l.way < 0), there = endOf(w, l, l.way > 0);
   if (!here?.done || !there?.done) return 'A station is missing. Build one where the track ends, and the train goes on.';
   const load = cargoText(l);
   if (!l.wait && !l.speed) return 'Waiting for another train to clear the crossing.';
@@ -702,16 +704,17 @@ export class Hud {
     const belt = this.input.belt === null ? undefined : deckAt(w, this.input.belt) ?? beltAt(w, this.input.belt);
     const b = building === null ? undefined : getBuilding(w, building);
     const small = SMALL.matches, foe = small && !b && !ghost && !tool ? w.enemies.find((e) => e.id === this.input.enemy) : undefined;
-    const line = b || belt || foe || tool || ghost ? undefined : linesOf(w).find((l) => l.id === this.input.line);
+    const line = b || belt || foe || tool || ghost ? undefined : railsOf(w).find((l) => l.id === this.input.line);
     $('panel').hidden = !ghost && !tool && !selected.size && !b && !belt && !foe && !line;
     // The Core and drones need the build menu beside them.
     this.busy = small && (!!ghost || !!tool || !!belt || !!foe || !!line || (!!b && (b.type !== 'core' || !!w.siege)));
     document.body.classList.toggle('busy', this.busy);
     $('p-close').hidden = !small || !!ghost || !!tool;
-    $('place-ok').hidden = !ghost || !this.input.touch || ghost.type === 'block';
-    text('place-ok', ghost && canTurn(ghost.type) ? 'Place' : 'Place here');
+    const part = this.input.partial();
+    $('place-ok').hidden = !part && (!ghost || !this.input.touch || ghost.type === 'block');
+    text('place-ok', part ? (small ? `Lay it (${part.cost})` : `Lay it this far: ${part.cost} ${NOUN.plate}`) : ghost && canTurn(ghost.type) ? 'Place' : 'Place here');
     $('place-no').hidden = !ghost && !tool;
-    text('place-no', tool || (ghost?.type === 'block' && this.input.touch) ? 'Done' : 'Cancel');
+    text('place-no', part ? 'Cancel' : tool || (ghost?.type === 'block' && this.input.touch) ? 'Done' : 'Cancel');
     $('remove-line').hidden = !!tool || !!ghost || (!belt && !line);
     $('remove-tile').hidden = !!tool || !!ghost || !belt;
     const stop = !tool && !ghost && b?.type === 'stop' ? b : undefined;
@@ -758,8 +761,8 @@ export class Hud {
     } else if (tool === 'rail') {
       const plan = this.input.rail(), have = totalOre(w, 'plate');
       text('p-title', 'Track');
-      text('p-text', !plan ? 'Click a train station to start from.' : plan.why && plan.tiles.length ? `${plan.why}.` : plan.tiles.length < 2 || !plan.cost ? 'Now click another station, or any place the track should pass.'
-        : `${plan.cost} ${NOUN.plate}${plan.cost > have ? ` needed, you have ${have}` : plan.ok ? `, train included${plan.crosses ? '. It crosses another line, so trains will wait for each other' : ''}. Click to lay it` : '. Go on to another station, or click to bend it here'}.`);
+      text('p-text', !plan ? 'Click a train station to start from, or the end of unfinished track.' : plan.why && plan.tiles.length ? `${plan.why}.` : plan.tiles.length < 2 || (!plan.cost && !plan.ok) ? 'Now click another station, or any place the track should pass.'
+        : `${plan.cost} ${NOUN.plate}${plan.cost > have ? ` needed, you have ${have}` : plan.ok ? `, train included${plan.crosses ? '. It crosses another line, so trains will wait for each other' : ''}. Click to lay it` : this.input.partial() ? ` so far. Click to go on, or ${small ? 'lay it' : 'press Enter to lay it'} up to the last point and finish it later` : '. Go on to another station, or click to pick this place'}.`);
     } else if (tool === 'remove') {
       const a = this.input.area();
       const n = a ? inArea(w, a.x0, a.y0, a.x1, a.y1).length : 0;
@@ -772,6 +775,7 @@ export class Hud {
       text('p-text', !trace ? 'Hold and trace a path from storage or a machine. Draw on through turrets to feed them, and across belts to bridge them.'
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
         : trace.blocked ? 'No room for a bridge. It crosses plain, straight belts, with a free tile before and after them.'
+        : trace.steep ? `Too close to a train station. Track needs ${CLIMB} free tiles to climb over a belt.`
         : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${overs ? `, over ${overs === 1 ? 'one belt' : `${overs} belts`}` : ''}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.turns ? '. Turns this belt around' : ''}${trace.turns && trace.end === null ? '' : trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
     } else if (ghost && w.siege) {
       const t = wareOf(ghost.type)!, short = Math.ceil(t.cost - w.siege.cash);
@@ -801,7 +805,7 @@ export class Hud {
       text('p-title', belt.up ? 'Belt bridge' : belt.split ? 'Splitter' : merges(w, belt) ? 'Merger' : 'Belt');
       text('p-text', d ? `Carries up to ${per(beltRate(w))} items a second. Delivers to: ${d.type === 'depot' ? `${RES_NAMES[d.holds].toLowerCase()} depot` : BUILDINGS[d.type].name}` : 'Leads nowhere. Extend it into a building.');
     } else if (line) {
-      text('p-title', 'Train line');
+      text('p-title', 'at' in line ? 'Train line' : 'Unfinished track');
       text('p-text', lineText(w, line.id));
     } else if (foe) {
       text('p-title', ENEMIES[foe.type ?? 'crawler'].name);
@@ -889,6 +893,13 @@ export class Hud {
     g.lineWidth = n / 140;
     for (const z of zones(w)) { g.beginPath(); g.arc(z.x, z.y, z.reach, 0, 7); g.stroke(); }
     // Track, and where each train is.
+    for (const l of tracksOf(w)) {
+      g.strokeStyle = '#ffc23c90';
+      g.lineWidth = n / 90;
+      g.beginPath();
+      for (const t of l.tiles) g.lineTo((t % n) + 0.5, Math.floor(t / n) + 0.5);
+      g.stroke();
+    }
     for (const l of linesOf(w)) {
       g.strokeStyle = '#ffc23c';
       g.lineWidth = n / 90;

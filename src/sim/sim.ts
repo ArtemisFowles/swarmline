@@ -3,7 +3,7 @@ import { MARKS, CRAFTS_HELD,
   amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId, canTurn, footprint } from './data';
 import { beltAt, beltCost, beltKey, cutBelts, deckAt, fits, onBridge, stepBelts, waysOut, worth } from './belts';
 import { NOWHERE, covers as reached, coversBuilding, coversTile, inNet, homeOf, inReach, together, zoneAt, zones } from './zones';
-import { INSIDE, layLine, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains } from './trains';
+import { CLIMB, INSIDE, layLine, layPart, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains, tooSteep, trackFrom, tracksOf } from './trains';
 import { sendGroup, stepCombat, surge } from './combat';
 import { bayCap, nextMark, LAB, allowed, askLabs, asksFor, checkTasks, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
@@ -28,7 +28,7 @@ export interface BeltPlan { tile: number; dir: Dir; split?: boolean; /** A bridg
 
 export type Command =
   /** Lays track through these points, from station to station. */
-  | { type: 'lay-rail'; points: number[] }
+  | { type: 'lay-rail'; points: number[]; /** It may stop short of a station, to be finished later. */ part?: boolean }
   | { type: 'lift-rail'; id: number }
   /** Moves drones to the network of a mast, or with the id of the Core to that. */
   | { type: 'assign-zone'; drones: number[]; zone: number }
@@ -504,7 +504,7 @@ export function command(w: World, c: Command): GameEvent[] {
       const b = getBuilding(w, c.id);
       if (!b || !BUILDINGS[b.type].buildable || isFixed(b)) break;
       // Its track goes with it.
-      if (b.type === 'stop') for (const l of linesAt(w, b)) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
+      if (b.type === 'stop') for (const l of [...linesAt(w, b), trackFrom(w, b) ?? []].flat()) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
       const others = w.buildings.filter((o) => o !== b);
       const room = (r: Res) => others.reduce((n, o) => n + space(o, r), 0);
       if (RESOURCES.some((r) => room(r) < b.ore[r])) {
@@ -537,6 +537,7 @@ export function command(w: World, c: Command): GameEvent[] {
       if (deck) { ev.push(...command(w, { type: 'remove-belts', tiles: [beltKey(w, deck)], exact: true })); break; }
       if (tiles.length) ev.push(...command(w, { type: 'remove-belts', tiles }));
       for (const l of linesOf(w)) if (l.tiles.slice(INSIDE, -INSIDE).some((t) => inside(t % w.size, Math.floor(t / w.size)))) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
+      for (const l of tracksOf(w)) if (l.tiles.slice(INSIDE).some((t) => inside(t % w.size, Math.floor(t / w.size)))) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
       for (const b of inArea(w, x0, y0, x1, y1)) ev.push(...command(w, { type: 'demolish', id: b.id }));
       break;
     }
@@ -573,6 +574,7 @@ export function command(w: World, c: Command): GameEvent[] {
       });
       if (!ok) { notice('Can’t lay a belt there'); break; }
       if (!c.belts.every((p) => !p.up || fits(w, c.belts, p))) { notice('A bridge needs a free tile on each side of the belts it crosses'); break; }
+      if (tooSteep(w, c.belts.map((p) => p.tile))) { notice(`Too close to a train station. Track needs ${CLIMB} free tiles to climb over a belt`); break; }
       const cost = beltCost(w, c.belts);
       if (totalOre(w, 'blue') < cost) { notice(`That belt needs ${cost} ${NOUN.blue}. You have ${totalOre(w, 'blue')} in storage`); break; }
       pay(w, 'blue', cost, c.belts[0].tile);
@@ -597,14 +599,14 @@ export function command(w: World, c: Command): GameEvent[] {
     case 'lay-rail': {
       if (!unlocked(w, 'stop')) break;
       const plan = planRail(w, c.points);
-      if (!plan.ok) { notice(plan.why ?? 'Track has to end at a station'); break; }
+      if (!plan.ok && !(c.part && plan.part)) { notice(plan.why ?? 'Track has to end at a station'); break; }
       if (totalOre(w, 'plate') < plan.cost) { notice(`That track needs ${plan.cost} ${NOUN.plate}. You have ${totalOre(w, 'plate')} in storage`); break; }
       pay(w, 'plate', plan.cost, plan.tiles[0]);
-      layLine(w, plan.tiles);
+      if (plan.ok) layLine(w, plan.tiles); else layPart(w, plan.tiles);
       break;
     }
     case 'lift-rail': {
-      const l = linesOf(w).find((o) => o.id === c.id);
+      const l = linesOf(w).find((o) => o.id === c.id) ?? tracksOf(w).find((o) => o.id === c.id);
       if (l) putAway(w, liftLine(w, l));
       break;
     }

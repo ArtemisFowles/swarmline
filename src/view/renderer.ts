@@ -13,10 +13,10 @@ import { missionOf, type Goal } from '../sim/missions';
 import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plants } from './land';
 import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, shine, solid, surroundings } from './kit';
 import { Rails } from './rails';
-import { linesAt } from '../sim/trains';
+import { RAILS, linesAt, trackFrom } from '../sim/trains';
 import { homeOf, reachOf, zones } from '../sim/zones';
 import { bugGeometry } from './bugs';
-import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, SPAN, beltPieces, deckHeight, rampHeight, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
+import { missileModel, BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, SPAN, beltPieces, deckHeight, rampHeight, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
 import { type Enemy, guarded, centre, rng, type Belt, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
@@ -130,7 +130,7 @@ const HUE = { rail: new THREE.Color('#5dffa8'), dirt: new THREE.Color('#8a6068')
 export interface Area { x0: number; y0: number; x1: number; y1: number }
 type Label = { id: number; text: string; warn: boolean; health: number; meter?: number; good?: number; making?: boolean; tone?: string; x: number; y: number };
 /** How high the high ground of tower defense is. */
-const RISE = 1.1;
+const RISE = RAILS.high;
 /** How deep chasms are. */
 const PIT = 5;
 
@@ -174,6 +174,9 @@ export class Renderer {
   private ringMesh: THREE.InstancedMesh;
   private fireMesh: THREE.InstancedMesh;
   private shellMesh: THREE.InstancedMesh;
+  private rocketMesh: THREE.InstancedMesh;
+  private rocketLights: THREE.InstancedMesh;
+  private rocketFire: THREE.InstancedMesh;
   private pips: THREE.InstancedMesh;
   /** Patches of light, on the ground and in the air, gathered afresh for every picture. */
   private glowMesh: THREE.InstancedMesh;
@@ -207,7 +210,7 @@ export class Renderer {
   private slopes = new Map<Belt, Dir[]>();
   /** Ramps, the ends of bridges, and level bridge between two of them. */
   private beltRises: THREE.InstancedMesh[];
-  readonly rails = new Rails(RISE);
+  readonly rails = new Rails();
   private fields = new THREE.Group();
   private planPosts = new THREE.Group();
   private area = new THREE.Mesh(box(1, 0.06, 1), new THREE.MeshBasicMaterial({ color: C.bad, transparent: true, opacity: 0.32, depthWrite: false }));
@@ -290,6 +293,11 @@ export class Renderer {
     this.beamMesh = many(box(1, 1, 1), light(), 500);
     this.ringMesh = many(new THREE.RingGeometry(0.93, 1, 56).rotateX(-Math.PI / 2), light(), 80);
     this.fireMesh = many(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2), light(), EFFECTS.flame.groundMost);
+    const rocket = missileModel();
+    this.rocketMesh = inked(rocket.body, solid, 24);
+    this.rocketLights = many(rocket.light, shine, 24);
+    this.rocketFire = many(rocket.flame, shine, 24);
+    this.rocketLights.receiveShadow = this.rocketFire.receiveShadow = false;
     this.shellMesh = inked(ITEM_SHAPE.shell().scale(1.6, 1.6, 1.6), M.shell, 60);
     this.puffMesh = many(new THREE.IcosahedronGeometry(0.2, 1), new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#8a88a0', transparent: true, opacity: 0.55, depthWrite: false }), 300);
     this.mounds = many(new THREE.DodecahedronGeometry(0.36).scale(1, 0.55, 1), mat('#6b4a50', { roughness: 1 }), 200, true);
@@ -1052,7 +1060,7 @@ export class Renderer {
   }
 
   draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null,
-    wall: { points: number[]; ok: boolean } | null, area: Area | null, rail: { tiles: number[]; ok: boolean } | null, zone?: number | null) {
+    wall: { points: number[]; ok: boolean } | null, area: Area | null, rail: { tiles: number[]; ok: boolean; part?: boolean; open?: boolean } | null, zone?: number | null) {
     this.drawNets(w, zone);
     this.drawAuras(w);
     const inHand = !!ghost;
@@ -1505,16 +1513,38 @@ export class Renderer {
     });
     done(this.gooMesh, Math.min(60, w.goo.length));
 
-    let n = 0;
+    let n = 0, rockets = 0;
     for (const s of w.shells) {
       const from = this.buildings.get(s.turret)?.g.position;
-      if (!from || n >= 60) continue;
+      if (!from || (s.big ? rockets >= 24 : n >= 60)) continue;
       const total = (s.big ? EFFECTS.cannon : EFFECTS.mortar).flight * TICKS_PER_SECOND, t = Math.min(1, Math.max(0, 1 - (s.left - alpha) / total));
       const x = from.x + (s.x - from.x) * t, z = from.z + (s.y - from.z) * t;
-      this.shellMesh.setMatrixAt(n++, m4.makeTranslation(x, from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * (s.big ? 11 : 4) - t * 0.8, z).scale(size.setScalar(s.big ? 2.4 : 1)));
-      if (s.big && !this.still.matches && this.played && this.puffs.length < 300 && Math.random() < 0.6) this.puffs.push({ x, y: from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * 11, z, born: this.now, size: 0.8 });
+      if (s.big) {
+        // Out of the muzzle, up in a high arc and down on its nose.
+        const dx = s.x - from.x, dz = s.y - from.z, far = Math.hypot(dx, dz) || 1, x0 = from.x + (dx / far) * 1.7, z0 = from.z + (dz / far) * 1.7, end = this.ground(s.x, s.y) + 0.3, start = from.y + 2.1;
+        at.set(x0 + (s.x - x0) * t, start + (end - start) * t + Math.sin(t * Math.PI) * 11, z0 + (s.y - z0) * t);
+        const way = new THREE.Vector3(s.x - x0, end - start + Math.cos(t * Math.PI) * Math.PI * 11, s.y - z0).normalize();
+        q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), way);
+        const big = 1.35 * Math.min(1, 0.6 + t * 8), tail = at.clone().addScaledVector(way, -0.6 * big);
+        m4.compose(at, q, size.setScalar(big));
+        this.rocketMesh.setMatrixAt(rockets, m4);
+        this.rocketLights.setMatrixAt(rockets, m4);
+        const flicker = this.still.matches ? 1 : 0.8 + Math.random() * 0.45;
+        this.rocketFire.setMatrixAt(rockets++, m4.compose(tail, q, size.set(big, big * flicker, big)));
+        // Where it comes down, the ground lights up.
+        this.glow(s.x, end - 0.22, s.y, 1 + t * 3, '#ff5a2a', 0.1 + t * t * 0.8);
+        if (!this.still.matches && this.played) {
+          if (this.puffs.length < 300) this.puffs.push({ x: tail.x - way.x * 0.7, y: tail.y - way.y * 0.7, z: tail.z - way.z * 0.7, born: this.now, size: 0.9 });
+          if (Math.random() < 0.7) this.spark(tail, -way.x * 5 + Math.random() - 0.5, -way.y * 5 + Math.random() - 0.5, -way.z * 5 + Math.random() - 0.5, Math.random() < 0.5 ? HUE.fire : HUE.hot, 0.35);
+        }
+        continue;
+      }
+      this.shellMesh.setMatrixAt(n++, m4.makeTranslation(x, from.y * (1 - t) + 1 + Math.sin(t * Math.PI) * 4 - t * 0.8, z));
     }
     done(this.shellMesh, n);
+    done(this.rocketMesh, rockets);
+    done(this.rocketLights, rockets);
+    done(this.rocketFire, rockets);
 
     this.sparks = this.sparks.filter((s) => this.now - s.born < s.life);
     this.sparks.forEach((s, k) => {
@@ -1874,7 +1904,7 @@ export class Renderer {
       } else if (b.type === 'stop') {
         const off = b.sends ?? [], here = RESOURCES.filter((r) => b.ore[r] && !off.includes(r)), lines = linesAt(w, b).length;
         warn = !lines;
-        text = !lines ? 'Needs track to another station' : [...off.map((r) => `${b.ore[r]} ${NOUN[r]} to send`), ...here.map((r) => `${b.ore[r]} ${NOUN[r]}`)].slice(0, 3).join(', ') || 'Empty';
+        text = !lines ? (trackFrom(w, b) ? 'Its track isn’t finished' : 'Needs track to another station') : [...off.map((r) => `${b.ore[r]} ${NOUN[r]} to send`), ...here.map((r) => `${b.ore[r]} ${NOUN[r]}`)].slice(0, 3).join(', ') || 'Empty';
       } else if (b.type === 'station') text = def.name;
       else if (leftovers(b).length) text = leftovers(b).map((r) => `Clearing ${b.ore[r]} ${NOUN[r]}`).join(', ');
       else if (b.type === 'core') text = BASIC.filter((r) => def.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]}/${def.storage[r]} ${NOUN[r]}`).join(', ');
