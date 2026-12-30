@@ -135,7 +135,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   depot: { name: 'Depot', w: 2, h: 2, cost: amounts({ blue: 30 }), storage: each(100), droneCap: 0, hp: 160, buildable: true,
     blurb: 'Holds 100 of one item. You can change which at any time.' },
   bay: { name: 'Drone bay', w: 2, h: 2, cost: amounts({ blue: 40, red: 10 }), storage: NONE, droneCap: 4, hp: 160, buildable: true,
-    blurb: 'Raises the drone limit by 4.' },
+    blurb: 'Raises the drone limit by 4, or by 6 once More drones is researched.' },
   turret: { name: 'Turret', w: 1, h: 1, cost: amounts({ blue: 25 }), storage: NONE, droneCap: 0, hp: 140, buildable: true,
     blurb: 'Fires fast and holds little, so keep cyrium coming. The swarm goes for turrets first.',
     turret: { kind: 'gun', feeds: ['ammo', 'blue'], range: 8, damage: 3, shotsPerSecond: 12, shotsPerOre: 8, maxShots: 64 } },
@@ -282,6 +282,8 @@ export const SUPPLY_RADIUS = 8;
 export const AUTO_LOAD = { topUpBelow: 0.8, borrowMinersBelow: 0.6, maxShareOfDrones: 0.5 };
 
 /** A mining rig reaches this many tiles past its edges, and digs one ore in this many seconds. */
+/** How many drone bays there can be before any research. */
+export const FIRST_BAYS = 4;
 export const RIG = { reach: 1, seconds: 1 };
 
 export const BELT = {

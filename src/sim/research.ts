@@ -1,4 +1,4 @@
-import { WIDE_MAP, LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, footprint } from './data';
+import { FIRST_BAYS, WIDE_MAP, LAND, MARKS, COLD, EFFECTS, SIEGE, type RelicId, RANKS, RELIC, SHOP, type Upgrade3, type SpotKind, SPOTS, wareOf, BASIC, BELT, BUILDINGS, DRONE, RECIPES, RIG, RESOURCES, TICKS_PER_SECOND, type Amounts, type BuildingType, type Recipe, type Res, footprint } from './data';
 import { missionOf } from './missions';
 import type { Building, World } from './world';
 
@@ -16,11 +16,13 @@ export interface Bonus {
   shield: number; repair: number; mend: number;
   blast: number; toxic: number;
   drones: number;
+  /** Drone bays allowed on top of the first few, and drones for each bay on top of the usual. */
+  bays: number; berths: number;
   /** Added to the reach of network masts. */ signal: number;
   /** How much trains carry, and how fast they go. */ cargo: number; steam: number;
   /** Speed of every machine. */ pace: number;
 }
-const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0, signal: 0, cargo: 1, steam: 1, pace: 1 };
+const BASE: Bonus = { mining: 1, capacity: 0, flying: 1, belt: 1, mark: 1, shots: 1, rate: 1, damage: 1, range: 0, shield: 1, repair: 1, mend: 0, blast: 1, toxic: 1, drones: 0, bays: 0, berths: 0, signal: 0, cargo: 1, steam: 1, pace: 1 };
 
 export interface Upgrade {
   id: string; name: string; text: string;
@@ -51,7 +53,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'magazines', name: 'Bigger magazines', text: 'Turrets hold 50% more shots', after: [], cost: { blue: 40 }, gives: { shots: 1.5 }, row: 5 },
   { id: 'damage1', name: 'Heavy rounds', text: 'Every shot does 25% more damage', after: [], cost: { blue: 40 }, gives: { damage: 1.25 }, row: 6.5 },
   // Smelters, and a first assembler.
-  { id: 'holds', name: 'Bigger holds', text: 'Drones carry 6 instead of 4', after: ['drills'], cost: { plate: 20, screw: 20 }, gives: { capacity: 2 }, row: 0.5 },
+  { id: 'holds', name: 'Bigger holds', text: 'Drones carry 6 instead of 4, and you can build 2 more drone bays', after: ['drills'], cost: { plate: 20, screw: 20 }, gives: { capacity: 2, bays: 2 }, row: 0.5 },
   { id: 'furnaces', name: 'Mark 2 machines', text: 'Machines and rigs can be upgraded to work twice as fast', after: ['belts1'], cost: { plate: 40, screw: 40 }, gives: { mark: 2 }, row: 2 },
   { id: 'frost', name: 'Cryo turret', text: 'New turret: slows everything around it', after: ['shield'], cost: { screw: 20, flux: 30 }, unlocks: 'frost', row: 3.5 },
   { id: 'rapid', name: 'Rapid fire', text: 'Turrets fire 50% faster', after: ['magazines'], cost: { plate: 15, ammo: 30 }, gives: { rate: 1.5 }, row: 5 },
@@ -65,7 +67,7 @@ export const UPGRADES: Upgrade[] = [
   { id: 'range', name: 'Long barrels', text: 'Turrets reach 2 tiles farther', after: ['rapid', 'mortar'], cost: { ammo: 40, sprocket: 30 }, gives: { range: 2 }, row: 4.95 },
   { id: 'venom', name: 'Venom turret', text: 'New turret: poison that spreads', after: ['mortar', 'flame'], cost: { sprocket: 10, chem: 40 }, unlocks: 'venom', row: 6.5 },
   // Several assemblers side by side, and verdanite.
-  { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster', after: ['kits', 'rig'], cost: { sprocket: 40, cell: 40 }, gives: { flying: 1.5 }, row: 0 },
+  { id: 'engines', name: 'Better engines', text: 'Drones fly 50% faster, and you can build 2 more drone bays', after: ['kits', 'rig'], cost: { sprocket: 40, cell: 40 }, gives: { flying: 1.5, bays: 4 }, row: 0 },
   { id: 'alloy', name: 'Alloy', text: 'Assemblers can make alloy, from verdanite and plates', after: ['rig'], cost: { green: 30, sprocket: 40 }, teaches: ['alloy'], row: 1 },
   { id: 'mend', name: 'Living shields', text: 'Pylons mend by themselves even while under attack', after: ['kits', 'arc'], cost: { coil: 60, cell: 40 }, gives: { mend: 6 }, row: 2 },
   { id: 'belts2', name: 'Express belts', text: 'Belts move twice as fast as at the start', after: ['rig', 'arc'], cost: { sprocket: 50, coil: 80 }, gives: { belt: 2 }, row: 3 },
@@ -84,7 +86,7 @@ export const UPGRADES: Upgrade[] = [
   // warheads. That way nobody can run out of it by accident. Tests make sure of it.
   { id: 'spoils', name: 'Break a nest', text: 'Shows what else verdanite is good for, and frees what grew beside the nest', after: ['fabricator'], cost: {}, task: 'nest', where: 'nests', row: 3 },
   // Frames and processors.
-  { id: 'network', name: 'More drones', text: 'You can have 6 more drones', after: ['engines', 'spoils'], cost: { frame: 20, processor: 30 }, gives: { drones: 6 }, row: 0 },
+  { id: 'network', name: 'More drones', text: 'Every drone bay allows 2 more drones', after: ['engines', 'spoils'], cost: { frame: 20, processor: 30 }, gives: { berths: 2 }, row: 0 },
   { id: 'signal', name: 'Stronger signal', text: 'Network masts reach 5 tiles farther', after: ['engines', 'spoils'], cost: { frame: 20, processor: 20 }, gives: { signal: 5 }, where: 'wide', row: 1 },
   { id: 'fortress', name: 'Fortress shields', text: 'Shield pylons take two thirds less damage', after: ['mend', 'spoils'], cost: { frame: 40, processor: 20 }, gives: { shield: 1 / 3 }, row: 2 },
   { id: 'plasma', name: 'Mark 3 machines', text: 'Machines and rigs can be upgraded to work three times as fast', after: ['laser', 'spoils'], cost: { frame: 30, processor: 30 }, gives: { mark: 3 }, row: 3.1 },
@@ -211,6 +213,8 @@ export function bonus(w: World): Bonus {
 
 // ---- Figures that research changes. Crafting takes a whole number of ticks, so these are what really happens. ----
 
+/** How many drone bays can be built by now. */
+export const bayCap = (w: World) => FIRST_BAYS + bonus(w).bays;
 export const carry = (w: World) => DRONE.capacity + bonus(w).capacity;
 export const craftTicks = (w: World, b: Building) => Math.max(1, Math.round((recipeOf(b)!.seconds * TICKS_PER_SECOND) / paceOf(w, b)));
 /** Whether any of a building stands on a heat vent. */

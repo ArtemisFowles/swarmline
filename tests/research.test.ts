@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, DRONE_REPAIR, RECIPES, RESOURCES, TICKS_PER_SECOND, amounts, type Amounts, type BuildingType, type Res } from '../src/sim/data';
-import { UPGRADES, asksFor, beltRate, bonus, known, maxShots, pathTo, rates, stateOf, stepOf, unlocked, upgrade } from '../src/sim/research';
-import { command, getCore, step } from '../src/sim/sim';
+import { UPGRADES, bayCap, asksFor, beltRate, bonus, known, maxShots, pathTo, rates, stateOf, stepOf, unlocked, upgrade } from '../src/sim/research';
+import { command, droneCap, getCore, step } from '../src/sim/sim';
 import { createWorld, makeBuilding, migrate, WORLD_VERSION, type World } from '../src/sim/world';
 import { Trace } from '../src/view/trace';
 
@@ -264,4 +264,28 @@ it('a version 8 save swaps its points for the new tree, and gets verdanite', () 
   expect(m).toMatchObject({ version: WORLD_VERSION, queue: [], given: {}, research: ['damage1', 'laser'] });
   expect('points' in m).toBe(false);
   expect([m.red.filter((r) => r === 2).length, getCore(m).ore.frame]).toEqual([42, 0]);
+});
+
+describe('drone bays', () => {
+  it('are limited to 4 at first, and research allows more, with more drones each', () => {
+    const w = createWorld(3), c = w.buildings[0], had = droneCap(w);
+    const caps = [[], ['holds'], ['holds', 'engines']].map((r) => { w.research = r; return bayCap(w); });
+    expect(caps).toEqual([4, 6, 8]);
+    for (let k = 0; k < 3; k++) { const b = makeBuilding(w.nextId++, 'bay', c.x + 6, c.y + k * 3); b.done = true; w.buildings.push(b); }
+    expect(droneCap(w)).toBe(had + 12);
+    w.research = ['network'];
+    expect(droneCap(w)).toBe(had + 18);
+  });
+  it('one too many is refused, and old bays stay', () => {
+    const w = createWorld(3), c = w.buildings[0];
+    w.rocks.fill(0); w.ore.fill(0); w.high?.fill(0);
+    const put = (k: number) => command(w, { type: 'place', building: 'bay', x: c.x - 8 + k * 3, y: c.y + 6, drones: [] });
+    for (let k = 0; k < 4; k++) put(k);
+    const said = put(4);
+    expect(w.buildings.filter((b) => b.type === 'bay').length).toBe(4);
+    expect(JSON.stringify(said)).toMatch(/only have 4 drone bays. Research Bigger holds/);
+    w.research = ['drills', 'holds'];
+    put(4);
+    expect(w.buildings.filter((b) => b.type === 'bay').length).toBe(5);
+  });
 });

@@ -5,7 +5,7 @@ import { beltAt, beltCost, beltKey, cutBelts, deckAt, fits, onBridge, stepBelts,
 import { NOWHERE, covers as reached, coversBuilding, coversTile, inNet, homeOf, inReach, together, zoneAt, zones } from './zones';
 import { INSIDE, layLine, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains } from './trains';
 import { sendGroup, stepCombat, surge } from './combat';
-import { nextMark, LAB, allowed, askLabs, asksFor, checkTasks, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
+import { bayCap, nextMark, LAB, allowed, askLabs, asksFor, checkTasks, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
 import { link, shieldAt, unlink, validShield } from './shields';
 import { goalsOf, won } from './objectives';
 import { fillsPad } from './maze';
@@ -167,7 +167,8 @@ export function loadTurret(b: Building, r: Res, count: number) {
 export const totalOre = (w: World, r: Res) => w.buildings.reduce((n, b) => n + (canTake(b, r) ? b.ore[r] : 0), 0);
 export const nextRes = (r: Res) => RESOURCES[(RESOURCES.indexOf(r) + 1) % RESOURCES.length];
 export const oreType = (w: World, tile: number): Res => ORES[w.red[tile]];
-export const droneCap = (w: World) => w.buildings.reduce((n, b) => n + (b.done ? BUILDINGS[b.type].droneCap : 0), (w.mission?.cap ?? 0) + bonus(w).drones);
+export const BAYS_FULL = (n: number) => `You can only have ${n} drone bays${n < 8 ? `. Research ${n < 6 ? 'Bigger holds' : 'Better engines'} to allow 2 more` : ''}`;
+export const droneCap = (w: World) => w.buildings.reduce((n, b) => n + (b.done ? BUILDINGS[b.type].droneCap + (b.type === 'bay' ? bonus(w).berths : 0) : 0), (w.mission?.cap ?? 0) + bonus(w).drones);
 /** How far a building is through what it is making now, 0 to 1, or undefined if it is making nothing. */
 export function craftProgress(w: World, b: Building): number | undefined {
   const { makes, lab } = BUILDINGS[b.type];
@@ -440,6 +441,7 @@ export function command(w: World, c: Command): GameEvent[] {
     }
     case 'place': {
       if (!unlocked(w, c.building)) break;
+      if (c.building === 'bay' && w.buildings.filter((b) => b.type === 'bay').length >= bayCap(w)) { notice(BAYS_FULL(bayCap(w))); break; }
       const turned = !!c.turned && canTurn(c.building);
       if (!canPlace(w, c.building, c.x, c.y, turned)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : inReach(w, c.building, c.x, c.y, turned) ? 'Can’t build there' : c.building === 'net' ? 'Too close to the Core or to another mast' : 'No drone network here. Build a network mast first'); break; }
       const site = newSite(w, c.building, c.x, c.y, turned);
@@ -642,7 +644,7 @@ export function command(w: World, c: Command): GameEvent[] {
       break;
     case 'queue-drone': {
       const core = getCore(w);
-      if (w.drones.length + core.queue >= droneCap(w)) notice('Drone limit reached. Build a drone bay');
+      if (w.drones.length + core.queue >= droneCap(w)) notice(w.buildings.filter((b) => b.type === 'bay').length < bayCap(w) ? 'Drone limit reached. Build a drone bay' : `Drone limit reached. ${BAYS_FULL(bayCap(w))}`);
       else core.queue++;
       break;
     }

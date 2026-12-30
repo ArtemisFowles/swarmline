@@ -1,6 +1,6 @@
 import { beltAt, beltCost, deckAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
-import { UPGRADES, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
+import { UPGRADES, bayCap, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
 import { TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
@@ -71,6 +71,7 @@ const KEYS = {
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
     ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off its side to split, along it backwards to turn it around, across it to go over on a bridge. R makes crossings split instead'],
+    ['Drone bays', 'Each allows 4 more drones. You can have 4 bays at first, 2 more with Bigger holds and 2 more with Better engines. More drones raises every bay from 4 to 6'],
     ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Where circles overlap, drones of both work. Use belts or trains to move things between them'],
     ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
     ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track'],
@@ -577,6 +578,13 @@ export class Hud {
     attr($('drone'), 'aria-disabled', w.drones.length + core.queue >= cap);
 
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) b.hidden = !unlocked(w, b.dataset.build as BuildingType);
+    // Drone bays are limited, so the button counts them.
+    const bays = w.buildings.filter((b) => b.type === 'bay').length, most = bayCap(w), bay = document.querySelector<HTMLElement>('[data-build=bay]')!;
+    if (!siege) {
+      attr(bay, 'aria-disabled', bays >= most);
+      const name = bay.querySelector('b')!, label = `Drone bay ${bays}/${most}`;
+      if (name.textContent !== label) name.textContent = label;
+    }
     $('belt').hidden = !allowed(w, 'belt');
     $('rail').hidden = !unlocked(w, 'stop');
     $('shield').hidden = !allowed(w, 'pylon');
