@@ -277,3 +277,10 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #m-nav{margin:8px 0 2px;gap:5px}.way{min-height:56px}.way .art{width:48px;height:48px}.way b{font-size:18px}#m-foot{margin:0}#m-page{padding:16px}#m-page h2{font-size:26px}#brief-art .art{width:76px;height:76px}}
 @media(prefers-reduced-motion:reduce){#m-belt i{animation:none}.art{transition:none}}
 #menu h1{outline:0}#p-modes .cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));max-width:760px}#m-page .card>i,#brief .card>i{margin-right:-80px}
+/* Side by side: whose map is whose. */
+#signs span{position:fixed;left:0;top:0;padding:3px 14px;border-radius:6px;background:var(--of);color:#1a0d1f;font-size:17px;font-weight:700;white-space:nowrap;pointer-events:none;will-change:transform}
+#sides{display:grid;gap:4px;margin-top:6px;width:150px}#sides b,#sides i{display:block;font-style:normal;overflow-wrap:anywhere}#sides i{color:var(--soft)}#sides button:last-child{border:0;text-align:center;font-weight:600}#sides button{padding:4px 8px;min-height:36px;font-size:13.5px;line-height:1.2;text-align:left;border-left:7px solid var(--of);border-radius:4px}
+#co-name-row{font-weight:600;margin-top:12px}#co-all{list-style:none;margin:12px 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px}#co-all li{padding:8px 12px;border-radius:6px;background:var(--raised);border-left:8px solid var(--of);font-weight:600;overflow-wrap:anywhere}
+#end-race{display:block;margin-top:14px}#end-race b{color:var(--hot);font-size:19px}#end-race ol{margin:8px 0 0;padding-left:22px}
+.splash :is(#signs){visibility:hidden}
+@media(max-width:820px){#sides{width:104px}}@media(max-width:620px),(max-height:500px){#sides{width:88px}#sides button{font-size:12px;min-height:34px;padding:3px 5px;border-left-width:5px}#signs span{font-size:14px;padding:2px 9px}}

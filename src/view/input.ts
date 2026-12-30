@@ -241,6 +241,7 @@ export class Input {
   confirmPlace(keep = false) {
     const g = this.ghost;
     if (!g) return;
+    if (this.away) { this.onAway(); return; }
     this.send({ type: 'place', building: g.type, x: g.x, y: g.y, turned: g.turned, drones: [...this.selected], holds: g.holds });
     if (g.ok && !keep) this.ghost = null;
   }
@@ -254,16 +255,22 @@ export class Input {
     this.r.target.y += go.y;
     this.r.yaw += (held('e') - held('q')) * 0.6 * dt;
     if (this.ghost) {
-      this.ghost.ok = canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y, this.ghost.turned);
+      this.ghost.ok = !this.away && canPlace(this.world(), this.ghost.type, this.ghost.x, this.ghost.y, this.ghost.turned);
       // Without a mouse there is no place a wall is about to go, until a finger draws one.
-      this.ghost.unseen = this.touch && this.ghost.type === 'block' && this.mode !== 'paint';
+      this.ghost.unseen = this.away || this.touch && this.ghost.type === 'block' && this.mode !== 'paint';
     }
   }
 
+  /** The pointer is over somebody else's map. */
+  private away = false;
+  /** Told when somebody tries to build there. */
+  onAway = () => {};
   private moveGhost(sx: number, sy: number) {
     const g = this.ghost;
     if (!g) return;
     const p = this.r.spotAt(sx, sy, true), n = this.world().size;
+    this.away = !!this.r.bounds && (p.x < -1 || p.y < -1 || p.x > n + 1 || p.y > n + 1);
+    if (this.away) { g.ok = false; g.unseen = true; return; }
     // A station jumps to where a lost one was, to take over its track.
     const lost = g.type === 'stop' ? lostStation(this.world(), p.x, p.y) : undefined;
     g.turned = lost ? lost.turned : this.turned.has(g.type);

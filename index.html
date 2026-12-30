@@ -9,6 +9,7 @@
 </head>
 <body>
 <canvas id="view" aria-label="Game map"></canvas>
+<div id="signs" aria-hidden="true"></div>
 <div id="labels" aria-hidden="true"></div>
 <div id="box" hidden></div>
 <div id="fade" aria-hidden="true"></div>
@@ -52,6 +53,7 @@
   <canvas id="mini" width="192" height="192" aria-label="Minimap. Click to move the camera"></canvas>
   <div id="s-stock"></div>
   <button id="co-tag" hidden></button>
+  <div id="sides" hidden></div>
 </aside>
 
 <footer id="dock">
@@ -175,8 +177,9 @@
 <dialog id="end">
   <h1 id="end-title"></h1>
   <div id="end-text"></div>
+  <div id="end-race" hidden><b role="status"></b><ol></ol></div>
   <div id="end-goals"></div>
-  <div class="acts"><button id="end-next" class="main"></button><button id="end-go" class="main">Keep playing</button><button id="end-same"></button><button id="end-new">New map</button><button id="end-menu">Menu</button></div>
+  <div class="acts"><button id="end-next" class="main"></button><button id="end-go" class="main">Keep playing</button><button id="end-watch" hidden>Watch the others</button><button id="end-same"></button><button id="end-new">New map</button><button id="end-menu">Menu</button></div>
 </dialog>
 
 <dialog id="menu" aria-labelledby="menu-title">
@@ -201,15 +204,18 @@
   <div id="brief-art"></div><h1 id="brief-title"></h1>
   <div id="brief-text"></div>
   <div id="brief-goals"></div>
-  <div class="acts"><button id="brief-go" class="main"></button><button id="brief-new">Start again</button><button id="brief-coop">Multiplayer co-op</button><button id="brief-back">Back</button></div>
+  <div class="acts"><button id="brief-go" class="main"></button><button id="brief-new">Start again</button><button id="brief-race">Multiplayer</button><button id="brief-coop">Multiplayer co-op</button><button id="brief-back">Back</button></div>
 </dialog>
 
 <dialog id="coop" aria-labelledby="co-title">
   <h1 id="co-title"></h1>
   <p id="co-about">Two of you run one base together: the same resources, buildings, drones and research. Either of you can do everything, so talk to each other. The game runs and is saved in your browser, so keep it open.</p>
+  <p id="co-race">Two to four players. Everybody gets their own copy of the same map, with the same waves, side by side. You build on yours and can look at the others. Pause and speed are your own. These games are not saved, so finish in one go.</p>
   <section id="co-host"><div class="seed"><b id="co-code"></b><span id="co-copy"></span></div><p id="co-wait" role="status"></p><button id="co-again" hidden>Try again</button></section>
   <h2 id="co-join-title">Joining somebody instead?</h2>
   <form id="co-form" class="seed"><label for="co-in">Code or link</label><input id="co-in" autocomplete="off" autocapitalize="characters" placeholder="Type or paste it"><button>Join</button></form>
+  <label id="co-name-row" class="seed">Your name <input id="co-name" maxlength="14" autocomplete="off" placeholder="Optional"></label>
+  <ul id="co-all"></ul>
   <p id="co-note" role="status"></p>
   <div class="acts"><button id="co-go" class="main">Start</button><button id="co-more" class="main" hidden></button><button id="co-back">Back</button></div>
 </dialog>

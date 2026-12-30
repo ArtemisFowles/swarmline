@@ -34,6 +34,15 @@ const PIPS = Object.entries(PIP).map(([k, c]) => [k as keyof typeof PIP, new THR
 const COLD_BUG = new THREE.Color(0.35, 0.75, 6);
 /** The bar under a special turret has the colour of what it is loaded with. */
 const TONE: Partial<Record<Res, string>> = { shell: '#ff8a66', chem: '#5fe08a', coil: '#e0a0ff', cell: '#7ff5e0', alloy: '#9fe0c4', warhead: '#ff7a5a' };
+/** A frame around a map of `n` tiles. */
+function border(n: number, color: string): THREE.Mesh {
+  const t = 1, h = 0.7, long = n + 2 * t;
+  const side = (w: number, d: number, x: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, h / 2 - 0.1, z);
+  const m = new THREE.Mesh(mergeGeometries([side(long, t, n / 2, -t / 2), side(long, t, n / 2, n + t / 2), side(t, n, -t / 2, n / 2), side(t, n, n + t / 2, n / 2)])!,
+    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.45, roughness: 0.5 }));
+  m.receiveShadow = true;
+  return m;
+}
 const DARK = new THREE.Color(C.dark), HAZE = new THREE.Color('#2a1535');
 const TILT = THREE.MathUtils.degToRad(30); // camera angle away from straight down
 /** How far the grid is turned on screen, in degrees. Q and E change it while playing. */
@@ -210,15 +219,26 @@ export class Renderer {
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private still = matchMedia('(prefers-reduced-motion: reduce)');
 
-  constructor(readonly canvas: HTMLCanvasElement) {
-    this.gl = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.scene.background = DARK;
+  /** How far this map lies from the one of `lead`, whose camera it follows. */
+  readonly off = new THREE.Vector2();
+  /** Marks whose map it is, with a border and a touch of colour. */
+  tone: string | null = null;
+  /** Where the camera may go, if there is more to see than this map. */
+  bounds: { x0: number; y0: number; x1: number; y1: number } | null = null;
+
+  /** With `lead`, this is another map in the same picture. */
+  constructor(readonly canvas: HTMLCanvasElement, private lead?: Renderer) {
+    if (lead) this.gl = lead.gl;
+    else {
+      this.gl = new THREE.WebGLRenderer({ canvas, antialias: true });
+      this.gl.shadowMap.enabled = true;
+      this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.scene.background = DARK;
+    }
     this.nets.frustumCulled = false;
     this.scene.add(this.rails.group, this.nets, this.map, this.things);
     this.scene.add(new THREE.HemisphereLight('#eceaff', '#5a4a7a', 1.05));
-    this.scene.environment = surroundings(this.gl);
+    this.scene.environment = lead ? lead.scene.environment : surroundings(this.gl);
     this.scene.environmentIntensity = 0.52;
     this.routes = new THREE.LineSegments(new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthTest: false }));
@@ -307,16 +327,19 @@ export class Renderer {
   }
   /** Another copy of the same game takes over: only what is kept for each belt has to be made again. */
   swap() { this.beltKey = this.wallKey = this.wayKey = ''; }
-  load(w: World) {
-    const clear = (g: THREE.Group) => {
+  /** Forgets the map, to free its memory. */
+  unload() {
+    for (const g of [this.map, this.things]) {
       g.traverse((o) => {
         if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
         if (o instanceof THREE.Mesh && o.material.map) { o.material.map.dispose(); o.material.dispose(); }
       });
       g.clear();
-    };
-    clear(this.map);
-    clear(this.things);
+    }
+    this.sun?.dispose();
+  }
+  load(w: World) {
+    this.unload();
     this.drones.clear();
     this.buildings.clear();
     this.ghosts.clear();
@@ -338,21 +361,20 @@ export class Renderer {
     const n = w.size, rand = rng(w.seed + 99), site = siegeMap(w), high = this.high = site ? groundOf(site, n).high : null, land = this.land = w.high ?? null, chasm = land && w.rocks.map((r) => +(r !== 2));
     this.size = n;
 
-    // Its shadow is a big picture, which would stay behind.
-    this.sun?.dispose();
     const sun = this.sun = new THREE.DirectionalLight('#fff0dc', 2.6);
     this.sunAt = '';
     sun.position.set(n / 2 - 22, 45, n / 2 - 14);
     sun.target.position.set(n / 2, 0, n / 2);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.setScalar(this.lead ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 140 });
     sun.shadow.normalBias = 0.05;
     this.map.add(sun, sun.target);
 
     // Phones get a smaller picture of the ground, to save memory.
-    const tex = groundTexture(w, (matchMedia('(pointer: coarse)').matches ? 2048 : 3072) + (land ? 1024 : 0));
+    const coarse = matchMedia('(pointer: coarse)').matches, tex = groundTexture(w, this.lead ? (coarse ? 1024 : 1536) : (coarse ? 2048 : 3072) + (land ? 1024 : 0));
     const earth = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
+    if (this.tone) { earth.color.lerp(new THREE.Color(this.tone), 0.16); this.map.add(border(n, this.tone)); }
     if (land && chasm) {
       // The ground leaves out the chasms. Their walls go down into the dark.
       const p = plateau(chasm, n, 0, true, -PIT, ['#170a1d', '#7a5570']), floor = new THREE.Mesh(new THREE.PlaneGeometry(n, n).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#140819' }));
@@ -601,10 +623,19 @@ export class Renderer {
   }
 
   placeCamera(size: number) {
-    this.distance = Math.min(this.high ? 105 : this.land ? 150 : 75, Math.max(12, this.distance));
-    this.moveSun();
-    this.target.x = Math.min(size, Math.max(0, this.target.x));
-    this.target.y = Math.min(size, Math.max(0, this.target.y));
+    if (this.lead) {
+      const l = this.lead;
+      this.distance = l.distance; this.yaw = l.yaw; this.tilt = l.tilt;
+      this.target.copy(l.target).sub(this.off);
+      this.camera.projectionMatrix.copy(l.camera.projectionMatrix);
+      this.camera.projectionMatrixInverse.copy(l.camera.projectionMatrixInverse);
+    } else {
+      const b = this.bounds ?? { x0: 0, y0: 0, x1: size, y1: size };
+      this.distance = Math.min((this.high ? 105 : this.land ? 150 : 75) * (this.bounds ? 2.6 : 1), Math.max(12, this.distance));
+      this.moveSun();
+      this.target.x = Math.min(b.x1, Math.max(b.x0, this.target.x));
+      this.target.y = Math.min(b.y1, Math.max(b.y0, this.target.y));
+    }
     const back = Math.sin(this.tilt) * this.distance;
     this.camera.position.set(this.target.x + Math.sin(this.yaw) * back, Math.cos(this.tilt) * this.distance, this.target.y + Math.cos(this.yaw) * back);
     this.camera.lookAt(this.target.x, 0, this.target.y);
@@ -612,6 +643,13 @@ export class Renderer {
     inkWidth.value = Math.min(0.042, this.distance * 0.0011);
   }
 
+  /** Whether any of this map is in the picture. */
+  get seen(): boolean {
+    this.placeCamera(this.size);
+    const n = this.size;
+    return new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse))
+      .intersectsBox(new THREE.Box3(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(n + 1, 4, n + 1)));
+  }
   private sun!: THREE.DirectionalLight;
   private sunAt = '';
   /** On a wide map the shadows are only worked out around the view, in jumps, so that their edges don't crawl. */
@@ -1090,7 +1128,9 @@ export class Renderer {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
     this.glows = this.standbys = 0;
+    this.gl.autoClear = !this.lead;
     this.gl.render(this.scene, this.camera);
+    this.gl.autoClear = true;
   }
 
   /** The edges of the drone networks, shown while they matter. The one that `zone` names stands out. */

@@ -29,11 +29,11 @@ export function pulse(fn: () => void): () => void {
 export interface LinkEvents<M> {
   /** The code works: others can join with it. */
   ready: () => void;
-  /** Somebody is at the other end. */
-  joined: () => void;
-  message: (m: M) => void;
-  /** The other side is gone. */
-  lost: () => void;
+  /** Somebody is at the other end. Each has a number, and for a guest the host is number 1. */
+  joined: (who: number) => void;
+  message: (m: M, who: number) => void;
+  /** They are gone. */
+  lost: (who: number) => void;
   /** No connection could be made. */
   failed: (why: string) => void;
 }
@@ -41,21 +41,23 @@ export interface LinkEvents<M> {
 export class Link<M> {
   code = '';
   private peer?: Peer;
-  private to?: DataConnection;
-  private heard = 0;
-  private sent = 0;
+  private ends = new Map<number, { c: DataConnection; heard: number; sent: number }>();
+  private count = 0;
   private stop: () => void;
   private closed = false;
   private slow = 0;
-  constructor(private on: LinkEvents<M>) {
+  /** `most`: how many others can be connected at once. */
+  constructor(private on: LinkEvents<M>, private most = 1) {
     this.stop = pulse(() => {
       const now = performance.now();
-      if (!this.to?.open) return;
-      if (now - this.sent > 1000) this.raw('');
-      if (now - this.heard > SILENCE * 1000) this.drop(this.to);
+      for (const [who, e] of [...this.ends]) {
+        if (!e.c.open) continue;
+        if (now - e.sent > 1000) this.raw('', who);
+        if (now - e.heard > SILENCE * 1000) this.drop(who);
+      }
     });
   }
-  get up() { return !!this.to?.open; }
+  get up() { return [...this.ends.values()].some((e) => e.c.open); }
 
   private start(id?: string): Peer {
     const other = (window as unknown as { swarmlinePeers?: PeerOptions }).swarmlinePeers, peer = this.peer = id ? new Peer(id, { ...other }) : new Peer({ ...other });
@@ -70,7 +72,9 @@ export class Link<M> {
     peer.on('open', () => { if (!this.closed && !open) { open = true; this.on.ready(); } });
     peer.on('connection', (c) => {
       // Whoever comes back takes the place of a connection that has gone quiet.
-      if (this.to?.open && performance.now() - this.heard < 4000) { c.on('open', () => { c.send('full'); setTimeout(() => c.close(), 1000); }); return; }
+      const quiet = [...this.ends].find(([, e]) => !e.c.open || performance.now() - e.heard > 4000);
+      if (this.ends.size >= this.most && !quiet) { c.on('open', () => { c.send('full'); setTimeout(() => c.close(), 1000); }); return; }
+      if (this.ends.size >= this.most && quiet) this.drop(quiet[0]);
       this.use(c);
     });
     peer.on('error', (e) => {
@@ -82,7 +86,7 @@ export class Link<M> {
     this.code = code;
     const peer = this.start();
     this.slow = window.setTimeout(() => { if (!this.up) this.fail('slow'); }, 25000);
-    peer.on('open', () => { if (!this.to && !this.closed) this.use(peer.connect(PREFIX + code, { reliable: true })); });
+    peer.on('open', () => { if (!this.ends.size && !this.closed) this.use(peer.connect(PREFIX + code, { reliable: true })); });
     peer.on('error', (e) => { if (!this.up) this.fail(e.type); });
   }
   private fail(type: string) {
@@ -95,27 +99,29 @@ export class Link<M> {
     this.on.failed(why);
   }
   private use(c: DataConnection) {
-    const old = this.to;
-    this.to = c;
-    if (old) { old.removeAllListeners(); old.close(); }
-    c.on('open', () => { clearTimeout(this.slow); this.heard = performance.now(); this.on.joined(); });
+    const who = ++this.count, end = { c, heard: performance.now(), sent: 0 };
+    this.ends.set(who, end);
+    c.on('open', () => { clearTimeout(this.slow); end.heard = performance.now(); this.on.joined(who); });
     c.on('data', (d) => {
-      if (this.to !== c) return;
-      this.heard = performance.now();
-      if (d === 'full') { this.close(); this.on.failed('Two people are already playing that game.'); return; }
-      if (typeof d === 'string' && d) this.on.message(JSON.parse(d) as M);
+      if (this.ends.get(who) !== end) return;
+      end.heard = performance.now();
+      if (d === 'full') { this.close(); this.on.failed('That game is full.'); return; }
+      if (typeof d === 'string' && d) this.on.message(JSON.parse(d) as M, who);
     });
-    c.on('close', () => this.drop(c));
+    c.on('close', () => this.drop(who));
   }
-  private drop(c: DataConnection) {
-    if (this.to !== c || this.closed) return;
-    this.to = undefined;
-    c.removeAllListeners();
-    c.close();
-    this.on.lost();
+  /** Ends the connection with one of the others. */
+  drop(who: number) {
+    const e = this.ends.get(who);
+    if (!e || this.closed) return;
+    this.ends.delete(who);
+    e.c.removeAllListeners();
+    e.c.close();
+    this.on.lost(who);
   }
-  private raw(s: string) { if (this.to?.open) { this.sent = performance.now(); void this.to.send(s); } }
-  send(m: M) { this.raw(JSON.stringify(m)); }
+  private raw(s: string, who: number) { const e = this.ends.get(who); if (e?.c.open) { e.sent = performance.now(); void e.c.send(s); } }
+  /** To one of the others, or to all of them, except one if need be. */
+  send(m: M, to?: number, but?: number) { const s = JSON.stringify(m); for (const who of [...this.ends.keys()]) if ((to === undefined || who === to) && who !== but) this.raw(s, who); }
   close() {
     if (this.closed) return;
     this.closed = true;
