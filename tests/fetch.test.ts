@@ -69,4 +69,33 @@ describe('fetching', () => {
     for (let i = 0; i < 60 * TICKS_PER_SECOND; i++) step(w);
     expect(Math.hypot(d.x - centre(near).x, d.y - centre(near).y)).toBeLessThan(1);
   });
+  it('only as many builders set out as it takes to carry what a site needs', () => {
+    const w = setup(), c = getCore(w), one = w.drones[0];
+    c.ore.blue = 100;
+    w.drones = Array.from({ length: 12 }, (_, k) => ({ ...one, id: 5000 + k }));
+    const depot = add(w, 'depot', c.x + 14, c.y + 4, { plate: 100 });
+    c.ore.plate = 0;
+    command(w, { type: 'place', building: 'assembler', x: c.x + 6, y: c.y, drones: w.drones.map((d) => d.id) });
+    const site = w.buildings.at(-1)!;
+    site.delivered.blue = 50;
+    step(w);
+    // 10 plates, 4 at a time.
+    expect(w.drones.filter((d) => d.src?.id === depot.id && d.job).length).toBe(3);
+    expect(w.drones.filter((d) => !d.job).length).toBe(9);
+    for (let i = 0; i < 30 * TICKS_PER_SECOND; i++) step(w);
+    expect(site.done).toBe(true);
+    expect(depot.ore.plate).toBe(90);
+  });
+  it('shares the drones out over everything a site needs', () => {
+    const w = setup(), c = getCore(w), one = w.drones[0];
+    c.ore.blue = 100;
+    w.drones = Array.from({ length: 20 }, (_, k) => ({ ...one, id: 5000 + k }));
+    command(w, { type: 'place', building: 'assembler', x: c.x + 6, y: c.y, drones: w.drones.map((d) => d.id) });
+    const site = w.buildings.at(-1)!;
+    step(w);
+    for (let i = 0; i < 20 * TICKS_PER_SECOND; i++) step(w);
+    expect(site.done).toBe(true);
+    // 13 loads of cyrium and 3 of plates in a single round, and nothing too much.
+    expect([c.ore.blue, c.ore.plate, w.drones.reduce((n, d) => n + d.cargo, 0)]).toEqual([50, 40, 0]);
+  });
 });

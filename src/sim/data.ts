@@ -350,7 +350,7 @@ export const ENEMIES: Record<EnemyType, EnemyDef> = {
   ironback: { name: 'Ironback', text: 'Bullets bounce off, from turrets and heavy turrets alike. Fire, poison, lightning, shells and lasers all go right through.', hp: 400, speed: 1.5, damage: 12, size: 1.7, worth: 4, hide: { bullets: 0.02, others: 3 } },
   warden: { name: 'Hive warden', text: 'Carries the swarm heart. Kill it to win the heart.', hp: 700, speed: 1, damage: 20, size: 2.4, worth: 6 },
   hatchling: { name: 'Hatchling', text: '', hp: 12, speed: 2.4, damage: 2, size: 0.6, worth: 0.5 },
-  nest: { name: 'Nest', text: 'Waves come from here. Destroy it and every wave gets smaller.', hp: 6000, speed: 0, damage: 0, size: 4, worth: 20, stubborn: true },
+  nest: { name: 'Nest', text: 'Waves come from here. Verdanite inside its pink circle can’t be mined while it stands, and building there wakes its guards. Destroy it and every wave gets smaller.', hp: 6000, speed: 0, damage: 0, size: 4, worth: 20, stubborn: true },
 };
 /** The ones that can be sent in waves, in the order they first appear. */
 export const ENEMY_TYPES = (Object.keys(ENEMIES) as EnemyType[]).filter((t) => ENEMIES[t].from);

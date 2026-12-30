@@ -261,11 +261,12 @@ export function underRig(w: World, x: number, y: number): { res: Res; left: numb
   return best ? { res: best, left: sum[best]! } : null;
 }
 
-/** How much of one ore a site still needs, not counting what other drones are already carrying to it. */
+/** How much of one item a site still needs, not counting what other drones are carrying to it or are on their way to fetch. */
 function unclaimed(w: World, site: Building, me: Drone | null, r: Res): number {
   let need = (billOf(site)[r] ?? 0) - broughtTo(site)[r];
   for (const d of w.drones) {
-    if (d !== me && d.cargoType === r && d.job?.kind === 'build' && d.job.site === site.id) need -= d.cargo;
+    if (d === me || d.job?.kind !== 'build' || d.job.site !== site.id) continue;
+    if (d.cargo) { if (d.cargoType === r) need -= d.cargo; } else if (d.src && !d.src.got && d.src.to === site.id && d.src.res === r) need -= carry(w);
   }
   return need;
 }
@@ -774,6 +775,8 @@ function waitForMore(w: World, d: Drone, to: number, of: readonly Res[]): boolea
 function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
   const site = getBuilding(w, siteId);
   const want = site && isOpen(site) ? needs(w, site, d) : [];
+  // Others bring enough of what it was after.
+  if (d.src && !d.src.got && !d.cargo && !want.includes(d.src.res)) delete d.src;
   const stocked = (r: Res) => w.buildings.some((b) => canTake(b, r));
   // It goes on to other sites in its own network, around the one it was sent to, and to masts.
   const mayGo = (b: Building) => !w.zones || b.type === 'net' || inNet(w, d, b) || (!!site && site.type !== 'net' && together(w, site, b));

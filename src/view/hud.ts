@@ -2,7 +2,7 @@ import { beltAt, beltCost, deckAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
 import { UPGRADES, bayCap, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
+import { NEST, TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
@@ -920,6 +920,8 @@ export class Hud {
     }
     for (const t of w.vents ?? []) dot((t % n) + 0.5, Math.floor(t / n) + 0.5, 0.7, '#ff8a2a');
     for (const d of w.drones) dot(d.x, d.y, 0.6, '#ffc93c');
+    // What a nest guards.
+    for (const e of w.enemies) if (e.type === 'nest') { g.beginPath(); g.arc(e.x, e.y, NEST.wakes, 0, 7); g.fillStyle = '#ff7ad933'; g.fill(); g.strokeStyle = '#ff7ad9aa'; g.lineWidth = up * 0.6; g.stroke(); }
     for (const e of w.enemies) if (e.type === 'nest') { dot(e.x, e.y, 2, '#2a0f28'); dot(e.x, e.y, 1.5, '#ff7ad9'); } else if (!e.under) dot(e.x, e.y, 0.7 * Math.max(0.8, ENEMIES[e.type ?? 'crawler'].size), '#c2f04a');
     for (const i of w.mission?.items ?? []) dot(i.x, i.y, 1.1, '#4fdcff');
     const at = this.goalAt(w);

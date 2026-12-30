@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { DX, DY, beltAt, destination, deckAt, inlet, merges, opposite, openings, rises, waysOut } from '../sim/belts';
 import { bonus, current, maxShots, paceOf, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
-import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res, footprint } from '../sim/data';
+import { NEST, PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res, footprint } from '../sim/data';
 import { placeOf, workersOf, billFor, canCharge, billOf, broughtTo, craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
 import { MAZE, cellAt, fillsPad, middleOf, stretches, wallAt } from '../sim/maze';
@@ -18,7 +18,7 @@ import { homeOf, reachOf, zones } from '../sim/zones';
 import { bugGeometry } from './bugs';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, SPAN, beltPieces, deckHeight, rampHeight, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
-import { type Enemy, centre, rng, type Belt, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
+import { type Enemy, guarded, centre, rng, type Belt, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
 // Sim (x, y) is ground (x, z) here; one tile is one unit.
@@ -136,6 +136,7 @@ const PIT = 5;
 
 export interface Ghost { /** In hand, but not to be drawn. */ unseen?: boolean; spot?: SpotKind; type: BuildingType; x: number; y: number; turned?: boolean; ok: boolean; holds: Res }
 
+const DULL = new THREE.Color(0.36, 0.2, 0.36), CLEAR = new THREE.Color(1, 1, 1);
 export class Renderer {
   readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 420);
   target = new THREE.Vector2();
@@ -340,6 +341,8 @@ export class Renderer {
   }
   load(w: World) {
     this.unload();
+    this.auras.clear();
+    this.dulled = -1;
     this.drones.clear();
     this.buildings.clear();
     this.ghosts.clear();
@@ -1051,6 +1054,7 @@ export class Renderer {
   draw(w: World, alpha: number, time: number, selected: Set<number>, selectedBuilding: number | null, ghost: Ghost | null, plan: { tile: number; dir: Dir }[] | null, planOk: boolean, selectedBelt: number | null,
     wall: { points: number[]; ok: boolean } | null, area: Area | null, rail: { tiles: number[]; ok: boolean } | null, zone?: number | null) {
     this.drawNets(w, zone);
+    this.drawAuras(w);
     const inHand = !!ghost;
     if (ghost?.unseen) ghost = null;
     this.frame = Math.min(0.1, Math.max(0, time - this.now));
@@ -1154,6 +1158,44 @@ export class Renderer {
   /** The edges of the drone networks, shown while they matter. The one that `zone` names stands out. */
   private nets = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide }));
   private netKey = '';
+  /** The ground that each nest guards: a pulsing circle, inside which no verdanite can be mined. */
+  private auras = new Map<number, THREE.Mesh>();
+  private auraLook = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    uniforms: { time: { value: 0 } },
+    vertexShader: 'attribute float far; varying float r; void main() { r = far; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    // `r` is the distance in tiles. Waves run outward and fade in from the nest, and the rim is always there.
+    fragmentShader: `uniform float time; varying float r;
+      void main() {
+        float w = fract(r / 4.7 - time * 0.22), wave = smoothstep(0.55, 1.0, w) * smoothstep(1.0, 0.94, w) * smoothstep(1.5, 5.0, r);
+        float rim = smoothstep(${(NEST.wakes - 0.28).toFixed(2)}, ${(NEST.wakes - 0.16).toFixed(2)}, r), glow = smoothstep(${(NEST.wakes - 4).toFixed(1)}, ${NEST.wakes.toFixed(1)}, r);
+        gl_FragColor = vec4(mix(vec3(0.95, 0.16, 0.62), vec3(1.0, 0.52, 0.86), rim), max(rim * 0.9, 0.13 + glow * 0.16 + wave * 0.24));
+        #include <colorspace_fragment>
+      }`,
+  });
+  private drawAuras(w: World) {
+    this.auraLook.uniforms.time.value = this.still.matches ? 0 : this.now % 10000;
+    const nests = w.nests ? w.enemies.filter((e) => e.type === 'nest' && e.hp > 0) : [];
+    for (const [id, m] of this.auras) if (!nests.some((e) => e.id === id)) { m.geometry.dispose(); m.removeFromParent(); this.auras.delete(id); }
+    for (const e of nests) {
+      if (this.auras.has(e.id)) continue;
+      // Follows the ground, which is not flat everywhere.
+      const rings = NEST.wakes * 2, turns = 72, p: number[] = [], far: number[] = [], index: number[] = [];
+      for (let i = 0; i <= rings; i++) for (let k = 0; k <= turns; k++) {
+        const r = (i / rings) * NEST.wakes, a = (k / turns) * Math.PI * 2, x = e.x + Math.cos(a) * r, y = e.y + Math.sin(a) * r;
+        p.push(x, this.ground(x, y) + 0.05, y);
+        far.push(r);
+        if (i && k) { const n = turns + 1, d = i * n + k; index.push(d, d - 1, d - n, d - 1, d - n - 1, d - n); }
+      }
+      const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)).setAttribute('far', new THREE.Float32BufferAttribute(far, 1));
+      geo.setIndex(index);
+      const m = new THREE.Mesh(geo, this.auraLook);
+      m.renderOrder = 1;
+      this.auras.set(e.id, m);
+      this.map.add(m);
+    }
+  }
+
   private drawNets(w: World, zone: number | null | undefined) {
     const all = zone === undefined ? [] : zones(w), key = all.map((z) => [z.id, z.x, z.y, z.reach]).join() + `:${zone}`;
     this.nets.visible = all.length > 0;
@@ -1536,9 +1578,21 @@ export class Renderer {
     }
   }
 
+  private dulled = 0;
   private drawOre(w: World) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), s = new THREE.Vector3(), under = new Set<number>();
     for (const b of w.buildings) if (b.type === 'rig') for (let i = 0; i < 9; i++) under.add((b.y + Math.floor(i / 3)) * w.size + b.x + (i % 3));
+    // Guarded crystals look dull until their nest is gone.
+    const nests = w.nests ? w.enemies.reduce((n, e) => n + +(e.type === 'nest' && e.hp > 0), 0) : 0;
+    if (nests !== this.dulled) {
+      this.dulled = nests;
+      for (const { mesh, slots, res } of this.oreMeshes) {
+        if (res !== 'green' || !slots.length) continue;
+        slots.forEach((o, k) => mesh.setColorAt(k, guarded(w, o.tile) ? DULL : CLEAR));
+        mesh.instanceColor!.needsUpdate = true;
+        (mesh.material as THREE.Material).needsUpdate = true;
+      }
+    }
     for (const { mesh, slots, seen } of this.oreMeshes) {
       let changed = false;
       slots.forEach((o, k) => {

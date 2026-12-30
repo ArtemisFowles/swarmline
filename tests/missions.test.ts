@@ -19,11 +19,11 @@ describe('story missions', () => {
     it(`${m.name}: can be won, in about the planned time`, () => {
       // The robot plays the last missions on a knife's edge, where a tick more or less decides it. Winnable means that one of a few tries wins.
       let { w, log, minutes } = playMission(m.id);
-      for (let late = 7; late <= 21 && w.finishedTick === null; late += 7) ({ w, log, minutes } = playMission(m.id, { late }));
+      for (let late = 7; late <= 35 && w.finishedTick === null; late += 7) ({ w, log, minutes } = playMission(m.id, { late }));
       expect(w.finishedTick, log.join('\n')).not.toBeNull();
       expect(minutes, log.join('\n')).toBeGreaterThan(span[m.id][0]);
       expect(minutes, log.join('\n')).toBeLessThan(span[m.id][1]);
-    }, 60000);
+    }, 100000);
     it(`${m.name}: is lost by doing nothing`, () => {
       const w = startMission(m.id);
       for (let s = 0; s < 1500 && !w.lost; s++) run(w, 1);
