@@ -135,11 +135,11 @@ export class Menu {
   constructor(private progress: Progress, private sound: Sound, private act: Actions) {
     try { const h = localStorage.getItem(HARD_KEY) as Hard; if (HARDS.includes(h)) this.hard = h; } catch { /* storage unavailable */ }
     const menu = $<HTMLDialogElement>('menu'), brief = $<HTMLDialogElement>('brief');
-    for (const k of ['effects', 'voices'] as const) {
+    for (const k of ['effects', 'voices', 'music'] as const) {
       const e = $<HTMLInputElement>(`vol-${k}`);
       e.oninput = () => { sound.set({ [k]: +e.value / 100, muted: false }); this.levels(); };
       // Something to judge the level by.
-      e.onchange = () => { if (k === 'effects') sound.play('heavy'); else sound.say(MISSIONS[0].brief[0], true, () => {}); };
+      e.onchange = () => { if (k === 'effects') sound.play('heavy'); else if (k === 'voices') sound.say(MISSIONS[0].brief[0], true, () => {}); };
     }
     $('vol-off').onclick = () => { sound.set({ muted: !sound.muted }); if (sound.muted) sound.quiet(); this.levels(); };
     for (const id of ['brief', 'end', 'menu']) $(id).addEventListener('close', () => { if (!brief.open && !$<HTMLDialogElement>('end').open) this.stopReading(); });
@@ -154,7 +154,7 @@ export class Menu {
   }
 
   private levels() {
-    for (const k of ['effects', 'voices'] as const) $<HTMLInputElement>(`vol-${k}`).value = `${Math.round(this.sound[k] * 100)}`;
+    for (const k of ['effects', 'voices', 'music'] as const) $<HTMLInputElement>(`vol-${k}`).value = `${Math.round(this.sound[k] * 100)}`;
     $('vol-off').setAttribute('aria-pressed', `${!this.sound.muted}`);
     $('vol-off').textContent = this.sound.muted ? 'Sound off' : 'Sound on';
   }

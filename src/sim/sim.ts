@@ -12,7 +12,7 @@ import { fillsPad } from './maze';
 import { PAD, canBuildTower, covers, siegeCommand, stepSiege } from './siege';
 import { missionOf, reserved, type Line } from './missions';
 import { landed, partDone, stepMission } from './story';
-import { guarded, centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Item, type World } from './world';
+import { guarded, centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Job, type Item, type World } from './world';
 
 // Rules only. Nothing in this folder may import from the view or touch the DOM.
 // The player changes the world through command(); time changes it through step().
@@ -186,6 +186,11 @@ export function craftProgress(w: World, b: Building): number | undefined {
   if (b.type !== 'core' || !b.queue) return undefined;
   return b.timer ? 1 - b.timer / (DRONE.buildSeconds * TICKS_PER_SECOND) : 0;
 }
+/** The building a job is about, if any. */
+export const placeOf = (j: Job | null | undefined): number | undefined =>
+  !j ? undefined : j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.kind === 'repair' ? j.building : j.kind === 'ferry' ? j.from : undefined;
+/** The drones that work for a building: sent to it, doing something for it now, or coming back to it after a quick job elsewhere. All drones of a mast's network count as its own. */
+export const workersOf = (w: World, b: Building): Drone[] => w.drones.filter((d) => (b.type === 'net' && b.done ? homeOf(w, d) === b.id : placeOf(d.job) === b.id || placeOf(d.prev) === b.id));
 export const crewOf = (w: World, site: number) =>
   w.drones.filter((d) => d.job?.kind === 'build' && d.job.site === site).length;
 

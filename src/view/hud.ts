@@ -7,7 +7,7 @@ import { locked, middleOf, whyNot } from '../sim/maze';
 import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
-import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
+import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig, workersOf } from '../sim/sim';
 import { centre, guarded, type Building, type Drone, type DroneStatus, type World } from '../sim/world';
 import { homeOf, inReach, zones } from '../sim/zones';
 import { pointOn, cargoText, endOf, freight, trainStats, linesAt, linesOf } from '../sim/trains';
@@ -782,11 +782,12 @@ export class Hud {
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);
-      text('p-text', b.raise ? `On its way to Mark ${(b.mark ?? 1) + 1}, and still working. Brought: ${RESOURCES.filter((r) => billOf(b)[r]).map((r) => `${broughtTo(b)[r]} of ${billOf(b)[r]} ${NOUN[r]}`).join(', ')}. ${crewOf(w, b.id) ? `Drones on it: ${crewOf(w, b.id)}` : 'Drones come once the parts have been made.'}` : b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
+      const hands = b.done && b.type !== 'net' && !w.siege ? workersOf(w, b).length : 0, crew = hands ? ` ${hands} ${hands === 1 ? 'drone works' : 'drones work'} for it, ringed in yellow.` : '';
+      text('p-text', (b.raise ? `On its way to Mark ${(b.mark ?? 1) + 1}, and still working. Brought: ${RESOURCES.filter((r) => billOf(b)[r]).map((r) => `${broughtTo(b)[r]} of ${billOf(b)[r]} ${NOUN[r]}`).join(', ')}. ${crewOf(w, b.id) ? `Drones on it: ${crewOf(w, b.id)}` : 'Drones come once the parts have been made.'}` : b.done && b.paused ? `Switched off. It uses nothing, and drones and belts bring it nothing.${b.timer ? ' It is finishing what it had started.' : ''}` : b.done
         ? b.type === 'depot' ? depotText(w, b) : b.type === 'core' ? `Holds ${RESOURCES.filter((r) => d.storage[r] && (b.ore[r] || r === 'blue' || r === 'red')).map((r) => `${b.ore[r]} of ${d.storage[r]} ${NOUN[r]}`).join(', ')}.` : b.type === 'gate' ? gateText(w, b) : b.type === 'workshop' ? shopText(b) : b.type === 'stop' ? stopText(w, b) : b.type === 'net' ? netText(w, b) : d.device ? `${b.off ? 'Broken down. Drones have to repair it. ' : b.timer ? 'Running. ' : ''}${d.blurb}` : (d.turret && inGoo(w, b) ? 'Covered in goo, so it fires at half speed. ' : '') + rateText(w, b) + (d.makes ? `Holds ${RESOURCES.filter((r) => b.ore[r]).map((r) => some(b.ore[r], r)).join(', ') || 'nothing yet'}.`
           : d.turret ? `${b.ammo} of ${maxShots(w, b)} shots loaded${d.turret.kind === 'gun' ? `: ${b.good} ammo (yellow), ${b.ammo - b.good} raw cyrium (blue)` : ''}. ${b.type === 'cannon' ? nestText(w, b) : ''}${d.turret.kind === 'gun' ? '' : d.blurb}`
           : d.lab ? (current(w) ? `Working on ${current(w)!.name}: ${handedIn(w, current(w)!)}.` : w.queue.length ? `${upgrade(w.queue[0])!.name} waits until a nest is destroyed. Pick something else in Research, or go and break one.` : 'Nothing to work on. Open Research and pick something.') : b.type === 'rig' ? rigText(w, b) : d.blurb)
-        : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
+        : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`) + crew);
     } else if (belt) {
       const d = destination(w, belt);
       text('p-title', belt.up ? 'Belt bridge' : belt.split ? 'Splitter' : merges(w, belt) ? 'Merger' : 'Belt');

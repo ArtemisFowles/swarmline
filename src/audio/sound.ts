@@ -4,6 +4,7 @@ import type { GameEvent } from '../sim/sim';
 import { centre, type World } from '../sim/world';
 import type { Renderer } from '../view/renderer';
 import { RATE, SOUNDS, type SoundName } from './synth';
+import { Music, type Mood } from './music';
 import { callsOf, recordingOf, type Call } from './voice';
 
 // Plays everything you hear. The rules know nothing about it: it listens to the same events as the graphics,
@@ -40,10 +41,12 @@ export class Sound {
   /** Kept between visits. 0 to 1. */
   effects = 0.7;
   voices = 1;
+  music = 0.6;
   muted = false;
 
   private ctx?: AudioContext;
-  private out?: { effects: GainNode; voices: GainNode };
+  private out?: { effects: GainNode; voices: GainNode; music: GainNode };
+  private band?: Music;
   private buffers = new Map<SoundName, AudioBuffer[]>();
   private loops = new Map<SoundName, { gain: GainNode; pan: StereoPannerNode; source: AudioBufferSourceNode }>();
   private last = new Map<SoundName, number>();
@@ -56,7 +59,7 @@ export class Sound {
   constructor(private r: Renderer, private world: () => World) {
     try {
       const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-      for (const k of ['effects', 'voices'] as const) if (Number.isFinite(s[k])) this[k] = Math.min(1, Math.max(0, s[k]));
+      for (const k of ['effects', 'voices', 'music'] as const) if (Number.isFinite(s[k])) this[k] = Math.min(1, Math.max(0, s[k]));
       this.muted = s.muted === true;
     } catch { /* storage unavailable */ }
     // Browsers only allow sound after the first press.
@@ -66,32 +69,35 @@ export class Sound {
   }
 
   /** Applies and keeps the settings. */
-  set(change: Partial<Pick<Sound, 'effects' | 'voices' | 'muted'>>) {
+  set(change: Partial<Pick<Sound, 'effects' | 'voices' | 'music' | 'muted'>>) {
     Object.assign(this, change);
     this.level();
-    try { localStorage.setItem(KEY, JSON.stringify({ effects: this.effects, voices: this.voices, muted: this.muted })); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ effects: this.effects, voices: this.voices, music: this.music, muted: this.muted })); } catch { /* storage unavailable */ }
   }
   private level() {
     if (!this.ctx || !this.out) return;
     // Everything else steps back while somebody talks.
     const duck = this.speaking ? 0.45 : 1, t = this.ctx.currentTime;
     this.out.effects.gain.setTargetAtTime(this.muted ? 0 : this.effects ** 2 * 3 * duck, t, 0.08);
+    this.out.music.gain.setTargetAtTime(this.muted ? 0 : this.music ** 2 * 1.6 * duck, t, 0.25);
     this.out.voices.gain.setTargetAtTime(this.muted ? 0 : this.voices ** 2, t, 0.03);
   }
 
   private wake() {
     if (this.ctx) { if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume(); return; }
     if (typeof AudioContext === 'undefined') return;
-    const ctx = this.ctx = new AudioContext(), guard = ctx.createDynamicsCompressor(), effects = ctx.createGain(), voices = ctx.createGain();
+    const ctx = this.ctx = new AudioContext(), guard = ctx.createDynamicsCompressor(), effects = ctx.createGain(), voices = ctx.createGain(), music = ctx.createGain();
     // Holds the level down in a big fight.
     guard.threshold.value = -14;
     guard.ratio.value = 6;
     guard.attack.value = 0.004;
     guard.release.value = 0.18;
-    effects.gain.value = voices.gain.value = 0;
+    effects.gain.value = voices.gain.value = music.gain.value = 0;
     effects.connect(guard).connect(ctx.destination);
     voices.connect(ctx.destination);
-    this.out = { effects, voices };
+    music.connect(ctx.destination);
+    this.out = { effects, voices, music };
+    this.band = new Music(ctx, music, (f) => ctx.decodeAudioData(bytes(f)));
     this.level();
     // Made one at a time, so that the game does not stall. The most needed ones come first.
     const names = (Object.keys(SOUNDS) as SoundName[]).sort((a, b) => +(b === 'click') - +(a === 'click'));
@@ -153,7 +159,9 @@ export class Sound {
       if (e.type === 'shot') {
         const b = w.buildings.find((o) => o.id === e.turret);
         if (b) this.play(b.type === 'heavy' ? 'heavy' : KIND[BUILDINGS[b.type].turret!.kind], centre(b));
-      } else if (e.type === 'blast') this.play(e.kind === 'warhead' ? 'boom' : e.kind === 'shell' ? 'shell' : 'splat', e);
+      // The great cannon is felt across the whole map.
+      } else if (e.type === 'blast' && e.kind === 'warhead') { const far = this.near(e.x, e.y).loud < 0.3; this.play('boom', far ? undefined : e, far ? 0.3 : 1); }
+      else if (e.type === 'blast') this.play(e.kind === 'shell' ? 'shell' : 'splat', e);
       // Deaths are heard when the last bullet lands: the renderer says when.
       else if (e.type === 'spit') this.play('spit', { x: e.fromX, y: e.fromY });
       else if (e.type === 'belt-cut') { this.play('snap', e); this.call('belt'); }
@@ -175,12 +183,26 @@ export class Sound {
     }
   }
 
+  /** Sets the music. While playing, it listens for trouble near the base. */
+  mood(m: Mood | null) { this.band?.want(this.muted || !this.music ? null : m); }
+  get tune() { return this.band?.playing ?? null; }
+  private looked = 0;
+  private trouble = false;
+  private listen(w: World) {
+    // Looked up twice a second: that is quick enough for music.
+    if (performance.now() - this.looked > 500) {
+      this.looked = performance.now();
+      this.trouble = !w.lost && w.enemies.some((e) => w.buildings.some((b) => Math.hypot(e.x - b.x, e.y - b.y) < 13));
+    }
+    this.mood(this.trouble ? 'fight' : 'calm');
+  }
+
   /** Forgets the old world, so that loading another one makes no noise. */
   private studied = 0;
   reset() { this.stopCall(); this.next = undefined; this.said.clear(); this.studied = this.world().research.length; this.health.clear(); this.halted.clear(); this.warned = this.world().wave + (this.world().nextWave - this.world().tick < 200 ? 1 : 0); }
 
-  /** Once per picture. `running`: whether time is passing in the game. */
-  update(running: boolean) {
+  /** Once per picture. `running`: whether time is passing in the game. `behind`: the main menu hides it. */
+  update(running: boolean, behind = false) {
     const w = this.world(), ctx = this.ctx;
     const covered = !!document.querySelector('dialog[open]');
     if (running) {
@@ -202,6 +224,7 @@ export class Sound {
       this.studied = w.research.length;
     }
     if (!ctx) return;
+    if (!behind) this.listen(w);
     if (covered) this.stopCall();
     else if (this.next && !this.calling && ctx.currentTime > this.hush) { const c = this.next; this.next = undefined; if (ctx.currentTime - c.at < 4) this.speak(c.name); }
     const sum = new Map<SoundName, { loud: number; pan: number }>(), add = (n: SoundName, x: number, y: number, k: number) => {

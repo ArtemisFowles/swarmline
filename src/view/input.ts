@@ -25,6 +25,14 @@ export class Input {
   /** The drawing tool in hand, the tile under the pointer, and the belt path being drawn. */
   tool: 'belt' | 'shield' | 'rail' | 'remove' | 'zone' | null = null;
   hover: number | null = null;
+  /** Where a mouse without a tool in hand points, in pixels. */
+  over: { x: number; y: number } | null = null;
+  /** The building there. */
+  pointed(): number | null {
+    if (!this.over || this.tool || this.ghost) return null;
+    const t = this.tileAt(this.over.x, this.over.y), n = this.world().size;
+    return t < 0 ? null : buildingAt(this.world(), t % n, Math.floor(t / n))?.id ?? null;
+  }
   trace: Trace | null = null;
   /** Belts drawn across others go over them on a bridge. Otherwise they make a splitter. */
   bridge = true;
@@ -61,7 +69,7 @@ export class Input {
     c.addEventListener('pointerdown', (e) => this.down(e));
     c.addEventListener('pointermove', (e) => this.move(e));
     c.addEventListener('pointerup', (e) => this.up(e));
-    c.addEventListener('pointerleave', () => { this.hover = this.pointer = null; });
+    c.addEventListener('pointerleave', () => { this.hover = this.pointer = this.over = null; });
     c.addEventListener('pointercancel', (e) => this.cancel(e));
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -369,6 +377,7 @@ export class Input {
     const p = this.pointers.get(e.pointerId);
     this.pointer = { x: e.clientX, y: e.clientY };
     this.hover = this.tool ? this.tileAt(e.clientX, e.clientY) : null;
+    this.over = this.tool || this.ghost || e.pointerType === 'touch' ? null : { x: e.clientX, y: e.clientY };
     if (!p) { if (e.pointerType !== 'touch') this.moveGhost(e.clientX, e.clientY); return; }
     const x0 = p.x, y0 = p.y;
     if (this.pointers.size === 2) {

@@ -4,7 +4,7 @@ import { DX, DY, beltAt, destination, deckAt, inlet, merges, opposite, openings,
 import { bonus, current, maxShots, paceOf, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res, footprint } from '../sim/data';
-import { billFor, canCharge, billOf, broughtTo, craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
+import { placeOf, workersOf, billFor, canCharge, billOf, broughtTo, craftProgress, crewOf, getBuilding, haulers, inArea, isStore, leftovers, passesUnder, type GameEvent } from '../sim/sim';
 import { LANE, PAD, canRank, groundOf, siegeMap } from '../sim/siege';
 import { MAZE, cellAt, fillsPad, middleOf, stretches, wallAt } from '../sim/maze';
 import { machine, noisy } from '../sim/story';
@@ -622,6 +622,20 @@ export class Renderer {
     }
   }
 
+  private jolt = { force: 0, born: 0, half: 0.1 };
+  /** The ground shakes: `force` is the share of the view it moves by, for something right in the middle of it. */
+  shake(x: number, y: number, force: number, half: number) {
+    if (this.still.matches) return;
+    if (this.lead) { this.lead.shake(this.lead.target.x + x - this.target.x, this.lead.target.y + y - this.target.y, force, half); return; }
+    const v = this.toView(x - this.target.x, y - this.target.y), d = Math.hypot(v.x, v.y) / (this.distance * 0.6), f = force / (1 + d * d);
+    // A small blast never cuts a big one short.
+    if (f > 0.0004 && f > this.jolt.force * 0.5 ** ((performance.now() / 1000 - this.jolt.born) / this.jolt.half)) this.jolt = { force: f, born: performance.now() / 1000, half };
+  }
+  private shiver() {
+    const t = performance.now() / 1000 - this.jolt.born, f = this.jolt.force * 0.5 ** (t / this.jolt.half);
+    return f < 0.0002 || t < 0 ? null : { x: Math.sin(t * 71) * f, y: Math.sin(t * 57 + 1.3) * f };
+  }
+
   placeCamera(size: number) {
     if (this.lead) {
       const l = this.lead;
@@ -639,6 +653,8 @@ export class Renderer {
     const back = Math.sin(this.tilt) * this.distance;
     this.camera.position.set(this.target.x + Math.sin(this.yaw) * back, Math.cos(this.tilt) * this.distance, this.target.y + Math.cos(this.yaw) * back);
     this.camera.lookAt(this.target.x, 0, this.target.y);
+    const s = (this.lead ?? this).shiver();
+    if (s) { this.camera.translateX(s.x * this.distance); this.camera.translateY(s.y * this.distance); }
     this.camera.updateMatrixWorld();
     inkWidth.value = Math.min(0.042, this.distance * 0.0011);
   }
@@ -841,6 +857,7 @@ export class Renderer {
         }
       }
       if (e.type === 'blast') {
+        if (e.kind === 'warhead') this.shake(e.x, e.y, 0.02, 0.28); else if (e.kind === 'shell') this.shake(e.x, e.y, 0.0045, 0.1);
         if (e.kind === 'warhead') {
           const low = this.ground(e.x, e.y);
           for (const [k, c] of [[0.6, HUE.hot], [1, HUE.fire], [1.5, HUE.ember]] as const) this.rings.push({ x: e.x, y: e.y, reach: e.reach * k, color: c, born: this.now });
@@ -1062,6 +1079,7 @@ export class Renderer {
     }
     const lines: number[] = [];
     for (const d of w.drones) this.drawDrone(w, d, alpha, time, selected.has(d.id), lines);
+    this.drawWorkers(w, selectedBuilding);
     const weld: number[] = [];
     for (const d of w.drones) {
       const v = this.drones.get(d.id);
@@ -1651,6 +1669,24 @@ export class Renderer {
     }
   }
 
+  /** The building under the pointer. */
+  over: number | null = null;
+  private tags: THREE.Mesh[] = [];
+  /** Rings the drones that work for the building pointed at, or else for the selected one. */
+  private drawWorkers(w: World, selected: number | null) {
+    const b = getBuilding(w, this.over ?? -1) ?? getBuilding(w, selected ?? -1), crew = b ? workersOf(w, b) : [];
+    crew.forEach((d, k) => {
+      const v = this.drones.get(d.id);
+      if (!v) return;
+      const t = this.tags[k] ??= new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.035, 6, 36).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffd23c', depthTest: false, transparent: true }));
+      if (!t.parent) { t.renderOrder = 6; this.scene.add(t); }
+      t.position.copy(v.g.position);
+      t.scale.setScalar(this.still.matches ? 1 : 1 + Math.sin(this.now * 5) * 0.06);
+      this.glow(v.x, v.h - 0.15, v.y, 1.5, '#ffb020', 0.3);
+    });
+    this.tags.forEach((t, k) => { t.visible = k < crew.length; });
+  }
+
   private drawDrone(w: World, d: Drone, alpha: number, time: number, selected: boolean, lines: number[]) {
     let v = this.drones.get(d.id);
     if (!v) {
@@ -1714,7 +1750,7 @@ export class Renderer {
     else {
       const load = j.kind === 'haul' ? w.mission?.items.find((i) => i.id === j.item) : undefined;
       if (load) to = load;
-      const b = j.kind === 'haul' ? undefined : getBuilding(w, j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.kind === 'repair' ? j.building : j.from);
+      const at = placeOf(j), b = at === undefined ? undefined : getBuilding(w, at);
       if (b) to = centre(b);
     }
     if (to) lines.push(x, v.h, y, to.x, 0.2, to.y);
@@ -1739,6 +1775,7 @@ export class Renderer {
       ...this.toScreen((b.tile % w.size) + 0.5, Math.floor(b.tile / w.size) + 0.9),
     }));
     return [...this.storyLabels(w), ...loose].concat(w.buildings.flatMap((b) => {
+      const hands = b.id === this.over ? workersOf(w, b).length : 0;
       const c = centre(b), def = BUILDINGS[b.type], health = b.hp / def.hp;
       let text = '', warn = false, meter: number | undefined, good: number | undefined;
       const craft = craftProgress(w, b);
@@ -1796,6 +1833,7 @@ export class Renderer {
       }
       if (craft !== undefined) meter = craft;
       if (!text && (health < 1 || craft !== undefined)) text = def.name;
+      if (hands && b.type !== 'net') text = [text, `${hands} ${hands === 1 ? 'drone' : 'drones'}`].filter(Boolean).join(' · ');
       if (!text) return [];
       const down = this.toGround(0, footprint(b).h * 0.68 + 0.35);
       return [{ id: b.id, text, warn, health, meter, good, making: craft !== undefined, tone: def.turret && TONE[def.turret.feeds[0]], ...this.toScreen(c.x + down.x, c.y + down.y, this.land ? this.rise(b) : 0) }];

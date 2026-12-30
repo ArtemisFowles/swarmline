@@ -39,7 +39,7 @@ npm run dev
 | `src/sim/missions.ts` | **The story missions**: maps, waves, goals and everything people say. `TOUGH` sets how hard each one is |
 | `src/sim/story.ts` | Runs a mission: special machines, heavy loads, who speaks when |
 | `src/audio/` | Sound effects made in code, playback, and the story's recorded lines |
-| `assets/sound/` | Put a file here to replace a sound effect. Its README says how |
+| `assets/sound/`, `assets/music/` | Sound effects mixed from public domain recordings (`tools/sounds.py`), and the music. Their READMEs name the authors and say how to replace a file |
 | `assets/voice/` | Computer-generated dialogue and announcer calls. Run `tools/voices.py` after changing what anyone says, or `src/audio/calls.json` |
 | `src/progress.ts` | Stars and best scores kept on the device |
 | `src/view/` | 3D drawing, mouse and touch input, on-screen panels |

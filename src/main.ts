@@ -304,7 +304,7 @@ function behindMenu(dt: number): boolean {
   const d = demo, alpha = d.run(still.matches ? 0 : dt, () => renderer.beforeStep(d.world), (ev) => renderer.effects(ev, d.world.tick / TICKS_PER_SECOND));
   renderer.film(d.view());
   $('fade').style.opacity = still.matches ? '0' : d.dark.toFixed(2);
-  renderer.watched = null;
+  renderer.watched = renderer.over = null;
   renderer.draw(d.world, alpha, d.world.tick / TICKS_PER_SECOND + alpha / TICKS_PER_SECOND, new Set(), null, null, null, true, null, null, null, null, null);
   drawPictures();
   return true;
@@ -564,10 +564,11 @@ function frame(now: number) {
   const waits = advance(now, coop.together || racing() ? 1 : 0.1);
   if (coop.race && coop.playing) others(dt);
   if (coop.together) { freshen(); coop.tell(doing()); }
-  if (behindMenu(dt)) { sound.update(false); requestAnimationFrame(frame); return; }
+  if (behindMenu(dt)) { sound.update(false, true); sound.mood('menu'); requestAnimationFrame(frame); return; }
   const plan = input.trace?.belts() ?? null;
   const cost = plan ? beltCost(world, plan) : 0;
   renderer.watched = input.enemy;
+  renderer.over = input.pointed();
   renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue') && !input.trace?.blocked, input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
   hud.update(world, speed, now / 1000);
   $('pause').hidden = racing();
