@@ -448,7 +448,7 @@ export const SPOT_KINDS = Object.keys(SPOTS) as SpotKind[];
 /** The basin is a trial: a set number of waves runs through the maze at speed, and none of them can be stopped. Whatever is killed
  * comes straight back to life where it stood and runs on, so what counts is how long the turrets get to shoot. */
 export const BASIN = {
-  cash: 220, waves: 20, heartAfter: 10, firstSeconds: 90, pause: 25, growth: 1.12,
+  cash: 220, waves: 20, firstSeconds: 90, pause: 25, growth: 1.12,
   /** How much tougher everything is than in the lanes, what a kill worth one crawler pays, and what comes in with every wave however few it kills. */
   tough: 1.2, pays: 0.45, wage: (wave: number) => 40 + 8 * wave,
   /** In tiles a second: everything is quick here, and the usually quick ones a little quicker. */

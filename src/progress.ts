@@ -20,7 +20,7 @@ export interface Progress {
   basins?: Record<number, number>;
 }
 
-/** Seeds go from 1 to this. The same seed always makes the same basin, with the same waves and the same offers for a swarm heart. */
+/** Seeds go from 1 to this. The same seed always makes the same basin with the same waves. */
 export const LAST_SEED = 1e6;
 /** Finds a seed in whatever was typed or pasted, which may be a whole message from a friend. */
 export function readSeed(typed: string): number | null {

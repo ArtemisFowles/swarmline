@@ -55,9 +55,8 @@ export function playSiege(id: SiegeId, plan: BuildingType[], { waves = SIEGE.wav
 }
 
 /** Plays the basin: rows of walls with a gap at alternating ends, and turrets in place of the walls that see the most of the way. `rows`: how far apart, 0 for no walls. */
-export function playMaze(seed: number, plan: BuildingType[], { waves = BASIN.waves, rows = 2, think = false, relic = undefined as RelicId | undefined, goods = true } = {}) {
+export function playMaze(seed: number, plan: BuildingType[], { waves = BASIN.waves, rows = 2, think = false, goods = true } = {}) {
   const w = createSiege('maze', seed), s = w.siege!, m = s.maze!, N = MAZE.side, log: string[] = [];
-  if (relic) s.offer = [relic];
   const put = (type: BuildingType, cell: number) => { const at = onPad(type, middleOf(cell)); if (!canBuildTower(w, type, at.x, at.y)) return false; command(w, { type: 'place', building: type, ...at, drones: [] }); return true; };
   const x = (c: number) => c % N, y = (c: number) => Math.floor(c / N), across = Math.abs(x(m.start) - x(m.end)) > Math.abs(y(m.start) - y(m.end));
   const along = across ? x : y, from = Math.min(along(m.start), along(m.end)), to = Math.max(along(m.start), along(m.end)), walls: number[] = [];
@@ -66,7 +65,6 @@ export function playMaze(seed: number, plan: BuildingType[], { waves = BASIN.wav
   while (!w.lost && w.cleared < waves && w.tick < 180 * 60 * TICKS_PER_SECOND) {
     if (w.tick % 20 === 0) {
       for (const o of w.buildings) if (canRank(o)) { const list = upgradesFor(o.type); command(w, { type: 'upgrade', id: o.id, pick: list[(o.ups?.length ?? 0) % list.length].id }); }
-      if (relic && s.hearts) command(w, { type: 'relic', relic });
       if (goods && next > 9) for (const g of ['damage', 'rate', 'range'] as GoodId[]) if (s.goods[g] < Math.floor((next - 6) / 4) && s.cash >= goodPrice(w, g)) command(w, { type: 'buy', good: g });
       // The thoughtful one tries every square on the way, and walls off whichever makes it longest.
       if (think && !locked(w)) for (let k = 0; k < 12 && s.cash >= (next < 2 ? 102 : 2); k++) {

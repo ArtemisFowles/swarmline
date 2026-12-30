@@ -150,7 +150,8 @@ export const isHigh = (w: World, tile: number) => { const m = siegeMap(w); retur
 
 /** How many waves there are to beat, and the one that brings the warden. */
 export const wavesOf = (w: World) => (w.siege?.maze ? BASIN.waves : SIEGE.waves);
-export const heartAfter = (w: World) => (w.siege?.maze ? BASIN.heartAfter : SIEGE.heartAfter);
+/** Nothing can be stopped in the basin, so there is no warden to kill there, and no swarm heart. */
+export const hasHeart = (w: World) => !!w.siege && !w.siege.maze;
 /** The score of a game in the basin, which has no lives to lose. */
 export const scoreOf = (w: World) => Math.round((w.siege?.dealt ?? 0) + w.kills * BASIN.kill);
 /** In tiles a second. */
@@ -199,9 +200,9 @@ export function follow(w: World, young: Enemy, parent: Enemy, k: number) {
 /** The first four, for games from before there were more to draw from. */
 const FIRST: RelicId[] = ['longshot', 'overdrive', 'siege', 'toxic'];
 export const offered = (w: World): RelicId[] => w.siege!.offer ?? FIRST;
-function offerOf(luck: number, without?: RelicId): RelicId[] {
+function offerOf(luck: number): RelicId[] {
   if (!luck) return FIRST;
-  const pool = (Object.keys(RELICS) as RelicId[]).filter((r) => r !== without), rand = rng(luck);
+  const pool = Object.keys(RELICS) as RelicId[], rand = rng(luck);
   return Array.from({ length: OFFER }, () => pool.splice(Math.floor(rand() * pool.length), 1)[0]);
 }
 /** `luck`: which of the big changes this game offers. */
@@ -230,7 +231,7 @@ export function createSiege(id: SiegeId, luck = 0): World {
 function createBasin(seed: number): World {
   const maze = createMaze(rng(seed)), c = middleOf(maze.end), w = bareWorld(seed, c.x - 1.5, c.y - 1.5);
   w.mode = 'maze';
-  w.siege = { cash: BASIN.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: PADS, offer: offerOf(seed, 'stand'), maze, dealt: 0 };
+  w.siege = { cash: BASIN.cash, lives: SIEGE.lives, goods: { damage: 0, rate: 0, range: 0, bounty: 0 }, hearts: 0, queue: [], pads: PADS, offer: [], maze, dealt: 0 };
   w.nextWave = BASIN.firstSeconds * TICKS_PER_SECOND;
   w.buildings[0].ore.blue = 0;
   for (const r of maze.rocks) { const m = middleOf(r); for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) w.rocks[Math.floor(m.y + y) * w.size + Math.floor(m.x + x)] = 1; }
@@ -255,7 +256,7 @@ export function siegeMix(w: World, wave: number): { type: EnemyType; count: numb
   });
   // The warden brings the heart. If it gets through, it comes again with the next wave until it is killed.
   const s = w.siege!, about = w.enemies.some((e) => e.type === 'warden') || s.queue.some((q) => q.type === 'warden');
-  if (wave >= heartAfter(w) && !s.given && !about) mix.push({ type: 'warden', count: 1 });
+  if (hasHeart(w) && wave >= SIEGE.heartAfter && !s.given && !about) mix.push({ type: 'warden', count: 1 });
   return [{ type: 'crawler', count: Math.max(3, Math.round(left)) }, ...mix];
 }
 /** The lanes a wave comes down. They take turns until all are in use. */
@@ -377,7 +378,7 @@ export const canRank = (b: Building) => !!TOWERS[b.type] && (b.kills ?? 0) >= (n
 /** The swarm heart, taken from the warden. */
 export function winHeart(w: World, ev: GameEvent[]) {
   const s = w.siege!;
-  if (s.given) return;
+  if (s.given || !hasHeart(w)) return;
   s.given = true;
   s.hearts = 1;
   ev.push({ type: 'heart' });
@@ -399,6 +400,14 @@ export const bounty = (w: World, type: EnemyType) => Math.max(w.siege!.maze ? 0 
 export function stepSiege(w: World, ev: GameEvent[]) {
   const s = w.siege!;
   if (s.pads !== PADS) clearPads(w, ev);
+  // Games in the basin from when it still had a warden and a heart go on without them.
+  if (s.maze && (s.offer?.length !== 0 || s.relic)) {
+    s.offer = [];
+    s.hearts = 0;
+    delete s.relic;
+    s.queue = s.queue.filter((q) => q.type !== 'warden');
+    w.enemies = w.enemies.filter((e) => e.type !== 'warden');
+  }
   // Games from before the warden may have had their heart already.
   if (s.hearts || s.relic) s.given = true;
   // The trial in the basin ends with its last wave.

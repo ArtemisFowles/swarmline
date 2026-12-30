@@ -3,7 +3,7 @@ import { BASIN, MEDALS, SPOTS, WALL, type Aim, type BuildingType } from '../src/
 import { locked, MAZE, cellAt, fromEdge, leftToGo, middleOf, portalAt, route, routeLength, stretches, wallAt, whyNot } from '../src/sim/maze';
 import { reach, shotDamage, shotTicks } from '../src/sim/research';
 import { won } from '../src/sim/objectives';
-import { scoreOf, canBuildTower, createSiege, onPad } from '../src/sim/siege';
+import { scoreOf, siegeMix, canBuildTower, createSiege, onPad } from '../src/sim/siege';
 import { makeEnemy } from '../src/sim/combat';
 import { command, step } from '../src/sim/sim';
 import { centre, migrate, type World } from '../src/sim/world';
@@ -221,6 +221,22 @@ describe('the basin', () => {
   it('finds a seed in what somebody pastes', () => {
     for (const t of ['482913', ' 482913 ', '#482913', 'Seed: 482913', 'I got 420,762 points in Swarmline, The Basin, seed 482913. Can you beat that?', 'I got 1.25 million points in Swarmline, The Basin, seed 482913.']) expect(readSeed(t), t).toBe(482913);
     for (const t of ['', 'hello', '0', '1000001', '12 34']) expect(readSeed(t), t).toBeNull();
+  });
+
+  it('has no warden and no swarm heart, not even in a game from when it did', () => {
+    const w = basin();
+    for (let wave = 1; wave <= BASIN.waves; wave++) expect(siegeMix(w, wave).some((m) => m.type === 'warden'), `${wave}`).toBe(false);
+    const old = basin(), s = old.siege!;
+    s.offer = ['march', 'toxic', 'bonds', 'freeze'];
+    s.hearts = 1;
+    s.relic = 'march';
+    old.nextWave = 1e9;
+    old.enemies.push(makeEnemy(old, 'warden', 10, 10));
+    step(old);
+    expect([s.hearts, s.relic, old.enemies.length]).toEqual([0, undefined, 0]);
+    s.hearts = 1;
+    command(old, { type: 'relic', relic: 'longshot' });
+    expect(s.relic).toBeUndefined();
   });
 
   it('is a trial of twenty waves that nobody can lose, and rewards the better maze', () => {

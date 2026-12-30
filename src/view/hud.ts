@@ -4,7 +4,7 @@ import { UPGRADES, partOf, before as comesAfter, reach, nextMark, onHigh, onVent
 import { shields } from '../sim/shields';
 import { TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
-import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
+import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig } from '../sim/sim';
@@ -396,10 +396,11 @@ export class Hud {
       const have = s.goods[g], cost = goodPrice(w, g), full = have >= SHOP.most;
       return card(`good-${g}`, GOODS[g].name, [['', GOODS[g].text]], full ? `Bought ${have} of ${SHOP.most}` : `${cost} credits${cost > s.cash ? `, ${Math.ceil(cost - s.cash)} short` : ''}. Bought ${have} of ${SHOP.most}`, full || cost > s.cash, () => buy(g));
     }));
+    for (const id of ['shop-heart', 'relic-title', 'relic-text', 'relics']) $(id).hidden = !hasHeart(w);
     text('shop-heart', s.relic ? 'Swarm heart used' : s.hearts ? '1 swarm heart' : 'No swarm heart yet');
     $('shop-heart').classList.toggle('has', s.hearts > 0);
     text('relic-title', s.relic ? 'Bought with your swarm heart' : s.hearts ? 'You have a swarm heart: pick one' : 'You don’t have a swarm heart yet');
-    text('relic-text', s.relic ? '' : s.hearts ? 'It buys one of these, and there will not be another. This cannot be undone.' : w.wave < heartAfter(w) ? `Kill the hive warden that comes with wave ${heartAfter(w)} to win one. It buys one of these four, which differ from game to game.` : 'Kill the hive warden to win it. If it gets through, it comes back with the next wave.');
+    text('relic-text', s.relic ? '' : s.hearts ? 'It buys one of these, and there will not be another. This cannot be undone.' : w.wave < SIEGE.heartAfter ? `Kill the hive warden that comes with wave ${SIEGE.heartAfter} to win one. It buys one of these four, which differ from game to game.` : 'Kill the hive warden to win it. If it gets through, it comes back with the next wave.');
     fill('relics', offered(w).filter((r) => !s.relic || s.relic === r).map((r) =>
       card(`relic-${r}`, RELICS[r].name, [['gain', RELICS[r].gain], ['loss', RELICS[r].loss]], s.relic ? 'In use' : s.hearts ? 'Take this one' : 'Costs one swarm heart', !!s.relic || !s.hearts, () => take(r))));
     const d = $<HTMLDialogElement>('shop');
