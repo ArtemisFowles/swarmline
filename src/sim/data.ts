@@ -292,8 +292,8 @@ export const BELT = {
   hp: 24,
 };
 
-/** Drone networks: how far those of the Core and of a mast reach, in tiles, and how close together masts may stand. */
-export const NETWORK = { core: 26, mast: 16, apart: 12 };
+/** Drone networks: how far those of the Core and of a mast reach, in tiles, and how close a mast may stand to another one, and to the Core. */
+export const NETWORK = { core: 26, mast: 16, apart: 12, off: 18 };
 
 /**
  * Trains. Track costs plates for each tile, more of them where it needs a bridge. A train is a carriage with a locomotive at
@@ -450,9 +450,11 @@ export const SPOT_KINDS = Object.keys(SPOTS) as SpotKind[];
 export const BASIN = {
   cash: 220, waves: 20, firstSeconds: 90, pause: 25, growth: 1.12,
   /** How much tougher everything is than in the lanes, what a kill worth one crawler pays, and what comes in with every wave however few it kills. */
-  tough: 1.2, pays: 0.45, wage: (wave: number) => 40 + 8 * wave,
+  tough: 1.2, pays: 0.9, wage: (wave: number) => 60 + 12 * wave,
   /** In tiles a second: everything is quick here, and the usually quick ones a little quicker. */
-  speed: (usual: number) => 4.5 + 0.9 * usual,
+  speed: (usual: number) => 9 + 1.8 * usual,
+  /** How long a whole wave takes to come out, in seconds, and the longest gap between two creatures, in ticks. */
+  pours: 7.5, gap: 9,
   /** Points for a kill, on top of one for each point of damage. */
   kill: 50,
 };
@@ -461,7 +463,7 @@ export const medalFor = (score: number): string | undefined => MEDALS.filter((m)
 /** Points, short enough for a phone. */
 export const points = (n: number) => (n < 1e6 ? n.toLocaleString('en') : `${(n / 1e6).toFixed(2)} million`);
 export const MEDALS = [
-  { name: 'Bronze', score: 150e3 }, { name: 'Silver', score: 350e3 }, { name: 'Gold', score: 800e3 }, { name: 'Platinum', score: 2e6 }, { name: 'Diamond', score: 5e6 },
+  { name: 'Bronze', score: 90e3 }, { name: 'Silver', score: 210e3 }, { name: 'Gold', score: 480e3 }, { name: 'Platinum', score: 1.2e6 }, { name: 'Diamond', score: 3e6 },
 ];
 /** Tower defense: which of the creatures in range a turret goes for. The first is the default. */
 export type Aim = 'first' | 'last' | 'strong' | 'weak' | 'fast' | 'slow';

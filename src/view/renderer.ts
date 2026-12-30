@@ -14,7 +14,7 @@ import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plant
 import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, shine, solid, surroundings } from './kit';
 import { Rails } from './rails';
 import { linesAt } from '../sim/trains';
-import { homeOf, reachOf, zoneAt, zones } from '../sim/zones';
+import { homeOf, reachOf, zones } from '../sim/zones';
 import { bugGeometry } from './bugs';
 import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, SPAN, beltPieces, deckHeight, rampHeight, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
@@ -93,7 +93,7 @@ function cracks(): THREE.BufferGeometry {
 const CARGO: Partial<Record<Res, THREE.BufferGeometry>> = {};
 
 interface DroneView { g: THREE.Group; cargo: THREE.Mesh; ring: THREE.Object3D; crate: THREE.Object3D; fans: THREE.Object3D[]; bank: number; hold: number; angle: number; ring0?: { x: number; y: number; r: number }; px: number; py: number; x: number; y: number; h: number }
-interface BuildingView { mark?: number; trim?: THREE.Object3D; reach: number; type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; work: number; holds?: Res; unlit?: boolean; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string; lit?: { power: number; pane: THREE.MeshStandardMaterial; shine: THREE.MeshBasicMaterial; body: THREE.MeshStandardMaterial } }
+interface BuildingView { mark?: number; trim?: THREE.Object3D; reach: number; type: BuildingType; g: THREE.Group; model: THREE.Group; ghost: THREE.Group; glow: THREE.Object3D[]; fill?: THREE.Mesh; signs: THREE.Mesh[]; head?: THREE.Object3D; aim: number; movers: THREE.Object3D[]; busy: number; open: number; work: number; holds?: Res; unlit?: boolean; heap?: Res; doomed?: THREE.Group; lift: number; housing?: THREE.Group; housingKey?: string; lit?: { power: number; pane: THREE.MeshStandardMaterial; shine: THREE.MeshBasicMaterial; body: THREE.MeshStandardMaterial } }
 /** `hp` is what its health bar shows: damage counts when the bullet lands. `hit` is when the last one did. */
 /** What shows that a machine has been upgraded: a lit band around its foot, amber for Mark 2 and blue for Mark 3, and a stud at the front for each upgrade. */
 function trimOf(w: number, h: number, mark: number): THREE.Object3D {
@@ -1153,20 +1153,12 @@ export class Renderer {
     for (const z of all) {
       const n = Math.round(z.reach * 8);
       for (let k = 0; k < n; k++) {
-        // Dashes, and none where another network goes on.
+        // Dashes. Every circle is drawn whole, so that it shows where they overlap.
         if (!pick(z.id) && k % 4 > 1) continue;
         const a = (k / n) * Math.PI * 2, b = ((k + 1) / n) * Math.PI * 2, r = z.reach;
-        if (zoneAt(w, z.x + Math.cos(a) * r * 0.995, z.y + Math.sin(a) * r * 0.995) === z.id) strip(z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, z.x + Math.cos(b) * r, z.y + Math.sin(b) * r, pick(z.id));
+        strip(z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, z.x + Math.cos(b) * r, z.y + Math.sin(b) * r, pick(z.id));
       }
     }
-    // Where two masts meet, the border runs halfway between them.
-    all.slice(1).forEach((a, i) => all.slice(i + 2).forEach((b) => {
-      const d = Math.hypot(b.x - a.x, b.y - a.y), half = Math.sqrt(Math.max(0, a.reach ** 2 - (d / 2) ** 2)), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d;
-      for (let t = -half; t < half; t += 0.5) {
-        const x = (a.x + b.x) / 2 - uy * t, y = (a.y + b.y) / 2 + ux * t;
-        if (zoneAt(w, x - ux * 0.05, y - uy * 0.05) === a.id && zoneAt(w, x + ux * 0.05, y + uy * 0.05) === b.id) strip(x, y, x - uy * 0.5, y + ux * 0.5, pick(a.id) || pick(b.id));
-      }
-    }));
     this.nets.geometry.dispose();
     this.nets.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(p, 3)).setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
   }
@@ -1571,7 +1563,10 @@ export class Renderer {
   private drawWork(w: World, b: Building, v: BuildingView) {
     const on = b.done && b.timer > 0, calm = this.still.matches, pace = paceOf(w, b), progress = craftProgress(w, b) ?? 0;
     v.busy += Math.sign(+on - v.busy) * Math.min(Math.abs(+on - v.busy), this.played * 2.5);
-    const before = v.work;
+    // The hatch opens for the last part of each craft. It never snaps shut.
+    const shown = on && progress > 0.65 && progress < 0.93 ? 1 : 0;
+    v.open += Math.sign(shown - v.open) * Math.min(Math.abs(shown - v.open), this.played * 5);
+    const open = v.open * v.open * (3 - 2 * v.open), before = v.work;
     if (!calm) v.work += this.played * v.busy * pace;
     for (const o of v.movers) {
       const { how, rate, far = 0, late = 0 } = o.userData.motion as Motion, t = v.work * rate + late, turn = t * Math.PI * 2;
@@ -1588,11 +1583,9 @@ export class Renderer {
           this.spark({ x: p.x, y: 0.3, z: p.z }, (Math.random() - 0.5) * 2.5, 1 + Math.random() * 1.5, (Math.random() - 0.2) * 2.5, HUE.hot, 0.3);
         }
       }
-      if (how === 'out') {
-        const k = Math.max(0, (progress - 0.7) / 0.3);
-        o.visible = on && k > 0;
-        o.position.z = far * (1 - (1 - k) ** 2);
-      }
+      // Flaps on the right turn the other way.
+      if (how === 'flap') o.rotation.z = -far * open;
+      if (how === 'lift') { o.visible = v.open > 0; o.position.y = far * Math.max(0, open * 1.5 - 0.5); }
     }
     // The whole building breathes a little.
     if (b.done) v.model.scale.y = 1 + Math.sin(v.work * 7) * 0.012 * v.busy;
@@ -1610,7 +1603,7 @@ export class Renderer {
       this.things.add(g);
       const signs: THREE.Mesh[] = [], glow: THREE.Object3D[] = [];
       model.traverse((o) => { if (o.name === 'sign') signs.push(o as THREE.Mesh); if (o.name === 'glow') glow.push(o); });
-      v = { reach: 0, type: b.type, g, model, ghost, signs, glow, aim: 0, movers: [], busy: 0, work: b.id * 0.37, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
+      v = { reach: 0, type: b.type, g, model, ghost, signs, glow, aim: 0, movers: [], busy: 0, open: 0, work: b.id * 0.37, lift: b.done ? -1 : 0, fill: model.getObjectByName('fill') as THREE.Mesh | undefined, head: model.getObjectByName('head') };
       model.traverse((o) => { if (o.userData.motion) v!.movers.push(o); });
       this.buildings.set(b.id, v);
     }

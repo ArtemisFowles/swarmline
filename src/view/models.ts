@@ -133,9 +133,12 @@ function stripes(k: Kit, x: number, y: number, z: number, w: number, d: number, 
   k.put(x, y, z, turn, () => { thin(k, 0, 0, 0, w, d, 'amber'); const n = Math.round(w / 0.13); for (let i = 0; i < n; i++) k.add(box(0.05, 0.012, d * 1.02), 'dark', ((i + 0.5) / n - 0.5) * w, 0.003, 0, flat3, false); });
 }
 
-/** What was just made comes out of the door. */
-const product = (k: Kit, x: number, z: number, far: number) =>
-  k.move({ how: 'out', rate: 1, far }, x, 0.1, z, (p) => p.add(block(0.32, 0.07, 0.3, 0.05, 0.02), 'slate').name('sign', block(0.24, 0.17, 0.22, 0.05, 0.04), M.ammo, 0, 0.07, 0));
+/** A hatch that opens to show what was just made. Belts may leave on any side, so nothing comes out of it. */
+const hatch = (k: Kit, x: number, z: number) => k.put(x, 0.1, z, 0, () => {
+  k.add(block(0.46, 0.26, 0.36, 0.05, 0.02), 'slate').add(box(0.36, 0.02, 0.27), 'dark', 0, 0.26, 0, [0, 0, 0], false);
+  k.move({ how: 'lift', rate: 1, far: 0.24 }, 0, 0.02, 0, (p) => p.name('sign', block(0.24, 0.2, 0.2, 0.05, 0.04), M.ammo));
+  for (const s of [-1, 1]) k.move({ how: 'flap', rate: 1, far: s * 1.9 }, s * 0.21, 0.28, 0, (p) => p.add(block(0.2, 0.04, 0.33, 0.02, 0.01), 'amber', -s * 0.1, 0, 0));
+});
 
 /** Glass roof held by pale ribs, along x. */
 const skylight = (k: Kit, x: number, y: number, z: number, r: number, len: number) => {
@@ -466,7 +469,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     stack(k, -1.35, 0.76, -0.98, 0.9, 0.15);
     stack(k, -0.95, 0.76, -0.98, 0.9, 0.15);
     k.put(-0.55, 0.1, 1.05, 0, () => { gate(k, 0.95, 0.6); });
-    product(k, -0.55, 1.1, 0.34);
+    hatch(k, -0.55, 1.26);
     windows(k, 0.95, 0.5, 1.02, 4, 0.2, 0.15);
     windows(k, 0, 0.5, -1.22, 9, 0.24, 0.15, PI);
     stripes(k, -0.55, 0.1, 1.42, 0.95, 0.07);
@@ -544,7 +547,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
       for (const z of [-0.4, 0.4]) c.add(block(0.16, 0.4, 0.07, 0.02, 0.03), 'amber', 0, 0, z);
       c.add(block(0.14, 0.1, 0.92, 0.03, 0.03), 'amber', 0, 0.37, 0).add(block(0.24, 0.1, 0.24, 0.05, 0.03), 'slate', 0, 0.45, 0).light(box(0.1, 0.03, 0.1), 'cyan', 0, 0.56, 0);
     });
-    product(k, -0.3, 1.02, 0.34);
+    hatch(k, -0.3, 1.26);
     stripes(k, -0.3, 0.1, 1.42, 0.74, 0.07);
     stripes(k, 1.42, 0.1, 0.62, 0.5, 0.07, PI / 2);
     lamp(k, -0.86, 1.38);
@@ -572,7 +575,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     k.add(block(1.6, 0.14, 1.6, 0.18, 0.03), 'slate', 0, 0.08).add(block(1.42, 0.72, 1.2, 0.2, 0.12, 0.05), 'white', 0, 0.18, 0.1);
     k.move({ how: 'spin', rate: 2.6 }, 0, 1.13, 0.2, (o) => o.add(box(0.46, 0.04, 0.06), 'slate').add(tube(0.07, 0.08, 0.1, 10), 'steel'));
     for (const s of [-1, 1]) k.move({ how: 'pump', rate: 1.1, far: 0.13, late: s < 0 ? 0 : 0.5 }, s * 0.6, 0.8, -0.12, (o) => o.add(tube(0.045, 0.045, 0.2, 8), 'steel').add(block(0.18, 0.09, 0.18, 0.05, 0.03), 'amber', 0, 0.18, 0));
-    product(k, 0, 0.72, 0.28);
+    hatch(k, 0, 0.86);
     k.put(0, 0.1, 0.72, 0, () => {
       k.add(block(0.96, 0.68, 0.24, 0.16, 0.08, 0.05), 'slate').add(box(0.8, 0.08, 0.1), 'amber', 0, 0.56, 0.08).add(box(0.62, 0.36, 0.05), 'dark', 0, 0.26, 0.1, [0, 0, 0], false);
       k.name('glow', box(0.56, 0.3, 0.06), M.glow, 0, 0.26, 0.11);
@@ -749,7 +752,7 @@ const BUILD: Record<BuildingType, () => THREE.Group> = {
     for (const s of [-1, 1]) k.add(box(0.05, 0.62, 0.05), 'slate', 0.03 + s * 0.13, 0.42, 0.7);
     k.move({ how: 'stamp', rate: 1.2, far: 0.3 }, 0.03, 0.42, 0.7, (o) => o.add(block(0.36, 0.12, 0.2, 0.04, 0.03), 'amber', 0, 0.26, 0).add(tube(0.045, 0.045, 0.28, 8), 'steel').add(block(0.18, 0.07, 0.16, 0.02, 0.02), 'slate', 0, -0.04, 0));
     k.add(block(0.3, 0.12, 0.22, 0.03, 0.02), 'dark', 0.03, 0.12, 0.7);
-    product(k, -0.55, 0.62, 0.3);
+    hatch(k, -0.55, 0.8);
     crate(k, 1.2, 0.1, 0.72, 0.24, 'amber', 0.2);
     crate(k, 1.28, 0.1, 0.44, 0.17, 'red');
     crate(k, -1.28, 0.1, 0.72, 0.2, 'blue', -0.2);

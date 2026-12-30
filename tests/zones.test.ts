@@ -38,22 +38,63 @@ describe('drone networks', () => {
     expect(canPlace(w, 'net', 100, 63)).toBe(false);
     expect(zones(w)).toHaveLength(0);
   });
-  it('every place belongs to one of them at most', () => {
+  it('places in several belong to the Core first, or to the nearest mast', () => {
     const w = field(), core = getCore(w), a = outpost(w), b = put(w, 'net', 108, 83);
     expect(zoneAt(w, 64 + NETWORK.core - 1, 64)).toBe(core.id);
     expect(zoneAt(w, 64 + NETWORK.core + 1, 64)).toBe(NOWHERE);
     expect(zoneAt(w, 109, 72)).toBe(a.id);
     expect(zoneAt(w, 109, 76)).toBe(b.id);
   });
-  it('nothing is built outside them but masts, and masts only there', () => {
+  it('nothing is built outside them but masts, and masts keep apart', () => {
     const w = field();
     expect(canPlace(w, 'turret', 80, 64)).toBe(true);
     expect(canPlace(w, 'turret', 100, 64)).toBe(false);
-    expect(canPlace(w, 'net', 80, 64)).toBe(false);
+    expect(canPlace(w, 'net', 76, 63)).toBe(false);
+    expect(canPlace(w, 'net', 84, 63)).toBe(true);
     expect(canPlace(w, 'net', 108, 63)).toBe(true);
     outpost(w);
     expect(canPlace(w, 'turret', 100, 64)).toBe(true);
     expect(canPlace(w, 'net', 110, 66)).toBe(false);
+  });
+  it('where two of them overlap, drones of both work', () => {
+    // One mast just outside the Core's circle, so that they share a strip between 77 and 90.
+    const w = field(), core = getCore(w), m = put(w, 'net', 91, 63), t = patch(w, 82, 60), out = patch(w, 98, 60);
+    const two = all(w).slice(0, 2);
+    command(w, { type: 'assign-zone', drones: two, zone: m.id });
+    run(w, 20);
+    expect(order(w, all(w), { kind: 'ore', tile: t })).toHaveLength(0);
+    expect(w.drones.every((d) => d.job?.kind === 'mine')).toBe(true);
+    order(w, all(w), { kind: 'ore', tile: out });
+    expect(w.drones.filter((d) => d.job?.kind === 'mine' && d.job.tile === out).length).toBe(1);
+    expect([homeOf(w, w.drones[0]), homeOf(w, w.drones[3])]).toEqual([m.id, core.id]);
+  });
+  it('drones of a mast build beside the next mast, just outside their own circle\'s middle', () => {
+    const w = field(), a = outpost(w), b = put(w, 'net', 125, 63);
+    getCore(w).ore = amounts({ blue: 0 });
+    depot(w, 104, 60, 'blue', 200);
+    command(w, { type: 'assign-zone', drones: all(w), zone: a.id });
+    run(w, 25);
+    // Nearer to the other mast, but within reach of both.
+    expect(zoneAt(w, 121, 64)).toBe(b.id);
+    const site = put(w, 'depot', 120, 63, { done: false, holds: 'blue' });
+    order(w, all(w), { kind: 'building', id: site.id });
+    run(w, 60);
+    expect(site.done).toBe(true);
+    // And load a turret there from their own depot, but only that far.
+    const gun = put(w, 'turret', 121, 67), far = put(w, 'turret', 135, 63);
+    run(w, 60);
+    expect(gun.ammo).toBeGreaterThan(0);
+    expect(far.ammo).toBe(0);
+  });
+  it('a depot in an overlap is only cleared by drones that have room for it', () => {
+    const w = field(), m = put(w, 'net', 91, 63), d = depot(w, 82, 60, 'red', 0), to = depot(w, 98, 63, 'blue');
+    d.ore.blue = 30;
+    getCore(w).ore.blue = 1e6;
+    run(w, 60);
+    expect(d.ore.blue).toBe(30);
+    command(w, { type: 'assign-zone', drones: all(w).slice(0, 1), zone: m.id });
+    run(w, 130);
+    expect([d.ore.blue, to.ore.blue]).toEqual([0, 30]);
   });
   it('drones refuse work outside their own', () => {
     const w = field(), far = patch(w, 112, 60), near = patch(w, 76, 60);

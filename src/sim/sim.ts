@@ -2,7 +2,7 @@ import { MARKS, CRAFTS_HELD,
   AUTO_LOAD, GATE, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
   amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId, canTurn, footprint } from './data';
 import { beltAt, beltCost, beltKey, cutBelts, deckAt, fits, onBridge, stepBelts, waysOut, worth } from './belts';
-import { NOWHERE, inNet, homeOf, inReach, together, zoneAt, zoneOf, zoneOfTile, zones } from './zones';
+import { NOWHERE, covers as reached, coversBuilding, coversTile, inNet, homeOf, inReach, together, zoneAt, zones } from './zones';
 import { INSIDE, layLine, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains } from './trains';
 import { sendGroup, stepCombat, surge } from './combat';
 import { nextMark, LAB, allowed, askLabs, asksFor, checkTasks, bonus, choose, current, digTicks, given, learn, shareOf, carry, craftTicks, maxShots, options, recipeOf, unlocked } from './research';
@@ -128,13 +128,15 @@ export const space = (b: Building, r: Res) => {
   const used = b.type === 'depot' ? RESOURCES.reduce((n, k) => n + b.ore[k], 0) : b.ore[r];
   return Math.max(0, BUILDINGS[b.type].storage[r] - used);
 };
-/** Room for an item anywhere in storage. */
-export const roomFor = (w: World, r: Res, zone?: number) => w.buildings.reduce((n, b) => n + (zone === undefined || zoneOf(w, b) === zone ? space(b, r) : 0), 0);
+/** Room for an item anywhere in storage, or in the storage that one drone network reaches. */
+export const roomFor = (w: World, r: Res, zone?: number) => w.buildings.reduce((n, b) => n + (zone === undefined || coversBuilding(w, zone, b) ? space(b, r) : 0), 0);
 /** Items left in a depot from before its type was changed. */
 export const leftovers = (b: Building): Res[] => (b.type === 'depot' ? RESOURCES.filter((r) => r !== b.holds && b.ore[r] > 0) : []);
+/** Room elsewhere that drones can take the contents of a building to. */
+const roomAround = (w: World, r: Res, b: Building) => w.buildings.reduce((n, o) => n + (o !== b && together(w, o, b) ? space(o, r) : 0), 0);
 /** How much would be lost for lack of room if a depot changed to another type now. */
 export const lostBySwitch = (w: World, b: Building, to: Res) =>
-  RESOURCES.reduce((n, r) => n + (r === to ? 0 : Math.max(0, b.ore[r] - (roomFor(w, r, zoneOf(w, b)) - space(b, r)))), 0);
+  RESOURCES.reduce((n, r) => n + (r === to ? 0 : Math.max(0, b.ore[r] - roomAround(w, r, b))), 0);
 /** Whether a building uses things up to make something, so that it can be switched off. */
 export const switchable = (b: { type: BuildingType }) => !!BUILDINGS[b.type].makes || !!BUILDINGS[b.type].lab || b.type === 'workshop' || b.type === 'cannon';
 /** What a machine or lab works with. */
@@ -293,7 +295,7 @@ function findOre(w: World, tile: number, radius: number, me: Drone): number {
   for (let y = Math.max(0, cy - radius); y <= Math.min(w.size - 1, cy + radius); y++) {
     for (let x = Math.max(0, cx - radius); x <= Math.min(w.size - 1, cx + radius); x++) {
       const i = y * w.size + x;
-      if (w.ore[i] <= 0 || w.red[i] !== w.red[tile] || taken.has(i) || guarded(w, i) || (w.zones && zoneOfTile(w, i) !== homeOf(w, me))) continue;
+      if (w.ore[i] <= 0 || w.red[i] !== w.red[tile] || taken.has(i) || guarded(w, i) || !coversTile(w, homeOf(w, me), i)) continue;
       const dist = Math.hypot(x - cx, y - cy);
       if (dist < bestD) { bestD = dist; best = i; }
     }
@@ -383,9 +385,9 @@ export function command(w: World, c: Command): GameEvent[] {
       }
       if (c.target.kind === 'ore' && guarded(w, c.target.tile)) { notice(GUARDED); break; }
       if (w.zones && ds.length) {
-        const t = c.target, zone = b ? zoneOf(w, b) : t.kind === 'ore' ? zoneOfTile(w, t.tile) : t.kind === 'ground' ? zoneAt(w, t.x, t.y) : NOWHERE;
-        const able = ds.filter((d) => homeOf(w, d) === zone);
-        if (able.length < ds.length) notice(zone === NOWHERE ? 'No drone network there. Build a network mast first' : `That is in another network. Move ${ds.length - able.length === 1 ? 'the drone' : 'drones'} there first`);
+        const t = c.target, at = b ? centre(b) : t.kind === 'ore' ? { x: (t.tile % w.size) + 0.5, y: Math.floor(t.tile / w.size) + 0.5 } : t.kind === 'ground' ? t : { x: -1e3, y: -1e3 };
+        const able = ds.filter((d) => reached(w, homeOf(w, d), at.x, at.y));
+        if (able.length < ds.length) notice(zoneAt(w, at.x, at.y) === NOWHERE ? 'No drone network there. Build a network mast first' : `That is in another network. Move ${ds.length - able.length === 1 ? 'the drone' : 'drones'} there first`);
         ds = able;
       }
       for (const d of ds) {
@@ -429,7 +431,7 @@ export function command(w: World, c: Command): GameEvent[] {
     case 'place': {
       if (!unlocked(w, c.building)) break;
       const turned = !!c.turned && canTurn(c.building);
-      if (!canPlace(w, c.building, c.x, c.y, turned)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : inReach(w, c.building, c.x, c.y, turned) ? 'Can’t build there' : c.building === 'net' ? 'There is a network here already. Masts go farther out' : 'No drone network here. Build a network mast first'); break; }
+      if (!canPlace(w, c.building, c.x, c.y, turned)) { notice(c.building === 'workshop' && getWorkshop(w) ? 'One workshop is enough' : c.building === 'gate' && getGate(w) ? 'There can only be one Gate' : c.building === 'rig' && c.x >= 0 && c.y >= 0 && guarded(w, (c.y + 1) * w.size + c.x + 1) ? GUARDED : inReach(w, c.building, c.x, c.y, turned) ? 'Can’t build there' : c.building === 'net' ? 'Too close to the Core or to another mast' : 'No drone network here. Build a network mast first'); break; }
       const site = newSite(w, c.building, c.x, c.y, turned);
       if (c.building === 'depot') { const p = centre(site); site.holds = c.holds ?? nearestPatch(w, p.x, p.y); }
       else if (c.building === 'stop') site.sends = firstCargo(w, site);
@@ -786,10 +788,10 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
   if (flyToBuilding(w, d, from)) pickUp(d, from, r, Math.min(carry(w), unclaimed(w, site, d, r)));
 }
 
-/** Where to fetch shots for a turret. Real ammo is worth a trip twice as long as raw ore. */
-function shotSource(w: World, t: Building): { from: Building; res: Res } | undefined {
+/** Where a drone can fetch shots for a turret. Real ammo is worth a trip twice as long as raw ore. */
+function shotSource(w: World, d: Drone, t: Building): { from: Building; res: Res } | undefined {
   const { x, y } = centre(t), found = BUILDINGS[t.type].turret!.feeds.flatMap((res) => {
-    const from = nearest(w, x, y, (b) => canTake(b, res) && together(w, b, t));
+    const from = nearest(w, x, y, (b) => canTake(b, res) && inNet(w, d, b));
     return from ? [{ from, res }] : [];
   });
   if (found.length < 2) return found[0];
@@ -808,7 +810,7 @@ function stepFeed(w: World, d: Drone, id: number) {
     else { d.status = 'standing-by'; waitAt(w, d, m); }
     return;
   }
-  const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r) && together(w, b, m));
+  const c = centre(m), source = (r: Res) => nearest(w, c.x, c.y, (b) => b !== m && canTake(b, r) && inNet(w, d, b));
   // A workshop and a lab take whatever is still missing. A machine takes a little of everything.
   const lab = !!BUILDINGS[m.type].lab, shop = collects(m) || lab || m.type === 'stop', several = !shop && needs.length > 1;
   const crew = shop && !lab ? [] : w.drones.filter((o) => o !== d && o.job?.kind === 'feed' && o.job.machine === id);
@@ -898,7 +900,7 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
     const to = mine.find((b) => feeds(b, d.cargoType));
     if (!to) {
       // Nothing here takes this now. Swap it if a turret is waiting for something else.
-      if (!w.buildings.some((b) => feeds(b, d.cargoType)) || mine.some((b) => shotSource(w, b))) unload(w, d, undefined, true);
+      if (!w.buildings.some((b) => feeds(b, d.cargoType)) || mine.some((b) => shotSource(w, d, b))) unload(w, d, undefined, true);
       else { d.status = 'standing-by'; waitAt(w, d, post); }
       return;
     }
@@ -912,7 +914,7 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
   }
   // With everything full, stand ready with a load for the turret it was sent to.
   let get: ReturnType<typeof shotSource>;
-  for (const t of mine.length ? mine : [post]) if ((get = shotSource(w, t))) break;
+  for (const t of mine.length ? mine : [post]) if ((get = shotSource(w, d, t))) break;
   if (!get) { d.status = 'no-ore'; waitHere(w, d); return; }
   d.status = 'supplying';
   if (flyToBuilding(w, d, get.from)) pickUp(d, get.from, get.res, carry(w));
@@ -933,13 +935,17 @@ function stepRefill(w: World, d: Drone, turret: number) {
     back();
     return;
   }
-  const get = shotSource(w, t);
+  const get = shotSource(w, d, t);
   if (!get) { back(); return; }
   if (flyToBuilding(w, d, get.from)) pickUp(d, get.from, get.res, carry(w));
 }
 
-/** Whether there is anything in stock to load a turret with. */
-const stocked = (w: World, t: Building) => BUILDINGS[t.type].turret!.feeds.some((r) => (w.zones ? w.buildings.some((b) => canTake(b, r) && together(w, b, t)) : totalOre(w, r) > 0));
+/** Whether anything of these is in stock where drones of a network can get it. */
+const inStock = (w: World, zone: number, of: readonly Res[]) => of.some((r) => (w.zones ? w.buildings.some((b) => canTake(b, r) && coversBuilding(w, zone, b)) : totalOre(w, r) > 0));
+/** The networks that reach a building and have any of these in stock. */
+const stockedAt = (w: World, b: Building, of: readonly Res[]): Set<number> => new Set((w.zones ? zones(w).map((z) => z.id) : [0]).filter((z) => coversBuilding(w, z, b) && inStock(w, z, of)));
+/** Whether there is anything in stock to load a turret with, for a drone that could. */
+const stocked = (w: World, t: Building) => stockedAt(w, t, BUILDINGS[t.type].turret!.feeds).size > 0;
 
 /** Automatic loading: sends idle drones first, then borrows miners for turrets that are running low. */
 function dispatchRefills(w: World) {
@@ -947,7 +953,7 @@ function dispatchRefills(w: World) {
   const low = w.buildings.filter((b) => ammoRoom(w, b) >= 1 && fullness(w, b) < AUTO_LOAD.topUpBelow).sort((a, b) => fullness(w, a) - fullness(w, b));
   let busy = w.drones.filter((d) => d.job?.kind === 'refill').length;
   for (const t of low) {
-    const c = centre(t), stock = stocked(w, t);
+    const c = centre(t), stock = stockedAt(w, t, BUILDINGS[t.type].turret!.feeds);
     let room = ammoRoom(w, t) - w.drones.filter((d) => d.job?.kind === 'refill' && d.job.turret === t.id).length * carry(w);
     while (room > 0) {
       const borrow = fullness(w, t) < AUTO_LOAD.borrowMinersBelow && busy < w.drones.length * AUTO_LOAD.maxShareOfDrones;
@@ -960,7 +966,7 @@ function dispatchRefills(w: World) {
         if (!idle && !mending && !(borrow && (d.job!.kind === 'mine' || d.job!.kind === 'ferry'))) continue;
         // An idle drone with the wrong load puts that away first.
         const loaded = d.cargo > 0 && feeds(t, d.cargoType), wrong = d.cargo > 0 && !loaded;
-        if (!loaded && (!stock || (wrong && !idle))) continue;
+        if (!loaded && (!stock.has(homeOf(w, d)) || (wrong && !idle))) continue;
         const dist = Math.hypot(d.x - c.x, d.y - c.y) + (idle || mending ? 0 : 1000) + (wrong ? 20 : 0);
         if (dist < best) { best = dist; pick = d; }
       }
@@ -1015,7 +1021,7 @@ function dispatchRepairs(w: World) {
   const most = Math.max(1, Math.floor(w.drones.length * DRONE_REPAIR.maxShareOfDrones));
   let busy = w.drones.filter((d) => d.job?.kind === 'repair').length;
   for (const b of hurt) {
-    const stock = w.zones ? w.buildings.some((o) => canTake(o, 'blue') && together(w, o, b)) : totalOre(w, 'blue') > 0;
+    const stocks = stockedAt(w, b, ['blue']);
     const c = centre(b), borrow = health(b) < DRONE_REPAIR.borrowMinersBelow;
     let crew = w.drones.filter((d) => d.job?.kind === 'repair' && d.job.building === b.id).length;
     for (; crew < DRONE_REPAIR.crew; crew++) {
@@ -1023,7 +1029,7 @@ function dispatchRepairs(w: World) {
       for (const d of w.drones) {
         if (d.job && !(borrow && busy < most && (d.job.kind === 'mine' || d.job.kind === 'ferry'))) continue;
         if (!inNet(w, d, b)) continue;
-        const wrong = d.cargo > 0 && d.cargoType !== 'blue';
+        const wrong = d.cargo > 0 && d.cargoType !== 'blue', stock = stocks.has(homeOf(w, d));
         if (wrong ? !stock || !!d.job : !d.cargo && !stock) continue;
         const dist = Math.hypot(d.x - c.x, d.y - c.y) + (d.job ? 1000 : 0) + (wrong ? 20 : 0);
         if (dist < best) { best = dist; pick = d; }
@@ -1079,7 +1085,7 @@ function dispatchClearing(w: World, ev: GameEvent[]) {
   if (w.tick % 5) return;
   for (const b of w.buildings) {
     for (const r of leftovers(b)) {
-      if (roomFor(w, r, zoneOf(w, b))) continue;
+      if (roomAround(w, r, b)) continue;
       ev.push({ type: 'notice', text: `No room elsewhere: ${b.ore[r]} ${NOUN[r]} lost` });
       b.ore[r] = 0;
     }
@@ -1090,7 +1096,8 @@ function dispatchClearing(w: World, ev: GameEvent[]) {
     for (let need = trips - crew; need > 0; need--) {
       let pick: Drone | undefined, best = Infinity;
       for (const d of w.drones) {
-        if (!inNet(w, d, b)) continue;
+        // Only those that have somewhere to take it.
+        if (!inNet(w, d, b) || !roomFor(w, leftovers(b)[0], homeOf(w, d))) continue;
         if (d.job && !(d.job.kind === 'mine' && busy < w.drones.length * AUTO_LOAD.maxShareOfDrones)) continue;
         const dist = Math.hypot(d.x - c.x, d.y - c.y) + (d.job ? 1000 : 0);
         if (dist < best) { best = dist; pick = d; }
@@ -1114,7 +1121,7 @@ function stepClear(w: World, d: Drone, job: { depot: number; loaded: boolean }, 
   }
   job.loaded = false;
   const b = getBuilding(w, job.depot), r = b && leftovers(b)[0];
-  if (!b || !r) { d.job = d.prev; d.prev = null; d.timer = 0; return; }
+  if (!b || !r || !roomFor(w, r, homeOf(w, d))) { d.job = d.prev; d.prev = null; d.timer = 0; return; }
   d.status = 'ferrying';
   if (flyToBuilding(w, d, b)) { pickUp(d, b, r, carry(w)); job.loaded = d.cargo > 0; }
 }
@@ -1134,7 +1141,7 @@ function stepDrone(w: World, d: Drone, ev: GameEvent[]) {
     d.status = 'idle';
     if (d.cargo) unload(w, d);
     // After building somewhere else it goes home.
-    else if (w.zones && zoneAt(w, d.x, d.y) !== homeOf(w, d)) { const z = zones(w).find((o) => o.id === homeOf(w, d)); if (z) { d.status = 'moving'; fly(w, d, z.x, z.y); } }
+    else if (!reached(w, homeOf(w, d), d.x, d.y)) { const z = zones(w).find((o) => o.id === homeOf(w, d)); if (z) { d.status = 'moving'; fly(w, d, z.x, z.y); } }
     return;
   }
   switch (job.kind) {

@@ -1,4 +1,4 @@
-import { LAST_SEED, readSeed, doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
+import { LAST_SEED, TRIAL, readSeed, doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
 import { ORDER } from '../sim/objectives';
 import { BASIN, MEDALS, medalFor, points, HARD, HARDS, type Hard, NOUN, SIEGE, WALL, TICKS_PER_SECOND, WAVES } from '../sim/data';
 import { MISSIONS, hardOf, missionOf, type Line, type MissionId, type Speaker } from '../sim/missions';
@@ -26,7 +26,7 @@ const MODES: { id: ModeId; name: string; about: string; more: string }[] = [
 ];
 /** Tower defense has one card in the menu, which leads to its maps. */
 const SIEGES = SIEGE_MAPS.map((m) => ({ id: m.id as ModeId, name: m.name, about: m.about, more: `${m.about} Creatures follow the lanes to your Core. Place turrets on the high ground beside them. They cost credits, stand at once and never run out of ammo. Every kill pays for more, and turrets with enough kills earn an upgrade of your choice. Look at what comes next: every creature fears a different turret. The shop has upgrades for all turrets, and one big choice after wave ${SIEGE.heartAfter}. You have ${SIEGE.lives} lives and ${SIEGE.waves} waves to beat, and you can play on after that.` }));
-SIEGES.push({ id: 'maze', name: BASIN_MAP.name, about: `Build a maze and squeeze out all the damage you can in ${BASIN.waves} waves. A new basin every time.`, more: `A wide open basin, different every time. ${BASIN.waves} waves run through it at speed, by the shortest way around whatever you build. Nothing you kill stays dead: it bursts, pays you, and runs on from the same spot at full health. So the longer they are under fire, the more you earn. Walls cost ${WALL.cost} credits: use them to make the way as long and winding as you can, but always leave one open. Turrets block the way too, and can take the place of a wall. Glowing squares make a turret better. A creature that walks into a portal comes out of the other one of that colour, once for each portal: lead the way through one, and they run your maze again. You can build at any time, but nothing can be sold while a wave is out. You cannot lose. Every point of damage is a point, every kill is ${BASIN.kill} more, and the best scores earn medals.` });
+SIEGES.push({ id: 'maze', name: BASIN_MAP.name, about: `Build a maze and squeeze out all the damage you can in ${BASIN.waves} waves. A new basin every time.`, more: `A wide open basin, different every time. ${BASIN.waves} waves run through it at speed, by the shortest way around whatever you build. Nothing you kill stays dead: it bursts, pays you, and runs on from the same spot at full health. So the longer they are under fire, the more you earn. Every wave also pays a bonus when it is over, however few you killed. Walls cost ${WALL.cost} credits: use them to make the way as long and winding as you can, but always leave one open. Turrets block the way too, and can take the place of a wall. Glowing squares make a turret better. A creature that walks into a portal comes out of the other one of that colour, once for each portal: lead the way through one, and they run your maze again. You can build at any time, but nothing can be sold while a wave is out. You cannot lose. Every point of damage is a point, every kill is ${BASIN.kill} more, and the best scores earn medals.` });
 const ALL_MODES = [...MODES, ...SIEGES];
 const WHO: Record<Speaker, { name: string; role: string; face: string }> = {
   tarr: { name: 'Tarr', role: 'Engineer, Long Patience', face: '<circle cx="24" cy="21" r="10"/><path d="M6 46c1-11 8-15 18-15s17 4 18 15z"/><path d="M12 22a12 12 0 0 1 24 0" fill="none" stroke="currentColor" stroke-width="3"/><rect x="9" y="19" width="6" height="9" rx="2"/><path d="M12 28c1 4 4 6 8 6" fill="none" stroke="currentColor" stroke-width="2.5"/>' },
@@ -280,7 +280,7 @@ export class Menu {
   private best(id: ModeId): string {
     const b = this.progress.best[id];
     if (!b || (id === 'weekly' && b.seed !== weekSeed(Date.now()))) return '';
-    if (id === 'maze') return b.trial ? `Best: ${points(b.score)} points${medalFor(b.score) ? `, ${medalFor(b.score)}` : ''}` : '';
+    if (id === 'maze') return b.trial === TRIAL ? `Best: ${points(b.score)} points${medalFor(b.score) ? `, ${medalFor(b.score)}` : ''}` : '';
     return `Best: ${onClock(id) ? clock(b.score) : beaten(b.score)}`;
   }
 
@@ -331,7 +331,7 @@ export class Menu {
     const usual = 'Everyone who plays the same seed gets the same basin and the same waves.';
     note.textContent = usual;
     box.oninput = () => {
-      const seed = readSeed(box.value), best = seed && this.progress.basins?.[seed];
+      const seed = readSeed(box.value), best = seed && this.progress.runs?.[seed];
       note.textContent = best ? `Your best in this basin: ${points(best)} points.` : usual;
     };
     form.onsubmit = (e) => { e.preventDefault(); this.playSeed(); };
@@ -365,7 +365,7 @@ export class Menu {
       title = medal ? `${medal} medal` : `${points(score)} points`;
       add(`${points(score)} points, from ${points(Math.round(w.siege.dealt ?? 0))} damage and ${points(w.kills)} kills.`);
       if (next) add(`${next.name} starts at ${points(next.score)}.`);
-      const here = this.progress.basins?.[w.seed] ?? 0;
+      const here = this.progress.runs?.[w.seed] ?? 0;
       if (here > score) add(`Your best in this basin: ${points(here)} points.`);
     } else if (w.siege) {
       title = won ? `${mode!.name} held` : beaten(w.cleared);

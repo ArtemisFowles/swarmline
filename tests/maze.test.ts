@@ -199,7 +199,7 @@ describe('the basin', () => {
     for (let k = 0; k < 20 && !pops; k++) {
       for (const e of step(w)) if (e.type === 'killed') { pops++; expect([e.id, e.back]).toEqual([bug.id, true]); }
       // It never jumps, and it never splits.
-      expect(Math.hypot(bug.x - was.x, bug.y - was.y)).toBeLessThan(0.6);
+      expect(Math.hypot(bug.x - was.x, bug.y - was.y)).toBeLessThan(1.2);
       was = { x: bug.x, y: bug.y };
     }
     expect([pops, bug.hp, w.enemies.length, w.kills]).toEqual([1, 20, 1, 1]);
@@ -212,10 +212,10 @@ describe('the basin', () => {
     expect(JSON.stringify(play())).toBe(JSON.stringify(a));
     const p: Progress = { missions: {}, best: {} };
     record(p, a);
-    expect(p.basins).toEqual({ 4711: scoreOf(a) });
+    expect(p.runs).toEqual({ 4711: scoreOf(a) });
     a.siege!.dealt = 0; a.kills = 1;
     record(p, a);
-    expect(p.basins![4711]).toBeGreaterThan(scoreOf(a));
+    expect(p.runs![4711]).toBeGreaterThan(scoreOf(a));
   });
 
   it('finds a seed in what somebody pastes', () => {

@@ -27,7 +27,7 @@
     <div class="stat red"><b id="s-red"></b><span>emberite</span></div>
   </div>
   <div id="speed" role="group" aria-label="Game speed">
-    <button data-speed="0" title="Pause (Space)" aria-label="Pause"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2 1h3.6v12H2zM8.4 1H12v12H8.4z" fill="currentColor"/></svg><span>Pause</span></button>
+    <button id="pause" data-speed="0" title="Pause (Space)" aria-label="Pause"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2 1h3.6v12H2zM8.4 1H12v12H8.4z" fill="currentColor"/></svg><span>Pause</span></button>
     <button data-speed="1">1x</button>
     <button data-speed="2">2x</button>
     <button data-speed="4">4x</button>
@@ -210,7 +210,7 @@
 <dialog id="coop" aria-labelledby="co-title">
   <h1 id="co-title"></h1>
   <p id="co-about">Two of you run one base together: the same resources, buildings, drones and research. Either of you can do everything, so talk to each other. The game runs and is saved in your browser, so keep it open.</p>
-  <p id="co-race">Two to four players. Everybody gets their own copy of the same map, with the same waves, side by side. You build on yours and can look at the others. Pause and speed are your own. These games are not saved, so finish in one go.</p>
+  <p id="co-race">Two to four players. Everybody gets their own copy of the same map, with the same waves, side by side. You build on yours and can look at the others. Speed is your own, but nobody can pause. These games are not saved, so finish in one go.</p>
   <section id="co-host"><div class="seed"><b id="co-code"></b><span id="co-copy"></span></div><p id="co-wait" role="status"></p><button id="co-again" hidden>Try again</button></section>
   <h2 id="co-join-title">Joining somebody instead?</h2>
   <form id="co-form" class="seed"><label for="co-in">Code or link</label><input id="co-in" autocomplete="off" autocapitalize="characters" placeholder="Type or paste it"><button>Join</button></form>

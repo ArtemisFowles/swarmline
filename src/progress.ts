@@ -13,10 +13,12 @@ export interface Progress {
   /** `got`: which optional goals have ever been met. `time`: fastest finish, in ticks. */
   missions: Partial<Record<DoneKey, { got: boolean[]; time: number }>>;
   /** Waves beaten, or ticks for the games against the clock. Weekly scores belong to one week's map. */
-  best: Partial<Record<ModeId, { score: number; seed?: number; /** Scores in the basin from before it was a trial counted waves. */ trial?: boolean }>>;
+  best: Partial<Record<ModeId, { score: number; seed?: number; /** The rules a score in the basin was made under, `TRIAL` for today's. */ trial?: number | boolean }>>;
   /** The open game: the least time it took to open the Gate, in ticks. */
   gate?: number;
   /** The best score in each basin, by its seed. */
+  runs?: Record<number, number>;
+  /** The same from when creatures there were half as fast. Nothing uses these any more. */
   basins?: Record<number, number>;
 }
 
@@ -28,6 +30,9 @@ export function readSeed(typed: string): number | null {
   return digits && n >= 1 && n <= LAST_SEED ? n : null;
 }
 
+/** Counts up when scores in the basin can no longer be compared with older ones. */
+export const TRIAL = 2;
+
 /** Whole weeks, starting on Mondays at midnight UTC, so that everyone changes map together. */
 export const weekSeed = (now: number) => 70000 + Math.floor((now / 86400000 + 3) / 7);
 export const onClock = (mode: ModeId) => mode === 'rush' || mode === 'order';
@@ -36,7 +41,7 @@ export function loadProgress(): Progress {
   const none: Progress = { missions: {}, best: {} };
   try {
     const p = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Progress> | null;
-    return { missions: p?.missions ?? {}, best: p?.best ?? {}, basins: p?.basins ?? {}, gate: p?.gate };
+    return { missions: p?.missions ?? {}, best: p?.best ?? {}, basins: p?.basins, runs: p?.runs ?? {}, gate: p?.gate };
   } catch { return none; }
 }
 function keep(p: Progress) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage unavailable */ } }
@@ -50,13 +55,13 @@ export function record(p: Progress, w: World): boolean {
     better = !old || w.finishedTick < old.time;
     p.missions[key] = { got, time: Math.min(old?.time ?? Infinity, w.finishedTick) };
   } else if (w.mode) {
-    const clock = onClock(w.mode), score = clock ? w.finishedTick : w.siege?.maze ? scoreOf(w) : w.cleared, kept = p.best[w.mode], old = w.siege?.maze && !kept?.trial ? undefined : kept;
+    const clock = onClock(w.mode), score = clock ? w.finishedTick : w.siege?.maze ? scoreOf(w) : w.cleared, kept = p.best[w.mode], old = w.siege?.maze && kept?.trial !== TRIAL ? undefined : kept;
     // A weekly game finished after its week is over does not replace the new week's score.
     const same = w.mode !== 'weekly' || old?.seed === w.seed, later = w.mode === 'weekly' && !!old && old.seed! > w.seed;
     if (score === null || (!clock && !score) || later) return false;
-    if (w.siege?.maze) (p.basins ??= {})[w.seed] = Math.max(p.basins[w.seed] ?? 0, score);
+    if (w.siege?.maze) (p.runs ??= {})[w.seed] = Math.max(p.runs[w.seed] ?? 0, score);
     better = !old || !same || (clock ? score < old.score : score > old.score);
-    if (better) p.best[w.mode] = w.mode === 'weekly' ? { score, seed: w.seed } : w.siege?.maze ? { score, trial: true } : { score };
+    if (better) p.best[w.mode] = w.mode === 'weekly' ? { score, seed: w.seed } : w.siege?.maze ? { score, trial: TRIAL } : { score };
   } else if (w.gate && w.finishedTick !== null) {
     better = p.gate === undefined || w.finishedTick < p.gate;
     if (better) p.gate = w.finishedTick;

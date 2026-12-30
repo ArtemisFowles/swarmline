@@ -272,7 +272,7 @@ function launch(w: World, ev: GameEvent[]) {
   w.nextWave = w.tick + SIEGE.everySeconds * TICKS_PER_SECOND;
   // Slow ones and quick ones come mixed together.
   const all = siegeMix(w, wave).flatMap((m) => Array<EnemyType>(m.count).fill(m.type)).map((type) => ({ type, at: rand() })).sort((a, b) => a.at - b.at);
-  const apart = Math.max(3, Math.min(18, (15 * TICKS_PER_SECOND) / all.length));
+  const apart = w.siege!.maze ? Math.min(BASIN.gap, (BASIN.pours * TICKS_PER_SECOND) / all.length) : Math.max(3, Math.min(18, (15 * TICKS_PER_SECOND) / all.length));
   all.forEach(({ type }, k) => w.siege!.queue.push({ type, wave, lane: lanes[k % lanes.length], at: w.tick + Math.round(k * apart), side: (rand() * 2 - 1) * LANE.spread }));
   ev.push({ type: 'wave', wave });
   if (all.some((a) => a.type === 'warden')) ev.push({ type: 'notice', text: 'The hive warden is coming. Kill it to win the swarm heart' });
@@ -455,7 +455,11 @@ export function stepSiege(w: World, ev: GameEvent[]) {
   w.enemies = w.enemies.filter((e) => e.hp > 0);
   // A wave is beaten once none of it is left, on the lane or still to come.
   const oldest = Math.min(w.wave + 1, ...w.enemies.map((e) => e.wave ?? Infinity), ...s.queue.map((q) => q.wave));
-  while (w.cleared < oldest - 1) s.cash += (s.maze ? BASIN.wage : SIEGE.beaten)(++w.cleared);
+  while (w.cleared < oldest - 1) {
+    const pay = (s.maze ? BASIN.wage : SIEGE.beaten)(++w.cleared);
+    s.cash += pay;
+    if (s.maze) ev.push({ type: 'notice', text: `Wave ${w.cleared} is over: ${pay} credits` });
+  }
 }
 
 // ---- What a turret does, in numbers ----

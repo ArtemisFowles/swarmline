@@ -179,9 +179,9 @@ export function inkMany(mesh: THREE.InstancedMesh, geo = inkOf(mesh.geometry)): 
  * How a part moves while its building works.
  * spin: turns round, `rate` radians a second. sweep: turns to and fro by `far`. slide: goes to and fro along x by `far`.
  * stamp: comes down by `far` with a bang, `rate` times a second. pump: goes up and down by `far`.
- * out: slides out by `far` along z at the end of each craft, in the colour of what is made.
+ * flap: a lid that swings open by `far` at the end of each craft, and shuts again. lift: what was made, in its colour, comes up by `far` meanwhile.
  */
-export interface Motion { how: 'spin' | 'sweep' | 'slide' | 'stamp' | 'pump' | 'out'; rate: number; far?: number; late?: number }
+export interface Motion { how: 'spin' | 'sweep' | 'slide' | 'stamp' | 'pump' | 'flap' | 'lift'; rate: number; far?: number; late?: number }
 
 export class Kit {
   private movers: THREE.Group[] = [];
@@ -230,7 +230,7 @@ export class Kit {
     inner.add(...k.done().children);
     inner.userData = { motion };
     // Products only show once something is being made.
-    inner.visible = motion.how !== 'out';
+    inner.visible = motion.how !== 'lift';
     this.at.clone().multiply(new THREE.Matrix4().makeRotationY(turn).setPosition(x, y, z)).decompose(pivot.position, pivot.quaternion, pivot.scale);
     this.movers.push(pivot.add(inner));
     return this;

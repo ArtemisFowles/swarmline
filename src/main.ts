@@ -4,7 +4,7 @@ import { GATE, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type Buildin
 import { UPGRADES, allowed, unlocked } from './sim/research';
 import { zones } from './sim/zones';
 import { INSIDE, linesOf } from './sim/trains';
-import { goalsOf } from './sim/objectives';
+import { goalsOf, won } from './sim/objectives';
 import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { LAST_SEED, loadProgress, onClock, record, weekSeed } from './progress';
@@ -149,7 +149,14 @@ function send(c: Command) {
 }
 function applySpeed(s: number) { if (s) resumeSpeed = s; speed = s; }
 /** In a co-op game, for both players. */
-function setSpeed(s: number) { if (coop.together) coop.setSpeed(s); else applySpeed(s); }
+function setSpeed(s: number) {
+  if (coop.together) { coop.setSpeed(s); return; }
+  // Side by side nobody can stop the clock while they are still playing.
+  if (!s && racing()) { hud.toast('No pausing in multiplayer tower defense'); return; }
+  applySpeed(s);
+}
+/** Playing side by side, and not done yet. */
+const racing = () => coop.race && coop.playing && !world.lost && !won(world);
 const pickIdle = () => input.select(world.drones.filter((d) => !d.job).map((d) => d.id));
 const pickAll = () => input.select(world.drones.map((d) => d.id));
 
@@ -533,7 +540,7 @@ function advance(now: number, most: number): boolean {
   const dt = Math.min(most, (now - last) / 1000);
   last = now;
   // The game waits while any screen covers it, except the shop. A co-op game never does.
-  const waits = !coop.together && !!document.querySelector('dialog[open]:not(#shop)');
+  const waits = !coop.together && !racing() && !!document.querySelector('dialog[open]:not(#shop)');
   if (coop.guest) {
     if (speed) menu.update(dt);
     owed = coop.catchUp(dt, () => { if (!demo) renderer.beforeStep(world); });
@@ -550,11 +557,11 @@ function advance(now: number, most: number): boolean {
   return waits;
 }
 // Nothing is drawn while the page is in the background, but a co-op game has to go on for the partner.
-pulse(() => { if (document.hidden && coop.together) { advance(performance.now(), 1); coop.tell(null); } });
+pulse(() => { if (document.hidden && (coop.together || racing())) { advance(performance.now(), 1); if (racing()) others(1); else coop.tell(null); } });
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   if (!demo) input.update(dt);
-  const waits = advance(now, coop.together ? 1 : 0.1);
+  const waits = advance(now, coop.together || racing() ? 1 : 0.1);
   if (coop.race && coop.playing) others(dt);
   if (coop.together) { freshen(); coop.tell(doing()); }
   if (behindMenu(dt)) { sound.update(false); requestAnimationFrame(frame); return; }
@@ -563,6 +570,7 @@ function frame(now: number) {
   renderer.watched = input.enemy;
   renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue') && !input.trace?.blocked, input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
   hud.update(world, speed, now / 1000);
+  $('pause').hidden = racing();
   drawPartner(dt);
   if (coop.race && coop.playing) drawOthers(now);
   sound.update(speed > 0 && !world.lost && !waits);

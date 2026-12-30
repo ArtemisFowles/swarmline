@@ -71,7 +71,7 @@ const KEYS = {
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
     ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off its side to split, across it to go over on a bridge. R makes crossings split instead'],
-    ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Use belts or trains to move things between them'],
+    ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Where circles overlap, drones of both work. Use belts or trains to move things between them'],
     ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
     ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track'],
     ['6', 'Shield wall: click each corner in turn, at any angle. Click a pylon to join it. Right-click to end'],
@@ -102,7 +102,7 @@ const KEYS = {
     ['Drag', 'Move the camera'],
     ['Pinch', 'Zoom'],
     ['Belt', 'Open Belts and storage, pick Belt, then drag along the path with one finger. Two fingers move the map'],
-    ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. To move some, select them and tap another mast'],
+    ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Where circles overlap, drones of both work. To move some, select them and tap another mast'],
     ['Trains', 'Build two stations, pick Track, then tap one and the other. Tap in between to steer the track. Then choose what each station sends'],
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
     ['Remove', 'Pick Remove below, then tap things. Hold a finger still for a moment, then drag, to clear an area'],
@@ -155,7 +155,7 @@ function stopText(w: World, b: Building): string {
 /** Who works around a mast. */
 function netText(w: World, b: Building): string {
   const n = w.drones.filter((d) => homeOf(w, d) === b.id).length;
-  return n ? `${n} ${n === 1 ? 'drone works' : 'drones work'} here, and nowhere else.` : SMALL.matches ? 'No drones yet. Select some, then tap this mast.' : 'No drones yet. Select some, then right-click this mast.';
+  return n ? `${n} ${n === 1 ? 'drone works' : 'drones work'} here.` : SMALL.matches ? 'No drones yet. Select some, then tap this mast.' : 'No drones yet. Select some, then right-click this mast.';
 }
 /** What the train of a line is up to. */
 function lineText(w: World, id: number): string {
@@ -778,7 +778,7 @@ export class Hud {
       text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
-      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y, ghost.turned) ? (ghost.type === 'net' ? 'There is a drone network here already. Masts go farther out.' : 'No drone network here. Build a network mast first.') : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
+      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y, ghost.turned) ? (ghost.type === 'net' ? 'Too close to the Core or to another mast.' : 'No drone network here. Build a network mast first.') : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);
