@@ -41,6 +41,49 @@ describe('tracing', () => {
     expect(t.belts().at(-1)).toEqual({ tile: at(19, 15), dir: 0 });
     expect(t.end).toBe(at(20, 15));
   });
+  it('turns a belt around when drawn along it backwards, also under a turret', () => {
+    const w = empty();
+    const a = add(w, 'depot', 10, 10), b = add(w, 'depot', 20, 10);
+    lay(w, [10, 10], [20, 10]);
+    const gun = add(w, 'turret', 15, 10), n = w.belts.length, blue = getCore(w).ore.blue;
+    a.ore.blue = 40;
+    for (let i = 0; i < 100; i++) step(w);
+    const moving = onBelts(w, 'blue');
+    expect(moving).toBeGreaterThan(0);
+    lay(w, [20, 10], [10, 10]);
+    expect(w.belts.length).toBe(n);
+    expect(w.belts.every((o) => o.dir === 2 && !o.split)).toBe(true);
+    expect(onBelts(w, 'blue')).toBe(moving);
+    expect(getCore(w).ore.blue).toBe(blue);
+    a.ore.blue = 0; b.ore.blue = 30; gun.ammo = 0;
+    for (let i = 0; i < 400; i++) step(w);
+    expect(a.ore.blue).toBeGreaterThan(5);
+    expect(gun.ammo).toBeGreaterThan(0);
+  });
+  it('turns around only the part drawn over, corners included, and keeps side branches', () => {
+    const w = empty();
+    add(w, 'depot', 10, 10); add(w, 'depot', 20, 15); add(w, 'depot', 13, 4);
+    lay(w, [10, 10], [15, 10], [15, 15], [20, 15]);
+    lay(w, [13, 10], [13, 5]);
+    // From the last belt tile to the first, touching neither building.
+    lay(w, [19, 15], [15, 15], [15, 10], [12, 10]);
+    const dirOf = (x: number, y: number) => w.belts.find((o) => o.tile === at(x, y))!;
+    expect(dirOf(19, 15).dir).toBe(2);
+    expect(dirOf(15, 15).dir).toBe(3);
+    expect(dirOf(15, 10).dir).toBe(2);
+    expect(dirOf(12, 10).dir).toBe(2);
+    expect([dirOf(13, 10).dir, dirOf(13, 10).split]).toEqual([2, [3]]);
+    expect(dirOf(13, 8).dir).toBe(3);
+  });
+  it('a new belt that just meets one coming the other way leaves it alone', () => {
+    const w = empty();
+    add(w, 'depot', 20, 10);
+    lay(w, [20, 10], [15, 10]);
+    const before = JSON.stringify(w.belts), t = trace(w, [12, 10], [15, 10]);
+    expect(t.belts().map((p) => p.tile)).toEqual([at(12, 10), at(13, 10), at(14, 10)]);
+    expect(t.turns).toBe(false);
+    expect(JSON.stringify(w.belts)).toBe(before);
+  });
   it('undoes itself when traced backwards, right into the starting building', () => {
     const w = empty();
     add(w, 'depot', 10, 10);

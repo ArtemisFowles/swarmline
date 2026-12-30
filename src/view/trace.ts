@@ -1,7 +1,7 @@
-import { beltAt, deckAt, destination, fits, neighbour, opposite, waysOut } from '../sim/belts';
+import { beltAt, deckAt, destination, fits, inlet, neighbour, opposite, waysOut } from '../sim/belts';
 import { BUILDINGS } from '../sim/data';
 import { buildingAt, isStore, passesUnder, type BeltPlan } from '../sim/sim';
-import type { Dir, World } from '../sim/world';
+import type { Belt, Dir, World } from '../sim/world';
 
 /**
  * The belt the player is drawing. Follows the pointer tile by tile, goes around rocks, undoes itself
@@ -11,6 +11,8 @@ import type { Dir, World } from '../sim/world';
  * Drawing away from a belt that already leads somewhere makes a splitter there. So does drawing across one:
  * if the stroke began at nothing that supplies items, both halves run outward, left and right. Going only one
  * tile past it joins it all the same.
+ *
+ * Drawing along a belt against its direction turns it around, also underneath turrets.
  *
  * With `bridge` on, drawing straight across a belt goes over it instead, and leaves it alone.
  */
@@ -44,6 +46,22 @@ export class Trace {
     return on < 0 || (!this.building(on) && !beltAt(w, on));
   }
 
+  /** The belt at this point of the path, if it runs the opposite way: straight back to where the path came from. */
+  private against(i: number): Belt | undefined {
+    const { w, path } = this;
+    if (i < 1 || i >= path.length) return undefined;
+    return [deckAt(w, path[i]), beltAt(w, path[i])].find((b) => b && waysOut(b).some((d) => neighbour(w, path[i], d) === path[i - 1]));
+  }
+  /** The belt the path starts on, if it is turned around with the rest. One that other lines run into stays, and gets another way out. */
+  private get turnedStart(): Belt | undefined {
+    const { w, path } = this, first = deckAt(w, path[0]) ?? beltAt(w, path[0]);
+    if (!first || !this.against(1)) return undefined;
+    return w.belts.some((o) => o.tile !== path[1] && o !== first && waysOut(o).some((d) => neighbour(w, o.tile, d) === path[0])) ? undefined : first;
+  }
+
+  /** Whether some belt gets turned around. */
+  get turns(): boolean { return this.kept.some((_, i) => this.against(i)); }
+
   /** Whether the path goes straight over a belt at this point. */
   private over(i: number): boolean {
     const { w, path } = this, on = beltAt(w, path[i]);
@@ -58,6 +76,11 @@ export class Trace {
   private get kept(): number[] {
     const end = this.path[this.path.length - 1], last = this.building(end);
     let n = this.path.length;
+    if (this.against(n - 1)) {
+      // A new belt that only just meets one coming the other way stops in front of it.
+      const before = this.path[n - 2];
+      return this.path.slice(0, beltAt(this.w, before) || !this.open(before) ? n : n - 1);
+    }
     if (last) while (n > 0 && this.building(this.path[n - 1]) === last) n--;
     else if (n > 1 && beltAt(this.w, end)) n--;
     else if (this.overshot) n -= 2;
@@ -76,11 +99,6 @@ export class Trace {
     for (const t of route) {
       const seen = this.path.indexOf(t);
       if (seen >= 0) { this.path.length = seen + 1; continue; }
-      // Never against the direction of a belt.
-      const on = beltAt(this.w, t);
-      const deck = deckAt(this.w, t);
-      if (deck && neighbour(this.w, t, deck.dir) === this.path[this.path.length - 1]) return;
-      if (on && waysOut(on).some((d) => neighbour(this.w, t, d) === this.path[this.path.length - 1])) return;
       this.path.push(t);
     }
   }
@@ -135,7 +153,7 @@ export class Trace {
 
   belts(): BeltPlan[] {
     const { path, kept, end, w } = this, out: BeltPlan[] = [];
-    const cross = kept.findIndex((t, i) => i > 0 && !!beltAt(w, t) && !this.over(i));
+    const cross = kept.findIndex((t, i) => i > 0 && !!beltAt(w, t) && !this.over(i) && !this.against(i));
     const outward = cross > 0 && !this.supplied();
     const add = (tile: number, dir: Dir, up: boolean) => {
       if (up) { out.push({ tile, dir, up }); return; }
@@ -148,6 +166,15 @@ export class Trace {
     kept.forEach((tile, i) => {
       if (!this.open(tile)) return;
       const to = kept[i + 1] ?? end, ahead = to === null ? null : this.dir(tile, to), behind = i ? this.dir(tile, path[i - 1]) : null;
+      const old = i ? this.against(i) : this.turnedStart;
+      if (old) {
+        // The last one goes on to where it was fed from.
+        const from = inlet(w, old), dir = ahead ?? (from !== behind ? from : opposite(behind!));
+        out.push({ tile, dir });
+        // Branches off to the side stay.
+        if (i && !old.up) for (const d of waysOut(old)) if (d !== dir && d !== behind) out.push({ tile, dir: d, split: true });
+        return;
+      }
       if (outward && i <= cross) {
         // The first half runs back toward where the stroke began. Under a turret at the very start it is not needed.
         const first = this.building(path[0]);

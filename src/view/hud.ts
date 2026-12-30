@@ -70,7 +70,7 @@ const KEYS = {
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
-    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off its side to split, across it to go over on a bridge. R makes crossings split instead'],
+    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off its side to split, along it backwards to turn it around, across it to go over on a bridge. R makes crossings split instead'],
     ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Where circles overlap, drones of both work. Use belts or trains to move things between them'],
     ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
     ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track'],
@@ -764,7 +764,7 @@ export class Hud {
       text('p-text', !trace ? 'Hold and trace a path from storage or a machine. Draw on through turrets to feed them, and across belts to bridge them.'
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
         : trace.blocked ? 'No room for a bridge. It crosses plain, straight belts, with a free tile before and after them.'
-        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${overs ? `, over ${overs === 1 ? 'one belt' : `${overs} belts`}` : ''}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
+        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${overs ? `, over ${overs === 1 ? 'one belt' : `${overs} belts`}` : ''}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.turns ? '. Turns this belt around' : ''}${trace.turns && trace.end === null ? '' : trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
     } else if (ghost && w.siege) {
       const t = wareOf(ghost.type)!, short = Math.ceil(t.cost - w.siege.cash);
       text('p-title', BUILDINGS[ghost.type].name);

@@ -12,7 +12,7 @@ import { fillsPad } from './maze';
 import { PAD, canBuildTower, covers, siegeCommand, stepSiege } from './siege';
 import { missionOf, reserved, type Line } from './missions';
 import { landed, partDone, stepMission } from './story';
-import { guarded, centre, makeBuilding, makeDrone, type Building, type Dir, type Drone, type Job, type Item, type World } from './world';
+import { guarded, centre, makeBuilding, makeDrone, type Belt, type Building, type Dir, type Drone, type Job, type Item, type World } from './world';
 
 // Rules only. Nothing in this folder may import from the view or touch the DOM.
 // The player changes the world through command(); time changes it through step().
@@ -186,6 +186,11 @@ export function craftProgress(w: World, b: Building): number | undefined {
   if (b.type !== 'core' || !b.queue) return undefined;
   return b.timer ? 1 - b.timer / (DRONE.buildSeconds * TICKS_PER_SECOND) : 0;
 }
+/** Items on a belt that is turned around go back the way they came, from where they are. */
+const turnBack = (b: Belt, dir: Dir) => {
+  for (const i of b.items) if (i.from === dir) { i.from = b.dir; i.at = 1 - i.at; delete i.to; }
+  b.items.sort((p, q) => q.at - p.at);
+};
 /** The building a job is about, if any. */
 export const placeOf = (j: Job | null | undefined): number | undefined =>
   !j ? undefined : j.kind === 'build' ? j.site : j.kind === 'supply' || j.kind === 'refill' ? j.turret : j.kind === 'feed' ? j.machine : j.kind === 'clear' ? j.depot : j.kind === 'repair' ? j.building : j.kind === 'ferry' ? j.from : undefined;
@@ -571,10 +576,10 @@ export function command(w: World, c: Command): GameEvent[] {
       for (const { tile, dir, split, up } of c.belts) {
         // Along a bridge, a belt means the bridge.
         const deck = w.belts.find((b) => b.up && b.tile === tile), old = w.belts.find((b) => !b.up && b.tile === tile);
-        if (deck && (up || deck.dir % 2 === dir % 2)) { deck.dir = dir; continue; }
+        if (deck && (up || deck.dir % 2 === dir % 2)) { turnBack(deck, dir); deck.dir = dir; continue; }
         if (up) { w.belts.push({ tile, dir, up, items: [] }); continue; }
         if (old && split) { if (!waysOut(old).includes(dir)) old.split = [...(old.split ?? []), dir]; }
-        else if (old) { old.dir = dir; old.worn = 0; delete old.split; }
+        else if (old) { turnBack(old, dir); old.dir = dir; old.worn = 0; delete old.split; }
         else w.belts.push({ tile, dir, items: [] });
       }
       w.beltRev++;
