@@ -57,6 +57,8 @@ export class Rails {
     this.ways.clear();
     this.key = '';
     this.planned = { tiles: null, way: null };
+    // The next map may have no track at all, and then nothing else would take this away.
+    for (const m of [this.pieces, this.posts, this.decks, this.plan]) m.count = 0;
   }
 
   private ground = (w: World, t: number) => (w.rocks[t] === 2 ? -DEEP : w.high?.[t] ? RAILS.high : 0);
