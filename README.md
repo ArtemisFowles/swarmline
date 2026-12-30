@@ -63,7 +63,8 @@ Keep these true as the game grows. They make saves, replays, fast testing and la
 - Belts move ore along the grid:
   - pointing into a building delivers to it (the Core, a depot or a turret)
   - pointing straight out of a depot, machine or the Core, it takes from it; passing alongside does nothing
-  - drawn off the side of a belt, or across it, it makes a splitter, which sends items each way in turn
+  - drawn off the side of a belt, it makes a splitter, which sends items each way in turn
+  - drawn straight across other belts, it goes over them on a bridge, one storey up; R makes it split into them instead
   - it only carries: drones do all the mining
   - pointing into another belt, it merges: the lines take turns at the merger, and one tile too far still joins
   - drawn on through a turret, it runs underneath and the turret takes what it needs, so one line can feed a whole row

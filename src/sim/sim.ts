@@ -1,7 +1,7 @@
 import { MARKS, CRAFTS_HELD,
-  AUTO_LOAD, BELT, GATE, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
+  AUTO_LOAD, GATE, BUILDINGS, DEMOLISH_REFUND, DRONE, DRONE_REPAIR, ENEMIES, HAUL_SPEED, MINE_SEARCH_RADIUS, NOUN, ORES, PARTS, RIG, RESOURCES, SITE_HEALTH, SUPPLY_RADIUS, TICKS_PER_SECOND,
   amounts, type Amounts, type BuildingType, type EnemyType, type Res, type Upgrade3, type Aim, type GoodId, type RelicId, canTurn, footprint } from './data';
-import { beltAt, neighbour, stepBelts, waysOut } from './belts';
+import { beltAt, beltCost, beltKey, cutBelts, deckAt, fits, onBridge, stepBelts, waysOut, worth } from './belts';
 import { NOWHERE, inNet, homeOf, inReach, together, zoneAt, zoneOf, zoneOfTile, zones } from './zones';
 import { INSIDE, layLine, liftLine, linesAt, linesOf, planRail, railBlocks, stepTrains } from './trains';
 import { sendGroup, stepCombat, surge } from './combat';
@@ -24,7 +24,7 @@ export type Target =
   | { kind: 'ground'; x: number; y: number };
 
 /** A belt to lay. With `split`, the direction is added to the belt already there instead of replacing its own. */
-export interface BeltPlan { tile: number; dir: Dir; split?: boolean }
+export interface BeltPlan { tile: number; dir: Dir; split?: boolean; /** A bridge over the belt there. */ up?: boolean }
 
 export type Command =
   /** Lays track through these points, from station to station. */
@@ -43,7 +43,7 @@ export type Command =
   | { type: 'remove-area'; x0: number; y0: number; x1: number; y1: number }
   | { type: 'assign-depot'; id: number; holds: Res }
   | { type: 'lay-belt'; belts: BeltPlan[] }
-  | { type: 'remove-belts'; tiles: number[] }
+  | { type: 'remove-belts'; tiles: number[]; /** They are belt keys, so of a bridge and the belt under it only one goes. */ exact?: boolean }
   | { type: 'auto-load'; on: boolean }
   | { type: 'auto-repair'; on: boolean }
   /** Puts a kind of creature in the waves or leaves it out. */
@@ -227,7 +227,7 @@ export function canPlace(w: World, type: BuildingType, x: number, y: number, tur
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || shieldAt(w, i) || railBlocks(w, i, type === 'stop' ? { x, y, turned } : null) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
+      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || onBridge(w, i) || shieldAt(w, i) || railBlocks(w, i, type === 'stop' ? { x, y, turned } : null) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
     }
   }
   return type !== 'rig' || !!underRig(w, x, y);
@@ -517,6 +517,9 @@ export function command(w: World, c: Command): GameEvent[] {
       const [x0, x1] = [c.x0, c.x1].sort((a, b) => a - b), [y0, y1] = [c.y0, c.y1].sort((a, b) => a - b);
       const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
       const tiles = w.belts.map((b) => b.tile).filter((t) => inside(t % w.size, Math.floor(t / w.size)));
+      // On a single tile, a bridge goes before the belt underneath.
+      const deck = x0 === x1 && y0 === y1 ? deckAt(w, y0 * w.size + x0) : undefined;
+      if (deck) { ev.push(...command(w, { type: 'remove-belts', tiles: [beltKey(w, deck)], exact: true })); break; }
       if (tiles.length) ev.push(...command(w, { type: 'remove-belts', tiles }));
       for (const l of linesOf(w)) if (l.tiles.slice(INSIDE, -INSIDE).some((t) => inside(t % w.size, Math.floor(t / w.size)))) ev.push(...command(w, { type: 'lift-rail', id: l.id }));
       for (const b of inArea(w, x0, y0, x1, y1)) ev.push(...command(w, { type: 'demolish', id: b.id }));
@@ -554,11 +557,15 @@ export function command(w: World, c: Command): GameEvent[] {
         return !b || passesUnder(b.type);
       });
       if (!ok) { notice('Can’t lay a belt there'); break; }
-      const cost = c.belts.filter((n) => !beltAt(w, n.tile)).length * BELT.cost;
+      if (!c.belts.every((p) => !p.up || fits(w, c.belts, p))) { notice('A bridge needs a free tile on each side of the belts it crosses'); break; }
+      const cost = beltCost(w, c.belts);
       if (totalOre(w, 'blue') < cost) { notice(`That belt needs ${cost} ${NOUN.blue}. You have ${totalOre(w, 'blue')} in storage`); break; }
       pay(w, 'blue', cost, c.belts[0].tile);
-      for (const { tile, dir, split } of c.belts) {
-        const old = w.belts.find((b) => b.tile === tile);
+      for (const { tile, dir, split, up } of c.belts) {
+        // Along a bridge, a belt means the bridge.
+        const deck = w.belts.find((b) => b.up && b.tile === tile), old = w.belts.find((b) => !b.up && b.tile === tile);
+        if (deck && (up || deck.dir % 2 === dir % 2)) { deck.dir = dir; continue; }
+        if (up) { w.belts.push({ tile, dir, up, items: [] }); continue; }
         if (old && split) { if (!waysOut(old).includes(dir)) old.split = [...(old.split ?? []), dir]; }
         else if (old) { old.dir = dir; old.worn = 0; delete old.split; }
         else w.belts.push({ tile, dir, items: [] });
@@ -587,19 +594,11 @@ export function command(w: World, c: Command): GameEvent[] {
       break;
     }
     case 'remove-belts': {
-      const gone = w.belts.filter((b) => c.tiles.includes(b.tile));
-      if (!gone.length) break;
-      w.belts = w.belts.filter((b) => !gone.includes(b));
-      // A splitter that lost a branch goes on with the ways out it has left.
-      for (const b of w.belts) {
-        if (!b.split) continue;
-        const left = waysOut(b).filter((d) => !gone.some((g) => g.tile === neighbour(w, b.tile, d)));
-        if (left.length) b.dir = left[0];
-        if (left.length > 1) b.split = left.slice(1); else delete b.split;
-      }
-      w.beltRev++;
+      const picked = w.belts.filter((b) => c.tiles.includes(c.exact ? beltKey(w, b) : b.tile));
+      if (!picked.length) break;
+      const gone = cutBelts(w, picked);
       // Everything comes back: the belt itself and whatever it was carrying.
-      const back = amounts({ blue: gone.length * BELT.cost });
+      const back = amounts({ blue: gone.reduce((n, b) => n + worth(b), 0) });
       for (const b of gone) for (const i of b.items) back[i.res]++;
       putAway(w, back);
       break;

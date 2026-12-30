@@ -1,4 +1,4 @@
-import { beltAt } from './belts';
+import { beltAt, cutBelts, deckAt } from './belts';
 import { TRAIN, LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType, footprint } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
@@ -474,7 +474,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
   }
   // Something may have been built on top of it. If that is a shield, it can simply step off.
   const next = owner[ty * n + tx] && !shieldAt(w, ty * n + tx) ? -1 : nextTile(w, field(w, goal), owner, tx, ty);
-  const belt = next < 0 && !owner[ty * n + tx] ? beltAt(w, ty * n + tx) : undefined;
+  const belt = next < 0 && !owner[ty * n + tx] ? beltAt(w, ty * n + tx) ?? deckAt(w, ty * n + tx) : undefined;
   if (belt && eats && (e.count ?? 0) < ENEMY.raid.items && belt.items.length) {
     if ((e.timer += pace) < secs(ENEMY.raid.everySeconds)) return;
     e.timer = 0;
@@ -488,8 +488,7 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     e.timer = 0;
     belt.worn = (belt.worn ?? 0) + def.damage;
     if (belt.worn >= BELT.hp) {
-      w.belts.splice(w.belts.indexOf(belt), 1);
-      w.beltRev++;
+      cutBelts(w, [belt]);
       e.count = 0;
       ev.push({ type: 'belt-cut', x: tx + 0.5, y: ty + 0.5 });
     }

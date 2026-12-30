@@ -942,6 +942,11 @@ export function carriageModel(): THREE.Group {
 }
 
 export const BED = 0.15, ON_BELT = 0.31;
+/** How high a bridge is in the middle and where it meets its ramps, and how much of it on each side of the middle is level. */
+export const SPAN = { top: 0.5, edge: 0.31, level: 0.2 };
+/** How high a bridge, or a ramp up to one, is this far from the middle of its tile. */
+export const deckHeight = (d: number) => (d <= SPAN.level ? SPAN.top : SPAN.top + ((SPAN.edge - SPAN.top) * (d - SPAN.level)) / (0.5 - SPAN.level));
+export const rampHeight = (d: number) => SPAN.edge * d * 2;
 /** Outlines stop at the edge of a tile, so belts in a row look like one. */
 const seam = (sides: string) => (x: number, _y: number, z: number, n: THREE.Vector3) => {
   if (Math.abs(x) > 0.495 && sides.includes(x > 0 ? 'E' : 'W')) n.x = 0;
@@ -949,7 +954,7 @@ const seam = (sides: string) => (x: number, _y: number, z: number, n: THREE.Vect
 };
 interface Piece { body: THREE.BufferGeometry; light?: THREE.BufferGeometry; ink: THREE.BufferGeometry }
 /** Belt pieces run toward +x and are turned into place. A corner joins +x and +z. */
-export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; merge: Piece; cap: Piece } {
+export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; merge: Piece; cap: Piece; ramp: Piece; arch: Piece; level: Piece } {
   const bed = () => box(1, BED, 0.8).translate(0, BED / 2, 0);
   const piece = (sides: string, make: (k: Kit, line: (g: THREE.BufferGeometry) => void) => void): Piece => {
     const k = new Kit(), lines: THREE.BufferGeometry[] = [];
@@ -969,7 +974,23 @@ export function beltPieces(): { straight: Piece; corner: Piece; split: Piece; me
     k.light(new THREE.RingGeometry(0.3, 0.35, 24).rotateX(-PI / 2), ring, 0, BED + 0.025, 0);
     for (const [x, z] of CORNERS) { const g = () => block(0.18, 0.29, 0.18, 0.04, 0.04).translate(x * 0.4, 0, z * 0.4); k.add(g(), 'amber', 0, 0, 0, [0, 0, 0], false); line(g()); }
   });
+  // Half a tile of bridge, from the middle to the edge at +x: a side view of the bed and rails, given some width.
+  const slab = (top: [number, number][], from: number, to: number, wide: number, z = 0, ground = false) => {
+    const under = [...top].reverse().map(([x, y]) => new THREE.Vector2(x, ground ? 0.005 : y + from));
+    return new THREE.ExtrudeGeometry(new THREE.Shape([...top.map(([x, y]) => new THREE.Vector2(x, y + to)), ...under]), { depth: wide, bevelEnabled: false }).translate(0, 0, z - wide / 2);
+  };
+  const half = (top: [number, number][], ground: boolean) => piece('EW', (k, line) => {
+    k.add(slab(top, 0.07, BED + 0.003, 0.84, 0, ground), 'dark', 0, 0, 0, [0, 0, 0], false);
+    for (const z of [-0.42, 0.42]) {
+      k.add(slab(top, 0.05, 0.18, 0.13, z, ground), 'slate', 0, 0, 0, [0, 0, 0], false).add(slab(top, 0.17, 0.25, 0.15, z), 'amber', 0, 0, 0, [0, 0, 0], false);
+      k.light(slab(top, 0.08, 0.13, 0.02, z * 1.16), 'cyan');
+      line(slab(top, 0.05, 0.25, 0.15, z, ground));
+    }
+  });
   return {
+    ramp: half([[0, 0], [0.5, SPAN.edge]], true),
+    arch: half([[0, SPAN.top], [SPAN.level, SPAN.top], [0.5, SPAN.edge]], false),
+    level: half([[0, SPAN.top], [0.5, SPAN.top]], false),
     straight: piece('EW', (k, line) => {
       k.add(bed(), 'dark', 0, 0, 0, [0, 0, 0], false);
       for (const z of [-0.41, 0.41]) { rail(k, line, 0, z, 1); k.light(box(0.24, 0.05, 0.02), 'cyan', 0, 0.09, z * 1.13); for (const x of [-0.3, 0.3]) k.light(box(0.22, 0.05, 0.02), 'amber', x, 0.09, z * 1.13); }

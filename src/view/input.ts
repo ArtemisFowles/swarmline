@@ -1,7 +1,7 @@
 import { cellAt, spotAt } from '../sim/maze';
 import { onPad, padNear } from '../sim/siege';
 import { options, recipeOf, unlocked } from '../sim/research';
-import { beltAt } from '../sim/belts';
+import { beltAt, deckAt } from '../sim/belts';
 import { lostStation } from '../sim/trains';
 import { BUILDINGS, type BuildingType, type Res, canTurn, footprint } from '../sim/data';
 import { buildingAt, canPlace, nearestPatch, type Command, type Target } from '../sim/sim';
@@ -26,6 +26,8 @@ export class Input {
   tool: 'belt' | 'shield' | 'rail' | 'remove' | 'zone' | null = null;
   hover: number | null = null;
   trace: Trace | null = null;
+  /** Belts drawn across others go over them on a bridge. Otherwise they make a splitter. */
+  bridge = true;
   /** Shield tool: the last corner placed. */
   corner: number | null = null;
   /** Remove tool: where the drag began. */
@@ -177,6 +179,13 @@ export class Input {
     return x < 0 || y < 0 || x >= n || y >= n ? -1 : y * n + x;
   }
 
+  /** With belts in hand, chooses between going over other belts and splitting into them. */
+  swapBridge(): boolean {
+    if (this.tool !== 'belt') return false;
+    this.bridge = !this.bridge;
+    if (this.trace) this.trace.bridge = this.bridge;
+    return true;
+  }
   /** Kinds of buildings that were last placed turned. The next one of that kind starts out the same. */
   private turned = new Set<BuildingType>();
   /** Turns the building in hand by a quarter around its middle, if that makes any difference. */
@@ -205,7 +214,7 @@ export class Input {
   /** Takes the kind of thing under the pointer in hand, to build another one set to the same item. */
   private pick(sx: number, sy: number) {
     const w = this.world(), t = this.tileAt(sx, sy), b = t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size));
-    if (b?.type === 'pylon' || (!b && t >= 0 && beltAt(w, t))) {
+    if (b?.type === 'pylon' || (!b && t >= 0 && (beltAt(w, t) || deckAt(w, t)))) {
       const tool = b ? 'shield' : 'belt';
       if (this.tool !== tool) this.use(tool);
       this.hover = t;
@@ -324,7 +333,7 @@ export class Input {
     } else if (this.tool === 'belt') {
       const t = this.tileAt(e.clientX, e.clientY);
       this.mode = 'belt';
-      this.trace = t < 0 ? null : new Trace(this.world(), t);
+      this.trace = t < 0 ? null : new Trace(this.world(), t, this.bridge);
     } else if (this.ghost?.type === 'block') {
       // Walls go down as the mouse is drawn along.
       this.mode = 'paint';
@@ -498,7 +507,7 @@ export class Input {
     if (foe) { this.building = this.belt = null; return; }
     this.building = b?.id ?? null;
     const t = this.tileAt(x, y);
-    this.belt = !b && t >= 0 && beltAt(w, t) ? t : null;
+    this.belt = !b && t >= 0 && (beltAt(w, t) || deckAt(w, t)) ? t : null;
     if (!b && this.belt === null) this.line = this.r.rails.lineAt(w, p.x, p.y);
   }
 

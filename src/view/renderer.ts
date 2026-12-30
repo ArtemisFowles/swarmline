@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { DX, DY, beltAt, destination, inlet, merges, opposite, openings, waysOut } from '../sim/belts';
+import { DX, DY, beltAt, destination, deckAt, inlet, merges, opposite, openings, rises, waysOut } from '../sim/belts';
 import { bonus, current, maxShots, paceOf, reach, recipeOf } from '../sim/research';
 import { isUp, pylons, shields } from '../sim/shields';
 import { PORTALS, type SpotKind, QUAKE, BASIC, BUILDINGS, EFFECTS, ENEMIES, ENEMY, NOUN, ORES, RESOURCES, TICKS_PER_SECOND, PARTS, amounts, type BuildingType, type EnemyType, type Res, footprint } from '../sim/data';
@@ -16,9 +16,9 @@ import { Rails } from './rails';
 import { linesAt } from '../sim/trains';
 import { homeOf, reachOf, zoneAt, zones } from '../sim/zones';
 import { bugGeometry } from './bugs';
-import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, beltPieces, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
+import { BED, C, ITEM_SHAPE, LIFT, M, ON_BELT, SMOKE, SPAN, beltPieces, deckHeight, rampHeight, droneModel, housing, mat, model as modelOf, podModel, shipModel } from './models';
 import type { Motion } from './kit';
-import { type Enemy, centre, rng, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
+import { type Enemy, centre, rng, type Belt, type BeltItem, type Building, type Dir, type Drone, type World } from '../sim/world';
 
 // Draws the world. Reads the simulation, never changes it.
 // Sim (x, y) is ground (x, z) here; one tile is one unit.
@@ -185,13 +185,17 @@ export class Renderer {
   private puffs: { x: number; y: number; z: number; born: number; size: number }[] = [];
   private beltPlan: THREE.InstancedMesh;
   private items: Record<Res, THREE.InstancedMesh>;
-  private itemAt = new WeakMap<BeltItem, { x: number; y: number }>();
+  private itemAt = new WeakMap<BeltItem, { x: number; y: number; h: number }>();
   /** Seconds since the last picture. */
   private frame = 0;
   /** Seconds of game time since the last picture: none while paused, more at higher speeds. */
   private played = 0;
   private playedTo = 0;
   private beltKey = '';
+  /** The sides on which belts lead onto or off a bridge. */
+  private slopes = new Map<Belt, Dir[]>();
+  /** Ramps, the ends of bridges, and level bridge between two of them. */
+  private beltRises: THREE.InstancedMesh[];
   readonly rails = new Rails(RISE);
   private fields = new THREE.Group();
   private planPosts = new THREE.Group();
@@ -244,6 +248,7 @@ export class Renderer {
     this.beltSplit = belt(pieces.split);
     this.beltMerge = belt(pieces.merge);
     this.beltCap = belt(pieces.cap);
+    this.beltRises = [belt(pieces.ramp), belt(pieces.arch), belt(pieces.level)];
     // The plates of the moving part are told apart by the dark lines between them.
     this.beltSlats = many(box(0.035, 0.01, 0.7), new THREE.MeshBasicMaterial({ color: '#12121c' }), MAX_BELTS * 2);
     const chevron = new THREE.Shape([[0.14, 0], [-0.04, 0.2], [-0.14, 0.2], [0.04, 0], [-0.14, -0.2], [-0.04, -0.2]].map(([x, y]) => new THREE.Vector2(x, y)));
@@ -573,7 +578,7 @@ export class Renderer {
       const v = this.drones.get(d.id);
       if (v) { v.px = d.x; v.py = d.y; }
     }
-    for (const b of w.belts) for (const i of b.items) this.itemAt.set(i, this.itemSpot(w, b.tile, b.dir, i));
+    for (const b of w.belts) for (const i of b.items) this.itemAt.set(i, this.itemSpot(w, b, i));
     for (const e of w.enemies) {
       const v = this.bugViews.get(e.id);
       if (v) { v.px = e.x; v.py = e.y; }
@@ -1041,7 +1046,7 @@ export class Renderer {
     const onBelt = !ghost && !sel && selectedBelt !== null;
     this.outline.visible = !!(ghost || sel || onBelt);
     if (onBelt) {
-      this.outline.position.set((selectedBelt % w.size) + 0.5, 0.25, Math.floor(selectedBelt / w.size) + 0.5);
+      this.outline.position.set((selectedBelt % w.size) + 0.5, deckAt(w, selectedBelt) ? 0.75 : 0.25, Math.floor(selectedBelt / w.size) + 0.5);
       this.outline.scale.set(1.05, 1, 1.05);
     }
     const foe = ghost || sel || this.watched === null ? undefined : w.enemies.find((e) => e.id === this.watched), seen = foe && this.bugViews.get(foe.id);
@@ -1125,16 +1130,26 @@ export class Renderer {
   }
 
   /** Where an item sits: in from one side to the middle, then out toward the belt's direction. */
-  private itemSpot(w: World, tile: number, dir: Dir, i: BeltItem) {
-    const x = (tile % w.size) + 0.5, y = Math.floor(tile / w.size) + 0.5, t = i.at;
+  /** Where on its belt an item is, and how high up if that is a bridge or a ramp. */
+  private itemSpot(w: World, b: Belt, i: BeltItem, dir = b.dir) {
+    const x = (b.tile % w.size) + 0.5, y = Math.floor(b.tile / w.size) + 0.5, t = i.at;
     const d = t < 0.5 ? i.from : i.to ?? dir, k = Math.abs(t - 0.5);
-    return { x: x + DX[d] * k, y: y + DY[d] * k };
+    const side = this.slopes.get(b)?.includes(d);
+    return { x: x + DX[d] * k, y: y + DY[d] * k, h: b.up ? (side ? SPAN.top : deckHeight(k)) : side ? rampHeight(k) : 0 };
   }
 
-  private drawBelts(w: World, alpha: number, plan: { tile: number; dir: Dir }[] | null, planOk: boolean) {
+  private drawBelts(w: World, alpha: number, plan: { tile: number; dir: Dir; up?: boolean }[] | null, planOk: boolean) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const spot = (tile: number) => at.set((tile % w.size) + 0.5, 0, Math.floor(tile / w.size) + 0.5);
     const facing = (d: Dir) => q.setFromAxisAngle(up, -d * Math.PI / 2);
+    // Things on a slope lean with it.
+    const lean = new THREE.Quaternion(), side = new THREE.Vector3(0, 0, 1);
+    const leaning = (b: Belt, t: number, from: Dir, dir: Dir) => {
+      facing(t < 0.5 ? opposite(from) : dir);
+      if (!this.slopes.has(b) && !b.up) return q;
+      const at = (s: number) => this.itemSpot(w, b, { res: 'blue', at: s, from }, dir).h, a = Math.max(0, t - 0.04), z = Math.min(1, t + 0.04);
+      return q.multiply(lean.setFromAxisAngle(side, Math.atan2(at(z) - at(a), z - a)));
+    };
     const key = `${w.beltRev}:${w.belts.length}`;
     if (key !== this.beltKey) {
       this.beltKey = key;
@@ -1144,7 +1159,19 @@ export class Renderer {
         if (tx >= 0 && ty >= 0 && tx < w.size && ty < w.size && beltAt(w, ty * w.size + tx)) return;
         if (ends < MAX_BELTS) this.beltCap.setMatrixAt(ends++, m4.compose(spot(b.tile), facing(d), one));
       };
+      const count = [0, 0, 0];
+      this.slopes = new Map();
       for (const b of w.belts) {
+        const sides = rises(w, b);
+        if (sides.length) this.slopes.set(b, sides);
+        for (const d of b.up ? [b.dir, opposite(b.dir)] : sides) {
+          const k = !b.up ? 0 : sides.includes(d) ? 2 : 1;
+          if (count[k] < MAX_BELTS) this.beltRises[k].setMatrixAt(count[k]++, m4.compose(spot(b.tile), facing(d), one));
+        }
+      }
+      this.beltRises.forEach((m, k) => { m.count = count[k]; m.instanceMatrix.needsUpdate = true; });
+      for (const b of w.belts) {
+        if (b.up) continue;
         const side = inlet(w, b);
         if (!b.split) { cap(b, b.dir); cap(b, side); }
         if (b.split) { this.beltSplit.setMatrixAt(x++, m4.compose(spot(b.tile), facing(0), one)); continue; }
@@ -1169,10 +1196,10 @@ export class Renderer {
     // Arrows slide along with the belt while the game runs.
     const phase = this.still.matches ? 0.5 : (((w.tick + alpha) / 20) * 2 * bonus(w).belt) % 1;
     let k = 0;
-    const arrow = (b: { tile: number }, dir: Dir, from: Dir, t: number) => {
+    const arrow = (b: Belt, dir: Dir, from: Dir, t: number) => {
       if (k >= MAX_BELTS * 2) return;
-      const p = this.itemSpot(w, b.tile, dir, { res: 'blue', at: t, from });
-      this.beltArrow.setMatrixAt(k++, m4.compose(at.set(p.x, 0.02, p.y), facing(t < 0.5 ? opposite(from) : dir), one));
+      const p = this.itemSpot(w, b, { res: 'blue', at: t, from }, dir);
+      this.beltArrow.setMatrixAt(k++, m4.compose(at.set(p.x, 0.02 + p.h, p.y), leaning(b, t, from, dir), one));
     };
     for (const b of w.belts) {
       // A splitter shows one arrow for each way out.
@@ -1186,8 +1213,8 @@ export class Renderer {
       if (b.split || merges(w, b)) continue;
       const from = inlet(w, b);
       for (const t of [(phase + 0.33) % 1, (phase + 0.67) % 1]) {
-        const p = this.itemSpot(w, b.tile, b.dir, { res: 'blue', at: t, from });
-        this.beltSlats.setMatrixAt(lines++, m4.compose(at.set(p.x, BED + 0.006, p.y), facing(t < 0.5 ? opposite(from) : b.dir), one));
+        const p = this.itemSpot(w, b, { res: 'blue', at: t, from });
+        this.beltSlats.setMatrixAt(lines++, m4.compose(at.set(p.x, BED + 0.006 + p.h, p.y), leaning(b, t, from, b.dir), one));
       }
     }
     this.beltSlats.count = lines;
@@ -1198,13 +1225,13 @@ export class Renderer {
     q.identity();
     for (const b of w.belts) for (const i of b.items) {
       if (n[i.res] >= MAX_ITEMS) continue;
-      const now = this.itemSpot(w, b.tile, b.dir, i), was = this.itemAt.get(i) ?? now;
-      this.items[i.res].setMatrixAt(n[i.res]++, m4.makeTranslation(was.x + (now.x - was.x) * alpha, ON_BELT, was.y + (now.y - was.y) * alpha));
+      const now = this.itemSpot(w, b, i), was = this.itemAt.get(i) ?? now;
+      this.items[i.res].setMatrixAt(n[i.res]++, m4.makeTranslation(was.x + (now.x - was.x) * alpha, ON_BELT + was.h + (now.h - was.h) * alpha, was.y + (now.y - was.y) * alpha));
     }
     for (const r of RESOURCES) { this.items[r].count = n[r]; this.items[r].instanceMatrix.needsUpdate = true; }
 
     (this.beltPlan.material as THREE.MeshBasicMaterial).color.set(planOk ? '#8fd0ff' : C.bad);
-    plan?.forEach((b, k) => this.beltPlan.setMatrixAt(k, m4.compose(spot(b.tile), facing(b.dir), one)));
+    plan?.forEach((b, k) => this.beltPlan.setMatrixAt(k, m4.compose(spot(b.tile).setY(b.up ? SPAN.top : 0), facing(b.dir), one)));
     this.beltPlan.count = plan?.length ?? 0;
     this.beltPlan.instanceMatrix.needsUpdate = true;
   }
@@ -1659,7 +1686,7 @@ export class Renderer {
       return up || ranks ? [{ id: b.id, text: up ? 'Upgrade' : '★'.repeat(ranks), warn: up, health: 1, ...this.toScreen(m.x + down.x, m.y + down.y, this.rise(b)) }] : [];
     }), { id: w.buildings[0].id, text: maze ? 'Way out' : `${w.siege.lives} ${w.siege.lives === 1 ? 'life' : 'lives'} left`, warn: !maze && w.siege.lives <= 5, health: 1, ...this.toScreen(c.x, c.y + 2.2) }]; }
     // The end of a line that leads nowhere gets a note, since it will not carry anything.
-    const loose = w.belts.filter((b) => !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
+    const loose = w.belts.filter((b) => !b.up && !destination(w, b) && !beltAt(w, b.tile + DX[b.dir] + DY[b.dir] * w.size)).map((b) => ({
       id: -1 - b.tile, text: 'Leads nowhere', warn: true, health: 1,
       ...this.toScreen((b.tile % w.size) + 0.5, Math.floor(b.tile / w.size) + 0.9),
     }));

@@ -1,5 +1,6 @@
 import { CRAFTS_HELD, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
-import { accepts, ammoRoom, buildingAt, canTake, collects, feeds, getBuilding, getCore, inputsOf, intake, isStore, loadTurret, partNeed, passesUnder, perCraft, space } from './sim';
+import { railsAt } from './trains';
+import { accepts, ammoRoom, buildingAt, canTake, collects, feeds, getBuilding, getCore, type BeltPlan, inputsOf, intake, isStore, loadTurret, partNeed, passesUnder, perCraft, space } from './sim';
 import { bonus, craftTicks } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
@@ -14,6 +15,8 @@ import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } 
 //  - A belt pointing into another belt merges with it.
 //  - A belt with several ways out is a splitter. It sends items out each way in turn, skipping any
 //    that is blocked or has no use for the item.
+//  - A bridge takes a belt straight over other belts, one storey up and no higher. It runs from a belt that points
+//    into it down to the next tile, and never touches what is underneath.
 
 export const DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
 const SPEED = BELT.speed / TICKS_PER_SECOND;
@@ -44,6 +47,8 @@ interface Net {
   rev: number;
   buildings: string;
   at: Map<number, Belt>;
+  /** The bridges, one storey up. */
+  top: Map<number, Belt>;
   /** Downstream belts first, so a whole line can move in one tick. */
   order: Belt[];
   /** The ways out of each belt that lead to something. */
@@ -72,22 +77,22 @@ function net(w: World): Net {
   if (old?.stamp === now) return old;
   const key = w.buildings.map((b) => b.id).join();
   if (old && old.rev === w.beltRev && old.buildings === key) { old.stamp = now; return old; }
-  const at = new Map(w.belts.map((b) => [b.tile, b]));
-  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, order: [], ports: new Map(), feeders: new Map(), under: new Map(), route: new Map(), far: new Map(), source: new Map(), held: new Set(), coming: { tick: -1, to: new Map() } };
+  const at = new Map(w.belts.filter((b) => !b.up).map((b) => [b.tile, b])), top = new Map(w.belts.filter((b) => b.up).map((b) => [b.tile, b]));
+  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, top, order: [], ports: new Map(), feeders: new Map(), under: new Map(), route: new Map(), far: new Map(), source: new Map(), held: new Set(), coming: { tick: -1, to: new Map() } };
   const building = (t: number) => (t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size)));
 
   for (const b of w.belts) {
-    const over = building(b.tile);
+    const over = b.up ? undefined : building(b.tile);
     if (over) n.under.set(b, over.id);
     const ports: Port[] = [];
     for (const dir of waysOut(b)) {
-      const t = neighbour(w, b.tile, dir), nb = at.get(t);
+      const t = neighbour(w, b.tile, dir), deck = top.get(t), nb = deck?.dir === dir ? deck : at.get(t);
       if (nb) {
         // Two belts pointing at each other do not connect.
         if (!waysOut(nb).includes(opposite(dir))) ports.push({ dir, belt: nb, route: NOWHERE });
         continue;
       }
-      const into = building(t);
+      const into = b.up ? undefined : building(t);
       // Pointing on from under a turret into the rest of the same turret is not a second stop.
       if (into && into !== over && (BUILDINGS[into.type].turret || !passesUnder(into.type))) {
         ports.push({ dir, into: into.id, route: { stops: [into.id], ends: [into.id] } });
@@ -121,6 +126,7 @@ function net(w: World): Net {
     }
   }
   for (const b of w.belts) {
+    if (b.up) continue;
     const o = building(neighbour(w, b.tile, opposite(b.dir)));
     if (o && !BUILDINGS[o.type].lab && !passesUnder(o.type) && !n.route.get(b)!.ends.includes(o.id)) n.source.set(b, o.id);
   }
@@ -131,7 +137,62 @@ function net(w: World): Net {
 const leadsTo = (n: Net, from: Belt, to: Belt) => n.ports.get(from)!.some((p) => p.belt === to);
 /** Whether several lines come together on a belt. */
 export const merges = (w: World, b: Belt) => (net(w).feeders.get(b)?.length ?? 0) > 1;
+/** The belt on the ground there. */
 export const beltAt = (w: World, tile: number) => net(w).at.get(tile);
+/** The bridge there. */
+export const deckAt = (w: World, tile: number) => net(w).top.get(tile);
+/** The sides on which a belt runs onto a bridge or comes off one, or on a bridge, on which that goes on. */
+export function rises(w: World, b: Belt): Dir[] {
+  const n = net(w);
+  return [...n.ports.get(b)!.filter((p) => p.belt?.up).map((p) => p.dir), ...(n.feeders.get(b) ?? []).filter((f) => f.b.up).map((f) => opposite(f.dir))];
+}
+/** Whether a bridge or one of its ramps takes up a tile, so that nothing can stand on it or pass above it. */
+export const onBridge = (w: World, tile: number) => {
+  const b = beltAt(w, tile);
+  return !!deckAt(w, tile) || (!!b && rises(w, b).length > 0);
+};
+/** Whether a bridge can go where a plan has one: straight across a plain belt, with a belt on the ground or more of the bridge before and after. */
+export function fits(w: World, plan: BeltPlan[], p: BeltPlan): boolean {
+  const under = beltAt(w, p.tile), across = (d: Dir) => d % 2 !== p.dir % 2;
+  const clear = (t: number) => t >= 0 && !w.rocks[t] && !w.high?.[t] && !railsAt(w, t).length && !buildingAt(w, t % w.size, Math.floor(t / w.size));
+  if (!clear(p.tile) || (!under && !deckAt(w, p.tile))) return false;
+  if (under && (!waysOut(under).every(across) || rises(w, under).length || (net(w).feeders.get(under) ?? []).some((f) => !across(f.dir)))) return false;
+  return [p.dir, opposite(p.dir)].every((d) => {
+    const t = neighbour(w, p.tile, d), deck = deckAt(w, t);
+    if (plan.some((o) => o.up && o.tile === t)) return true;
+    return clear(t) && (deck ? !across(deck.dir) : !!beltAt(w, t) || plan.some((o) => o.tile === t));
+  });
+}
+/** What a plan costs. Belts that are already there are free. */
+export const beltCost = (w: World, plan: BeltPlan[]) => plan.reduce((n, { tile, dir, up }) => {
+  const deck = deckAt(w, tile);
+  return n + (up ? (deck ? 0 : BELT.bridge) : beltAt(w, tile) || (deck && deck.dir % 2 === dir % 2) ? 0 : BELT.cost);
+}, 0);
+export const worth = (b: Belt) => (b.up ? BELT.bridge : BELT.cost);
+/** One number for each belt, even where a bridge runs over another. For those on the ground it is the tile. */
+export const beltKey = (w: World, b: Belt) => b.tile + (b.up ? w.size * w.size : 0);
+
+/**
+ * Takes belts away and returns them. A bridge goes as a whole, with the belts that run onto it, or those would push
+ * into the belt underneath. A splitter that lost a branch goes on with the ways out it has left.
+ */
+export function cutBelts(w: World, first: Belt[]): Belt[] {
+  const n = net(w), gone = new Set(first);
+  for (const b of gone) {
+    if (!b.up) continue;
+    for (const p of n.ports.get(b)!) if (p.belt?.up) gone.add(p.belt);
+    for (const f of n.feeders.get(b) ?? []) if (f.b.up || n.ports.get(f.b)!.length < 2) gone.add(f.b);
+  }
+  for (const b of w.belts) {
+    if (!b.split || gone.has(b)) continue;
+    const lost = n.ports.get(b)!.filter((p) => p.belt && gone.has(p.belt)).map((p) => p.dir), left = waysOut(b).filter((d) => !lost.includes(d));
+    if (left.length) b.dir = left[0];
+    if (left.length > 1) b.split = left.slice(1); else delete b.split;
+  }
+  w.belts = w.belts.filter((b) => !gone.has(b));
+  w.beltRev++;
+  return [...gone];
+}
 /** Where a line ends up: the building it points into, or else the last turret it passes under. */
 export const destination = (w: World, b: Belt) => {
   const r = net(w).route.get(b), id = r && (r.ends[0] ?? r.stops[r.stops.length - 1]);
@@ -153,8 +214,8 @@ export function openings(w: World, id: number): Set<string> {
 }
 
 /** Every belt that is part of the same line: all the way down, and everything that feeds into it. */
-export function wholeLine(w: World, tile: number): number[] {
-  const n = net(w), line = new Set<Belt>(), todo = [n.at.get(tile)];
+export function wholeLine(w: World, from: number | Belt): number[] {
+  const n = net(w), line = new Set<Belt>(), todo = [typeof from === 'number' ? n.at.get(from) : from];
   for (let b = todo.pop(); b; b = todo.pop()) {
     if (line.has(b)) continue;
     line.add(b);
@@ -164,13 +225,13 @@ export function wholeLine(w: World, tile: number): number[] {
     grew = false;
     for (const [b, ports] of n.ports) if (!line.has(b) && ports.some((p) => p.belt && line.has(p.belt))) { line.add(b); grew = true; }
   }
-  return [...line].map((b) => b.tile);
+  return [...line].map((b) => beltKey(w, b));
 }
 
 /** The side a belt is fed from, for drawing: straight behind if possible, else the one side that feeds it. */
 export function inlet(w: World, b: Belt): Dir {
   const n = net(w), back = opposite(b.dir);
-  const feeds = (s: Dir) => { const o = n.at.get(neighbour(w, b.tile, s)); return !!o && leadsTo(n, o, b); };
+  const feeds = (s: Dir) => !!n.feeders.get(b)?.some((f) => f.dir === opposite(s));
   if (feeds(back)) return back;
   const sides = ([0, 1, 2, 3] as Dir[]).filter((s) => !waysOut(b).includes(s) && feeds(s));
   return sides.length === 1 ? sides[0] : back;

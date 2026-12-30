@@ -288,6 +288,7 @@ export const BELT = {
   speed: 2, // tiles per second
   gap: 0.5, // tiles between items, so a full belt carries speed / gap = 4 ore per second
   cost: 1, // blue ore per tile
+  bridge: 4, // blue ore per tile of a bridge over another belt
   hp: 24,
 };
 

@@ -1,4 +1,4 @@
-import { beltAt, destination, neighbour, opposite, waysOut } from '../sim/belts';
+import { beltAt, deckAt, destination, fits, neighbour, opposite, waysOut } from '../sim/belts';
 import { BUILDINGS } from '../sim/data';
 import { buildingAt, isStore, passesUnder, type BeltPlan } from '../sim/sim';
 import type { Dir, World } from '../sim/world';
@@ -11,11 +11,13 @@ import type { Dir, World } from '../sim/world';
  * Drawing away from a belt that already leads somewhere makes a splitter there. So does drawing across one:
  * if the stroke began at nothing that supplies items, both halves run outward, left and right. Going only one
  * tile past it joins it all the same.
+ *
+ * With `bridge` on, drawing straight across a belt goes over it instead, and leaves it alone.
  */
 export class Trace {
   /** Every tile the pointer went through, including those inside buildings. */
   private path: number[];
-  constructor(private w: World, start: number) {
+  constructor(private w: World, start: number, public bridge = false) {
     this.path = [this.entry(start)];
     if (this.path[0] !== start) this.to(start);
   }
@@ -37,10 +39,20 @@ export class Trace {
   /** Went one tile too far while drawing into a belt that leads somewhere, with nothing there. That still means joining it. */
   private get overshot(): boolean {
     const { w, path } = this, n = path.length, tip = path[n - 1], joined = n > 2 ? beltAt(w, path[n - 2]) : undefined;
-    if (!joined || beltAt(w, tip) || beltAt(w, path[n - 3]) || !this.open(tip) || !destination(w, joined)) return false;
+    if (this.bridge || !joined || beltAt(w, tip) || beltAt(w, path[n - 3]) || !this.open(tip) || !destination(w, joined)) return false;
     const on = neighbour(w, tip, this.dir(path[n - 2], tip)!);
     return on < 0 || (!this.building(on) && !beltAt(w, on));
   }
+
+  /** Whether the path goes straight over a belt at this point. */
+  private over(i: number): boolean {
+    const { w, path } = this, on = beltAt(w, path[i]);
+    if (!this.bridge || !on || i < 1 || i >= path.length - 1) return false;
+    const d = this.dir(path[i - 1], path[i]);
+    return d !== null && d === this.dir(path[i], path[i + 1]) && waysOut(on).some((o) => o % 2 !== d % 2) && deckAt(w, path[i])?.dir !== d;
+  }
+  /** Something is in the way of a bridge. */
+  get blocked(): boolean { const plan = this.belts(); return plan.some((p) => p.up && !fits(this.w, plan, p)); }
 
   /** The path without its last belt or last stretch under a turret: what stops there points into it instead. */
   private get kept(): number[] {
@@ -66,6 +78,8 @@ export class Trace {
       if (seen >= 0) { this.path.length = seen + 1; continue; }
       // Never against the direction of a belt.
       const on = beltAt(this.w, t);
+      const deck = deckAt(this.w, t);
+      if (deck && neighbour(this.w, t, deck.dir) === this.path[this.path.length - 1]) return;
       if (on && waysOut(on).some((d) => neighbour(this.w, t, d) === this.path[this.path.length - 1])) return;
       this.path.push(t);
     }
@@ -121,10 +135,11 @@ export class Trace {
 
   belts(): BeltPlan[] {
     const { path, kept, end, w } = this, out: BeltPlan[] = [];
-    const cross = kept.findIndex((t, i) => i > 0 && !!beltAt(w, t));
+    const cross = kept.findIndex((t, i) => i > 0 && !!beltAt(w, t) && !this.over(i));
     const outward = cross > 0 && !this.supplied();
-    const add = (tile: number, dir: Dir) => {
-      const old = beltAt(w, tile);
+    const add = (tile: number, dir: Dir, up: boolean) => {
+      if (up) { out.push({ tile, dir, up }); return; }
+      const deck = deckAt(w, tile), old = deck && deck.dir % 2 === dir % 2 ? deck : beltAt(w, tile);
       if (old && waysOut(old).includes(dir)) return;
       // A belt that already leads somewhere keeps doing so and gets another way out. A loose end is turned.
       const split = !!old && (!!destination(w, old) || out.some((o) => o.tile === tile));
@@ -138,12 +153,12 @@ export class Trace {
         const first = this.building(path[0]);
         if (i < cross && first && this.building(tile) === first) return;
         const back = behind ?? (ahead === null ? null : opposite(ahead));
-        if (back !== null) add(tile, back);
+        if (back !== null) add(tile, back, this.over(i));
         if (i < cross) return;
       }
       const dir = ahead ?? (behind === null ? null : opposite(behind));
-      if (dir !== null) add(tile, dir);
-      else if (!beltAt(w, tile)) add(tile, 0);
+      if (dir !== null) add(tile, dir, this.over(i));
+      else if (!beltAt(w, tile)) add(tile, 0, false);
     });
     return out;
   }

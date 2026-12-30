@@ -106,6 +106,8 @@ export interface BeltItem {
 export interface Belt {
   tile: number;
   dir: Dir;
+  /** A bridge: it runs one storey up, over whatever belt is on the same tile. */
+  up?: true;
   /** Splitter: further ways out besides `dir`, and whose turn it is. */
   split?: Dir[];
   turn?: number;

@@ -1,8 +1,8 @@
-import { beltAt, destination, merges } from '../sim/belts';
+import { beltAt, beltCost, deckAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
 import { UPGRADES, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { TRAIN, EFFECTS, GATE, LAND, MARKS, BELT, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
+import { TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { heartAfter, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
@@ -70,7 +70,7 @@ const KEYS = {
     ['Q, E', 'Turn the view'],
     ['1 to 4', 'Place a building. Hold Shift to place several'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
-    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off or across one to split'],
+    ['5', 'Draw belts: hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off its side to split, across it to go over on a bridge. R makes crossings split instead'],
     ['Drone networks', 'Drones only work inside their own network: the circle around the Core, or around a mast. Use belts or trains to move things between them'],
     ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
     ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track'],
@@ -690,7 +690,7 @@ export class Hud {
 
   private panel(w: World) {
     const { ghost, selected, building, tool, trace } = this.input;
-    const belt = this.input.belt === null ? undefined : beltAt(w, this.input.belt);
+    const belt = this.input.belt === null ? undefined : deckAt(w, this.input.belt) ?? beltAt(w, this.input.belt);
     const b = building === null ? undefined : getBuilding(w, building);
     const small = SMALL.matches, foe = small && !b && !ghost && !tool ? w.enemies.find((e) => e.id === this.input.enemy) : undefined;
     const line = b || belt || foe || tool || ghost ? undefined : linesOf(w).find((l) => l.id === this.input.line);
@@ -733,6 +733,8 @@ export class Hud {
     document.body.classList.toggle('aiming', small && aims);
     if (aims) for (const a of Object.keys(AIMS)) attr($(`aim-${a}`), 'aria-pressed', (b!.aim ?? 'first') === a);
     text('p-zone-text', small ? 'Move' : 'Move to another network');
+    $('p-bridge').hidden = tool !== 'belt';
+    text('p-bridge-text', small ? (this.input.bridge ? 'Bridge' : 'Split') : this.input.bridge ? 'Crossings: bridge' : 'Crossings: split');
     $('p-turn').hidden = !ghost || !canTurn(ghost.type);
     $('p-zone').hidden = !w.zones || !!tool || !!ghost || !selected.size || zones(w).length < 2;
     $('cancel-drone').hidden = !!tool || !!ghost || b?.type !== 'core' || !b.queue;
@@ -756,11 +758,12 @@ export class Hud {
       text('p-title', w.siege ? 'Sell' : 'Remove');
       text('p-text', w.siege ? (n ? `${n} ${w.siege.maze ? (n === 1 ? 'square' : 'squares') : n === 1 ? 'turret' : 'turrets'}` : this.input.touch ? (w.siege.maze && locked(w) ? 'Nothing can be sold until this wave is gone.' : 'Tap to sell. Hold, then drag, for an area.') : 'Click a turret, or drag over several, to sell them.') : n + belts ? `${n} ${n === 1 ? 'building' : 'buildings'} and ${belts} ${belts === 1 ? 'belt' : 'belts'}` : this.input.touch ? 'Tap to remove. Hold, then drag, for an area.' : 'Drag over an area to clear everything in it except the Core.');
     } else if (tool === 'belt') {
-      const cost = trace ? trace.belts().filter((t) => !beltAt(w, t.tile)).length * BELT.cost : 0, have = totalOre(w, 'blue');
+      const cost = trace ? beltCost(w, trace.belts()) : 0, overs = trace ? trace.belts().filter((t) => t.up).length : 0, have = totalOre(w, 'blue');
       text('p-title', 'Belt');
-      text('p-text', !trace ? 'Hold and trace a path from storage or a machine. Draw on through turrets to feed a whole row.'
+      text('p-text', !trace ? 'Hold and trace a path from storage or a machine. Draw on through turrets to feed them, and across belts to bridge them.'
         : trace.turnsAtOnce ? 'Go one tile straight out of the building before turning, or it takes nothing from it.'
-        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
+        : trace.blocked ? 'No room for a bridge. It crosses plain, straight belts, with a free tile before and after them.'
+        : cost > have ? `${cost} ${NOUN.blue} needed, you have ${have}` : `${cost} ${NOUN.blue}${overs ? `, over ${overs === 1 ? 'one belt' : `${overs} belts`}` : ''}${trace.belts().some((t) => t.split) ? ', with a splitter' : ''}${trace.end === null ? '. Trace into a building to connect it' : beltAt(w, trace.end) ? ', merging into the other belt' : ', connected'}${trace.tiles.length && w.ore[trace.tiles[0]] > 0 ? '. Belts don’t mine: start from a depot that drones fill' : ''}`);
     } else if (ghost && w.siege) {
       const t = wareOf(ghost.type)!, short = Math.ceil(t.cost - w.siege.cash);
       text('p-title', BUILDINGS[ghost.type].name);
@@ -785,7 +788,7 @@ export class Hud {
         : `${RESOURCES.filter((r) => d.cost[r]).map((r) => `${b.delivered[r]} of ${d.cost[r]} ${NOUN[r]}`).join(', ')} delivered. Drones on it: ${crewOf(w, b.id)}`);
     } else if (belt) {
       const d = destination(w, belt);
-      text('p-title', belt.split ? 'Splitter' : merges(w, belt) ? 'Merger' : 'Belt');
+      text('p-title', belt.up ? 'Belt bridge' : belt.split ? 'Splitter' : merges(w, belt) ? 'Merger' : 'Belt');
       text('p-text', d ? `Carries up to ${per(beltRate(w))} items a second. Delivers to: ${d.type === 'depot' ? `${RES_NAMES[d.holds].toLowerCase()} depot` : BUILDINGS[d.type].name}` : 'Leads nowhere. Extend it into a building.');
     } else if (line) {
       text('p-title', 'Train line');

@@ -1,5 +1,5 @@
 import { BUILDINGS, NOUN, RESOURCES, TICKS_PER_SECOND, TRAIN, amounts, type Amounts, type Res, footprint } from './data';
-import { beltAt, neighbour } from './belts';
+import { beltAt, neighbour, onBridge } from './belts';
 import { ram } from './combat';
 import { reserved } from './missions';
 import { bonus } from './research';
@@ -86,7 +86,7 @@ function route(w: World, from: number, to: number, a: Building | undefined, z: B
   const mouths = (b: Building) => lanes(w, b).map((l) => ({ tile: l.tiles[INSIDE - 1], dir: l.dir }));
   const doors = z && mouths(z), enters = (t: number, d: Dir) => !!doors?.some((m) => m.tile === t && (m.dir + 2) % 4 === d);
   const open = (t: number, d: Dir) => {
-    if (w.rocks[t] === 1 || used.has(t) || reserved(w, t)) return false;
+    if (w.rocks[t] === 1 || used.has(t) || reserved(w, t) || onBridge(w, t)) return false;
     return buildings(w).has(t) ? enters(t, d) : crossable(w, t, d);
   };
   // Best is a stretch straight out of a station, as long as the locomotive that waits there.

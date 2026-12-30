@@ -1,6 +1,6 @@
 import './style.css';
-import { beltAt, wholeLine } from './sim/belts';
-import { GATE, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
+import { beltAt, beltCost, beltKey, deckAt, wholeLine } from './sim/belts';
+import { GATE, BUILDINGS, RESOURCES, TICKS_PER_SECOND, TOWER_TYPES, type BuildingType } from './sim/data';
 import { UPGRADES, allowed, unlocked } from './sim/research';
 import { zones } from './sim/zones';
 import { INSIDE, linesOf } from './sim/trains';
@@ -135,8 +135,9 @@ const raise = (all = false) => { if (input.building !== null) send(getBuilding(w
 const demolish = () => { if (input.building !== null) send({ type: 'demolish', id: input.building }); };
 function removeBelts(all: boolean) {
   if (input.line !== null) { send({ type: 'lift-rail', id: input.line }); input.line = null; return; }
-  if (input.belt === null) return;
-  send({ type: 'remove-belts', tiles: all ? wholeLine(world, input.belt) : [input.belt] });
+  const picked = input.belt === null ? undefined : deckAt(world, input.belt) ?? beltAt(world, input.belt);
+  if (!picked) return;
+  send({ type: 'remove-belts', tiles: all ? wholeLine(world, picked) : [beltKey(world, picked)], exact: true });
   input.belt = null;
 }
 
@@ -180,7 +181,7 @@ function onKey(k: string) {
   if (k === 'o') flip();
   if (k === 'u' && !world.siege && !input.tool && !input.ghost) raise();
   if (k === 'v') toggleRepair();
-  if (k === 'r' && !input.turn()) toggleAuto();
+  if (k === 'r' && !input.turn() && !input.swapBridge()) toggleAuto();
   // X only ever picks up the remove tool, so it can't destroy whatever happens to be selected.
   if (k === 'x') input.use('remove');
   if (k === 'delete') {
@@ -232,6 +233,7 @@ $('remove-line').onclick = () => removeBelts(true);
 $('remove-tile').onclick = () => removeBelts(false);
 for (const t of ['belt', 'shield', 'rail', 'remove'] as const) $(t).onclick = () => input.use(t);
 $('p-turn').onclick = () => input.turn();
+$('p-bridge').onclick = () => input.swapBridge();
 $('p-zone').onclick = () => input.pickZone();
 $('p-close').onclick = () => { if (!input.cancelTool()) input.reset(); };
 $('build-open').onclick = () => { hud.open = !hud.open; };
@@ -321,9 +323,9 @@ function frame(now: number) {
     owed--;
   }
   const plan = input.trace?.belts() ?? null;
-  const cost = plan ? plan.filter((b) => !beltAt(world, b.tile)).length * BELT.cost : 0;
+  const cost = plan ? beltCost(world, plan) : 0;
   renderer.watched = input.enemy;
-  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue'), input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
+  renderer.draw(world, owed, now / 1000, input.selected, input.building, input.ghost, plan, cost <= totalOre(world, 'blue') && !input.trace?.blocked, input.belt, input.plan(), input.area(), input.rail() ?? doomedRail(), input.net());
   hud.update(world, speed, now / 1000);
   sound.update(speed > 0 && !world.lost && !waits);
   if ($<HTMLDialogElement>('shop').open) { if (waits || !world.siege) $<HTMLDialogElement>('shop').close(); else drawShop(); }
