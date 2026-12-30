@@ -740,6 +740,35 @@ function pickUp(d: Drone, from: Building, r: Res, most: number) {
   from.ore[r] -= n;
   d.cargo += n;
   d.cargoType = r;
+  if (d.src) d.src.got = true;
+}
+
+/** The place a drone is on its way to for one of these items, as long as there is something left. */
+function heading(w: World, d: Drone, to: number, of: readonly Res[], ok: (b: Building) => boolean): { from: Building; res: Res } | undefined {
+  const s = d.src, from = s && !s.got && s.to === to && of.includes(s.res) ? getBuilding(w, s.id) : undefined;
+  return from && canTake(from, s!.res) && ok(from) ? { from, res: s!.res } : undefined;
+}
+/** Picks where to fetch an item for a building: the shortest trip for what there is to get, not counting what others are already coming for. */
+function fetchFrom(w: World, d: Drone, to: number, r: Res, goal: { x: number; y: number }, ok: (b: Building) => boolean): Building | undefined {
+  const claimed = new Map<number, number>();
+  for (const o of w.drones) if (o !== d && o.src && !o.src.got && o.src.res === r && !o.cargo && placeOf(o.job) === o.src.to) claimed.set(o.src.id, (claimed.get(o.src.id) ?? 0) + carry(w));
+  let best: Building | undefined, least = Infinity;
+  for (const b of w.buildings) {
+    if (!canTake(b, r) || !ok(b)) continue;
+    const c = centre(b), n = Math.min(carry(w), b.ore[r] - (claimed.get(b.id) ?? 0));
+    // If all of it is spoken for everywhere, the nearest one has to do.
+    const trip = (Math.hypot(c.x - d.x, c.y - d.y) + Math.hypot(c.x - goal.x, c.y - goal.y) + 2) / Math.max(n, 0.01);
+    if (trip < least) { least = trip; best = b; }
+  }
+  if (best) d.src = { id: best.id, res: r, to };
+  return best;
+}
+/** Nothing to fetch right now: waits where it last got some, ready for more. False if there is no such place. */
+function waitForMore(w: World, d: Drone, to: number, of: readonly Res[]): boolean {
+  const s = d.src, b = s && s.to === to && of.includes(s.res) ? getBuilding(w, s.id) : undefined;
+  if (!b?.done) return false;
+  waitAt(w, d, b);
+  return true;
 }
 
 function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
@@ -785,7 +814,7 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
     }
     return;
   }
-  const r = want.find(stocked);
+  const c = centre(site), going = heading(w, d, site.id, want, () => true), r = going?.res ?? want.find(stocked);
   if (!r) {
     const other = nearest(w, d.x, d.y, (b) => isOpen(b) && b !== site && mayGo(b) && needs(w, b, d).some(stocked));
     d.status = 'no-ore';
@@ -793,9 +822,10 @@ function stepBuild(w: World, d: Drone, siteId: number, ev: GameEvent[]) {
     // An upgrade can wait. Drones are sent again once its parts have been made.
     else if (site.done) { d.job = d.prev; d.prev = null; }
     else if (d.prev?.kind === 'mine') d.gathering = true;
+    else waitForMore(w, d, site.id, want);
     return;
   }
-  const c = centre(site), from = nearest(w, c.x, c.y, (b) => canTake(b, r))!;
+  const from = going?.from ?? fetchFrom(w, d, site.id, r, c, () => true)!;
   d.status = 'building';
   if (flyToBuilding(w, d, from)) pickUp(d, from, r, Math.min(carry(w), unclaimed(w, site, d, r)));
 }
@@ -835,7 +865,8 @@ function stepFeed(w: World, d: Drone, id: number) {
     .sort((a, b) => m.ore[a] + coming(a) - m.ore[b] - coming(b));
   const ready = short.filter((r) => source(r));
   // Drones that set out together each fetch something different.
-  const next = ready[crew.filter((o) => !o.cargo && o.id < d.id).length % ready.length] as Res | undefined;
+  const ours = (b: Building) => b !== m && inNet(w, d, b), going = d.cargo ? undefined : heading(w, d, id, short, ours);
+  const next = going?.res ?? (ready[crew.filter((o) => !o.cargo && o.id < d.id).length % ready.length] as Res | undefined);
   if (d.cargo) {
     const room = intake(m, d.cargoType);
     if (room < 1) {
@@ -854,12 +885,12 @@ function stepFeed(w: World, d: Drone, id: number) {
   }
   if (!next) {
     d.status = short.length ? 'no-ore' : 'standing-by';
-    if (short.length) waitHere(w, d);
+    if (short.length) { if (!waitForMore(w, d, id, short)) waitHere(w, d); }
     else waitAt(w, d, m);
     return;
   }
   d.status = 'supplying';
-  const from = source(next)!;
+  const from = going?.from ?? fetchFrom(w, d, id, next, c, ours)!;
   if (flyToBuilding(w, d, from)) pickUp(d, from, next, lab ? Math.min(carry(w), intake(m, next), m.asks![next]! - coming(next)) : shop ? Math.min(carry(w), intake(m, next)) : several ? Math.min(carry(w), most(next)) : carry(w));
 }
 
@@ -925,9 +956,10 @@ function stepSupply(w: World, d: Drone, job: { turret: number }) {
     return;
   }
   // With everything full, stand ready with a load for the turret it was sent to.
-  let get: ReturnType<typeof shotSource>;
-  for (const t of mine.length ? mine : [post]) if ((get = shotSource(w, d, t))) break;
-  if (!get) { d.status = 'no-ore'; waitHere(w, d); return; }
+  const wanting = mine.length ? mine : [post], shots = [...new Set(wanting.flatMap((t) => BUILDINGS[t.type].turret!.feeds))], ours = (b: Building) => inNet(w, d, b);
+  let get = heading(w, d, post.id, shots, ours);
+  if (!get) for (const t of wanting) if ((get = shotSource(w, d, t))) { get.from = fetchFrom(w, d, post.id, get.res, centre(t), ours)!; break; }
+  if (!get) { d.status = 'no-ore'; if (!waitForMore(w, d, post.id, shots)) waitHere(w, d); return; }
   d.status = 'supplying';
   if (flyToBuilding(w, d, get.from)) pickUp(d, get.from, get.res, carry(w));
 }
@@ -947,7 +979,9 @@ function stepRefill(w: World, d: Drone, turret: number) {
     back();
     return;
   }
-  const get = shotSource(w, d, t);
+  const ours = (b: Building) => inNet(w, d, b);
+  let get = heading(w, d, turret, BUILDINGS[t.type].turret!.feeds, ours);
+  if (!get && (get = shotSource(w, d, t))) get.from = fetchFrom(w, d, turret, get.res, centre(t), ours)!;
   if (!get) { back(); return; }
   if (flyToBuilding(w, d, get.from)) pickUp(d, get.from, get.res, carry(w));
 }

@@ -39,6 +39,8 @@ export interface Drone {
   status: DroneStatus;
   /** The building it waits at, because that has no room for it or nothing to give. */
   holding?: number;
+  /** Where it fetches something, what, and for which building. It stays with that until it gets there or nothing is left. `got`: it has been there. */
+  src?: { id: number; res: Res; to: number; got?: true };
   /** The mast whose network it belongs to. Without one it is the Core's. */
   zone?: number;
 }
