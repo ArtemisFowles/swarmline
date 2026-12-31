@@ -1,7 +1,7 @@
 import { CRAFTS_HELD, BELT, BUILDINGS, RESOURCES, TICKS_PER_SECOND, type Res } from './data';
 import { railsAt } from './trains';
 import { accepts, ammoRoom, buildingAt, canTake, collects, feeds, getBuilding, getCore, type BeltPlan, inputsOf, intake, isStore, loadTurret, partNeed, passesUnder, perCraft, space } from './sim';
-import { bonus, craftTicks } from './research';
+import { bonus, craftTicks, recipeOf } from './research';
 import { stamp, type Belt, type BeltItem, type Building, type Dir, type World } from './world';
 
 // Belts. The rules, for the player and for this code:
@@ -275,6 +275,8 @@ function deliver(w: World, b: Building, r: Res): boolean {
 
 /** Combines several ingredients, so a line has to bring them in step. */
 const combines = (b: Building) => !!BUILDINGS[b.type].makes && inputsOf(b).length > 1;
+/** A machine that has no room left for what it makes. */
+const stuck = (b: Building) => { const c = recipeOf(b); return !!c && b.ore[c.to] + c.toCount > BUILDINGS[b.type].storage[c.to]; };
 const endsOf = (w: World, route: Route) => route.ends.map((id) => getBuilding(w, id)!);
 const takersOf = (ends: Building[], r: Res) => ends.filter((e) => canHold(e, r));
 /** Items on belts that can reach any of these buildings, or with `only`, that cannot go anywhere else. */
@@ -294,6 +296,26 @@ const level = (w: World, n: Net, to: Building[], r: Res, only = false) =>
   (coming(w, n, to, r, only) + to.reduce((k, b) => k + (isStore(b) ? 0 : b.ore[r]), 0)) / Math.max(1, to.length);
 
 /**
+ * How much of an item one of these buildings has or can count on. What is past the last splitter belongs to the one it
+ * leads to. The rest goes to whoever has least, as splitters see to. So one that is full, with a queue in front of it,
+ * says nothing about the others.
+ */
+function share(w: World, n: Net, all: Building[], e: Building, r: Res): number {
+  if (all.length < 2) return level(w, n, all, r);
+  const sure = all.map((b) => coming(w, n, [b], r, true)), own = all.map((b, i) => sure[i] + (isStore(b) ? 2 * CRAFTS_HELD : b.ore[r]));
+  let loose = Math.max(0, coming(w, n, all, r) - sure.reduce((a, b) => a + b, 0)), least = 0;
+  const low = [...own].sort((a, b) => a - b);
+  for (let i = 0; i < low.length; i++) {
+    // Fill up the lowest ones together until they are level with the next.
+    const step = i + 1 < low.length ? (low[i + 1] - low[i]) * (i + 1) : Infinity;
+    least = low[i] + Math.min(loose, step) / (i + 1);
+    if (loose <= step) break;
+    loose -= step;
+  }
+  return Math.max(own[all.indexOf(e)], least);
+}
+
+/**
  * How well stocked the machines at the end of a line are with an item, counting what is on its way, or Infinity
  * if they need no more. Only for lines to machines with several ingredients: with both on one belt, sending too
  * much of one would block the other. Anything else is always 0.
@@ -303,19 +325,23 @@ function supply(w: World, n: Net, b: Belt, route: Route, r: Res): number {
   if (!ends.some((e) => combines(e) || collects(e))) return 0;
   const takers = takersOf(ends, r);
   if (!takers.length) return 0;
-  const have = level(w, n, takers, r), shop = takers.find((e) => collects(e));
+  const all = level(w, n, takers, r), shop = takers.find((e) => collects(e));
   // Where a line splits, only as much is on the way as gets used up in the time it takes. Otherwise two ingredients fill the belt, and a third can't get on.
   const trip = n.far.get(b)! / (SPEED * bonus(w).belt);
-  const wants = takers.some((e) => {
+  let least = Infinity;
+  for (const e of takers) { const have = collects(e) || isStore(e) ? all : share(w, n, takers, e, r); if (have < least && short(e, have)) least = have; }
+  return shop && least < Infinity ? all / partNeed(shop, r) : least;
+
+  function short(e: Building, have: number): boolean {
     if (collects(e)) return have < partNeed(e, r);
     if (isStore(e)) return space(e, r) > coming(w, n, takers, r);
     if (!combines(e)) return have < 2 * CRAFTS_HELD * perCraft(e, r);
     // Never further ahead of the other ingredient than fits inside, or it would block the line for it.
-    const other = Math.min(...inputsOf(e).filter((k) => k !== r).map((k) => level(w, n, takersOf(ends, k), k) / perCraft(e, k)));
-    const crafts = have / perCraft(e, r), most = ends.length > 1 ? CRAFTS_HELD + 1 + (1.2 * trip) / craftTicks(w, e) : Infinity;
+    const other = Math.min(...inputsOf(e).filter((k) => k !== r).map((k) => share(w, n, takersOf(ends, k), e, k) / perCraft(e, k)));
+    // One whose product piles up can't go on, so it gets no more than it has room for.
+    const crafts = have / perCraft(e, r), most = ends.length > 1 && stuck(e) ? CRAFTS_HELD : ends.length > 1 ? CRAFTS_HELD + 1 + (1.2 * trip) / craftTicks(w, e) : Infinity;
     return have < MOST_COMING && crafts < most && crafts - other < CRAFTS_HELD;
-  });
-  return !wants ? Infinity : shop ? have / partNeed(shop, r) : have;
+  }
 }
 function sent(n: Net, route: Route, r: Res) {
   for (const c of n.coming.to.values()) if (reaches(c, route)) c.count[r] = (c.count[r] ?? 0) + 1;

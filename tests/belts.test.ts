@@ -306,6 +306,27 @@ describe('splitters', () => {
     expect(to.ore.blue).toBeGreaterThan(60);
     expect([full.ore.blue, red.ore.blue]).toEqual([100, 0]);
   });
+  it('keeps supplying one assembler while the other on the same belt is full', () => {
+    const w = empty(), rich = () => { getCore(w).ore.blue = 150; };
+    rich();
+    const stock = [['plate', 40, 20], ['screw', 20, 10], ['sprocket', 14, 40]].map(([r, x, y]) => add(w, 'depot', x as number, y as number, {}, r as Res));
+    const top = add(w, 'assembler', 20, 19, {}, 'sprocket'), low = add(w, 'assembler', 20, 40, {}, 'shell');
+    // One belt of plates from the depot. It splits, and the way to the lower one is long, with room for many plates.
+    lay(w, [40, 20], [22, 20]); rich(); lay(w, [33, 20], [33, 41], [22, 41]); rich(); lay(w, [20, 10], [20, 19]); lay(w, [14, 41], [20, 41]);
+    let made = 0;
+    const go = (seconds: number) => { made = 0; for (let t = 0; t < seconds * TICKS_PER_SECOND; t++) { for (const d of stock) d.ore[d.holds] = 100; step(w); made += top.ore.sprocket; top.ore.sprocket = 0; } };
+    go(150);
+    expect(low.ore.shell).toBe(BUILDINGS.assembler.storage.shell);
+    // One every two seconds is as fast as it can go.
+    go(100);
+    expect(made).toBeGreaterThanOrEqual(49);
+    // A game saved while it was starved starts up again.
+    top.ore.plate = 0;
+    w.belts = w.belts.map((b) => (Math.floor(b.tile / N) === 20 && !b.split ? { ...b, items: [] } : b));
+    w.beltRev++;
+    go(100);
+    expect(made).toBeGreaterThanOrEqual(40);
+  });
   it('keeps full speed when only one way is open', () => {
     const w = empty(), { from, to } = line(w);
     lay(w, [20, 10], [20, 14]); // leads nowhere
