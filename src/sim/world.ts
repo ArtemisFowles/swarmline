@@ -581,10 +581,14 @@ function openWays(w: World) {
     const seen = new Uint8Array(n * n), todo = [Math.floor(mid) * n + Math.floor(mid)];
     seen[todo[0]] = 1;
     for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const [j, ok] of [[i + 1, (i + 1) % n], [i - 1, i % n], [i + n, i + n < n * n], [i - n, i >= n]] as [number, unknown][]) {
-      if (ok && !seen[j] && !w.rocks[j]) { seen[j] = 1; todo.push(j); }
+      if (ok && !seen[j] && !w.rocks[j] && !w.high?.[j]) { seen[j] = 1; todo.push(j); }
     }
     if (seen[Math.floor(e.y) * n + Math.floor(e.x)]) continue;
-    for (let t = 0; t <= 1; t += 0.5 / n) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) w.rocks[Math.floor(e.y + (mid - e.y) * t + dy) * n + Math.floor(e.x + (mid - e.x) * t + dx)] = 0;
+    for (let t = 0; t <= 1; t += 0.5 / n) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) {
+      const i = Math.floor(e.y + (mid - e.y) * t + dy) * n + Math.floor(e.x + (mid - e.x) * t + dx);
+      w.rocks[i] = 0;
+      if (w.high) w.high[i] = 0;
+    }
   }
 }
 

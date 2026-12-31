@@ -1,5 +1,5 @@
 import { beltAt, cutBelts, deckAt } from './belts';
-import { TRAIN, LAND, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType, footprint } from './data';
+import { TRAIN, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType, footprint } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
@@ -60,21 +60,25 @@ function field(w: World, goal: number): Float64Array {
   if (calm || goal === BELTS) for (const b of w.belts) if (calm || !owner[b.tile]) reach(b.tile, calm ? SWARM.belt : 0);
   for (let d = 0; d < lists.length; d++) for (const i of lists[d] ?? []) {
     if (dist[i] !== d) continue;
-    const x = i % n, y = (i - x) / n;
+    // Nothing climbs a cliff, only down. A building right at the edge can be bitten from below.
+    const x = i % n, y = (i - x) / n, cliff = !!w.high?.[i] && !owner[i];
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, ny = y + dy, j = ny * n + nx;
-      if (nx < 0 || ny < 0 || nx >= n || ny >= n || w.rocks[j]) continue;
-      reach(j, d + (owner[j] ? SWARM.breakThrough : 1) + (w.high && w.high[i] !== w.high[j] ? LAND.climb.detour : 0));
+      if (nx < 0 || ny < 0 || nx >= n || ny >= n || w.rocks[j] || (cliff && !w.high![j])) continue;
+      reach(j, d + (owner[j] ? SWARM.breakThrough : 1));
     }
   }
   f.maps.set(goal, { dist });
   return dist;
 }
 
+/** Whether a cliff is in the way from one tile to another. */
+const steep = (w: World, owner: Int32Array, from: number, to: number) => !!w.high && !!w.high[to] && !w.high[from] && !owner[to];
+
 /** Best neighbouring tile to step to. Diagonals may not cut past a rock or a building. */
 function nextTile(w: World, dist: Float64Array, owner: Int32Array, x: number, y: number): number {
   const n = w.size;
-  const open = (tx: number, ty: number) => tx >= 0 && ty >= 0 && tx < n && ty < n && dist[ty * n + tx] < Infinity;
+  const open = (tx: number, ty: number) => tx >= 0 && ty >= 0 && tx < n && ty < n && dist[ty * n + tx] < Infinity && !steep(w, owner, y * n + x, ty * n + tx);
   const clear = (tx: number, ty: number) => open(tx, ty) && !owner[ty * n + tx];
   let best = -1, bestD = dist[y * n + x];
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -88,9 +92,14 @@ function nextTile(w: World, dist: Float64Array, owner: Int32Array, x: number, y:
 /** A shot enemy, and any calm ones around it, turn on the turret that fired. */
 function provoke(w: World, victim: Enemy, turret: number) {
   if (w.siege) return;
-  const alive = (id?: number) => id !== undefined && w.buildings.some((b) => b.id === id);
+  const alive = (id?: number) => id !== undefined && w.buildings.some((b) => b.id === id), way = field(w, turret);
   for (const e of w.enemies) {
     if (ENEMIES[e.type ?? 'crawler'].stubborn || Math.hypot(e.x - victim.x, e.y - victim.y) > SWARM.rallyRadius) continue;
+    if (way[Math.floor(e.y) * w.size + Math.floor(e.x)] === Infinity) {
+      // Up on high ground, out of reach. Guards of a nest don't just stand there: they go for the base instead.
+      delete e.home;
+      continue;
+    }
     if (!alive(e.target)) e.target = turret;
     else if (e === victim && e.target !== turret) {
       // Already after another turret: switch only if this one is easier to reach.
@@ -464,14 +473,14 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
     // Guards go for whatever stands close to their nest, and wait when there is nothing.
     const nest = w.tick % 10 ? undefined : w.enemies.find((o) => o.id === e.home);
     let best: number = NEST.wakes;
-    for (const b of nest ? w.buildings : []) { const d = gap(nest!, b); if (d <= best && !BUILDINGS[b.type].neutral) { best = d; e.target = b.id; } }
+    for (const b of nest ? w.buildings : []) { const d = gap(nest!, b); if (d <= best && !BUILDINGS[b.type].neutral && field(w, b.id)[Math.floor(e.y) * w.size + Math.floor(e.x)] < Infinity) { best = d; e.target = b.id; } }
     if (e.target === undefined) return;
   }
   const type = e.type ?? 'crawler', def = ENEMIES[type], digs = type === 'burrower', eats = type === 'raider';
   const n = w.size, all = fields(w), owner = digs ? all.solid : all.owner, tx = Math.floor(e.x), ty = Math.floor(e.y);
   let goal = type === 'breaker' ? PYLONS : eats ? BELTS : digs ? TUNNEL : e.target ?? CALM;
   // Out of reach: do what the others do.
-  if ((goal === PYLONS || goal === BELTS) && field(w, goal)[ty * n + tx] === Infinity) goal = CALM;
+  if (goal !== CALM && field(w, goal)[ty * n + tx] === Infinity) goal = CALM;
   if (digs) {
     // Look a few steps ahead for a shield to go under.
     let t = ty * n + tx;
@@ -544,13 +553,11 @@ function stepEnemy(w: World, e: Enemy, crowd: Crowd, ev: GameEvent[]) {
       vy += dist ? (dy / dist) * push : Math.sin(e.id);
     }
   }
-  // Climbing takes a while, up or down.
-  const climbs = !!w.high && next >= 0 && w.high[next] !== w.high[ty * n + tx];
-  const v = Math.hypot(vx, vy) || 1, s = (def.speed * pace * (climbs ? LAND.climb.pace : 1)) / TICKS_PER_SECOND / Math.max(1, v);
+  const v = Math.hypot(vx, vy) || 1, s = (def.speed * pace) / TICKS_PER_SECOND / Math.max(1, v);
   const walk = (x: number, y: number) => {
     if (x < 0 || y < 0 || x >= n || y >= n) return false;
     const to = Math.floor(y) * n + Math.floor(x);
-    if (w.rocks[to] || (owner[to] && next >= 0)) return false;
+    if (w.rocks[to] || (owner[to] && next >= 0) || steep(w, owner, Math.floor(e.y) * n + Math.floor(e.x), to)) return false;
     e.x = x;
     e.y = y;
     return true;

@@ -220,16 +220,80 @@ describe('wide maps', () => {
     expect(ev.some((o) => o.type === 'notice' && /Nest destroyed/.test(o.text))).toBe(true);
     expect(w.enemies.every((o) => o.home !== e.id)).toBe(true);
   });
-  it('climbing is slow', () => {
-    const w = calm(createWide(3)), n = w.size, full = ENEMIES.crawler.speed / TICKS_PER_SECOND;
-    const paces = w.high!.flatMap((h, i) => (h ? [i] : [])).slice(0, 60).map((i) => {
-      const e = { id: w.nextId++, type: 'crawler' as const, x: (i % n) + 0.5, y: Math.floor(i / n) + 0.5, hp: 20, timer: 0 }, { x, y } = e;
-      w.enemies = [e];
-      step(w);
-      return Math.hypot(e.x - x, e.y - y) / full;
-    });
-    expect(Math.min(...paces)).toBeCloseTo(LAND.climb.pace);
-    expect(Math.max(...paces)).toBeCloseTo(1);
+  /** Flat ground with nothing on it but the Core, a hill in the west, and creatures only where they are put. */
+  const flat = () => {
+    const w = calm(createWide(3)), n = w.size, m = n / 2;
+    for (const a of [w.rocks, w.ore, w.oreMax, w.red, w.high!]) a.fill(0);
+    w.enemies = []; w.drones = []; w.nests = 0;
+    const hill = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) w.high![y * n + x] = 1; };
+    const bug = (x: number, y: number, more = {}) => { const e = { id: w.nextId++, x: x + 0.5, y: y + 0.5, hp: 1e6, timer: 0, ...more }; w.enemies.push(e); return e; };
+    const up = () => w.enemies.filter((e) => w.high![Math.floor(e.y) * n + Math.floor(e.x)]).length;
+    return { w, n, m, hill, bug, up };
+  };
+  it('the swarm never climbs high ground: it goes around, or has to break the wall that ends at it', () => {
+    const { w, n, m, hill, bug, up } = flat();
+    // Hills from the north and the south edge of the map, with a gap of 9 tiles in between.
+    hill(m - 20, 0, m - 14, m - 5); hill(m - 20, m + 5, m - 14, n - 1);
+    for (let k = 0; k < 40; k++) bug(m - 30 - (k % 4), m - 26 + k);
+    // One pylon right against each hill. The swarm bites the shield, and nobody gets past while it stands.
+    const a = put(w, 'pylon', m - 17, m - 4), b = put(w, 'pylon', m - 17, m + 4);
+    w.links.push([a.id, b.id]);
+    let climbed = 0, passed = 0;
+    for (let t = 0; t < 60 * TICKS_PER_SECOND; t++) { a.hp = b.hp = 350; step(w); climbed += up(); passed = Math.max(passed, ...w.enemies.map((e) => e.x)); }
+    expect([climbed, passed < m - 15]).toEqual([0, true]);
+    expect(a.hp + b.hp).toBeLessThan(700);
+    // Without the wall they all come through the gap.
+    w.buildings = w.buildings.filter((o) => o !== a && o !== b); w.links = []; w.beltRev++;
+    getCore(w).hp = 1e9;
+    for (let t = 0; t < 60 * TICKS_PER_SECOND; t++) { step(w); climbed += up(); }
+    expect(climbed).toBe(0);
+    expect(w.enemies.every((e) => e.x > m - 14)).toBe(true);
+  });
+  it('comes down from high ground when it is on it', () => {
+    const { w, m, hill, bug, up } = flat();
+    hill(m - 26, m - 6, m - 14, m + 6);
+    for (let k = 0; k < 10; k++) bug(m - 24 + k, m - 4 + k);
+    expect(up()).toBe(10);
+    getCore(w).hp = 1e9;
+    run(w, 30);
+    expect(up()).toBe(0);
+  });
+  it('leaves turrets on high ground alone unless they stand at the edge, and carries on to the base', () => {
+    const { w, m, hill, bug } = flat(), core = getCore(w);
+    hill(m - 26, m - 6, m - 14, m + 6);
+    const inner = put(w, 'turret', m - 20, m, { ammo: 60 }), edge = put(w, 'turret', m - 26, m + 3), before = inner.hp;
+    core.hp = 1e9;
+    for (let k = 0; k < 12; k++) bug(m - 30, m - 6 + k);
+    for (let t = 0; t < 60 * TICKS_PER_SECOND; t++) { inner.ammo = 60; step(w); }
+    expect(w.buildings).not.toContain(edge);
+    expect(inner.hp).toBe(before);
+    expect(core.hp).toBeLessThan(1e9);
+    // Spitters still can.
+    w.enemies = [];
+    bug(m - 28, m, { type: 'spitter' });
+    run(w, 5);
+    expect(inner.hp).toBeLessThan(before);
+  });
+  it('guards of a nest that is shot at from high ground go for the base', () => {
+    const { w, m, hill, bug } = flat(), core = getCore(w);
+    hill(m - 26, m - 6, m - 14, m + 6);
+    const gun = put(w, 'heavy', m - 20, m, { ammo: 50 });
+    core.hp = 1e9; w.nests = 1;
+    const nest = bug(m - 31, m, { type: 'nest', hp: 6000 });
+    // A tough one, as the turret makes short work of the others.
+    bug(m - 29, m, { home: nest.id });
+    for (let t = 0; t < 60 * TICKS_PER_SECOND; t++) { gun.ammo = 50; step(w); }
+    expect(nest.hp).toBeLessThan(6000);
+    expect(gun.hp).toBe(BUILDINGS.heavy.hp);
+    expect(core.hp).toBeLessThan(1e9);
+  });
+  it('every nest has a way to the base on level ground', () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const w = createWide(seed), n = w.size, seen = new Uint8Array(n * n), todo = [(n / 2) * n + n / 2];
+      seen[todo[0]] = 1;
+      for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const j of [i % n < n - 1 ? i + 1 : i, i % n ? i - 1 : i, i + n, i - n]) if (j >= 0 && j < n * n && !seen[j] && !w.rocks[j] && !w.high![j]) { seen[j] = 1; todo.push(j); }
+      for (const e of nestsOf(w)) expect(seen[Math.floor(e.y) * n + Math.floor(e.x)], `seed ${seed}`).toBe(1);
+    }
   });
   it.each([2, 4, 7, 42])('seed %i: nobody gets stuck on the way in', (seed) => {
     const w = createWide(seed), core = getCore(w);

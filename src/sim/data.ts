@@ -247,11 +247,10 @@ export const MARKS: { speed: number[]; cost: Partial<Record<BuildingType, Partia
   },
 };
 
-/** The lie of the land on wide maps. The swarm can climb high ground, but slowly, and avoids it if the way around is short. */
+/** The lie of the land on wide maps. The swarm can't climb high ground, so it is as good as a wall. */
 export const LAND = {
   /** How many tiles farther turrets on high ground reach. */
   view: 2,
-  climb: { detour: 6, pace: 0.4 },
   /** How much faster a machine works that stands on a heat vent. */
   vent: 1.5,
 };
