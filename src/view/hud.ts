@@ -2,7 +2,7 @@ import { beltAt, beltCost, deckAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
 import { UPGRADES, bayCap, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { NEST, WAVES, TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
+import { NEST, WAVES, TRAIN, EFFECTS, GATE, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
@@ -81,7 +81,7 @@ const KEYS = {
     ['X', 'Remove tool: click something, or drag over an area, to clear it'],
     ['Delete', 'Remove the selected building or belt line'],
     ['U', 'Upgrade the selected machine, once the next version has been researched'],
-    ['High ground', 'The swarm can’t climb it, so it works as a wall. Turrets on it reach farther, but only drones can supply them. Belts and shields need level ground'],
+    ['High ground', 'The swarm can’t climb it, so it works as a wall. Nothing can be built on it except train track'],
     ['Heat vents', 'A machine built over one works 50% faster'],
     ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller. A siege cannon does it from far away'],
     ['The Gate', 'Research it, build it, and bring it what each stage needs. Powering up a stage calls the whole swarm'],
@@ -108,7 +108,7 @@ const KEYS = {
     ['Shield', 'Open Defense, pick Shield wall, then tap each corner'],
     ['Remove', 'Pick Remove below, then tap things. Hold a finger still for a moment, then drag, to clear an area'],
     ['Upgrade', 'Tap a machine, then Mark 2 or Mark 3, once that has been researched'],
-    ['High ground', 'The swarm can’t climb it, so it works as a wall. Turrets on it reach farther, but only drones can supply them. Belts and shields need level ground'],
+    ['High ground', 'The swarm can’t climb it, so it works as a wall. Nothing can be built on it except train track'],
     ['Heat vents', 'A machine built over one works 50% faster'],
     ['Nests', 'Where waves come from. Each one you destroy makes every wave smaller. A siege cannon does it from far away'],
     ['The Gate', 'Research it, build it, and bring it what each stage needs. Powering up a stage calls the whole swarm'],
@@ -791,7 +791,7 @@ export class Hud {
       text('p-text', wareOf(b.type)?.text ?? (w.siege.maze ? 'They run for it. Nothing is lost when they get here, but they stop earning you points.' : `Keep them away from it. ${w.siege.lives} lives left.`));
     } else if (ghost) {
       text('p-title', ghost.type === 'depot' ? `${RES_NAMES[ghost.holds]} depot` : BUILDINGS[ghost.type].name);
-      text('p-text', ghost.ok ? `${onHigh(w, ghost) && BUILDINGS[ghost.type].turret ? `High ground: it reaches ${LAND.view} tiles farther. ` : ''}${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y, ghost.turned) ? (ghost.type === 'net' ? 'Too close to the Core or to another mast.' : 'No drone network here. Build a network mast first.') : w.high ? 'Blocked here. Find clear, level ground.' : 'Blocked here. Find clear ground.');
+      text('p-text', ghost.ok ? `${ghost.type === 'cannon' ? nestText(w, ghost) : ''}${rateText(w, { ...ghost, ammo: 0, good: 0 } as unknown as Building)}${BUILDINGS[ghost.type].blurb}` : !inReach(w, ghost.type, ghost.x, ghost.y, ghost.turned) ? (ghost.type === 'net' ? 'Too close to the Core or to another mast.' : 'No drone network here. Build a network mast first.') : onHigh(w, ghost) ? 'Only train track can be built on high ground.' : 'Blocked here. Find clear ground.');
     } else if (b) {
       const d = BUILDINGS[b.type];
       text('p-title', b.type === 'depot' ? `${RES_NAMES[b.holds]} depot${b.done ? '' : ' site'}` : b.done ? `${d.name}${(b.mark ?? 1) > 1 ? ` Mark ${b.mark}` : ''}` : `${d.name} site`);

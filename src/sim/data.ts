@@ -247,10 +247,8 @@ export const MARKS: { speed: number[]; cost: Partial<Record<BuildingType, Partia
   },
 };
 
-/** The lie of the land on wide maps. The swarm can't climb high ground, so it is as good as a wall. */
+/** The lie of the land on wide maps. High ground is as good as a wall: the swarm can't climb it, and nothing but track can be built on it. */
 export const LAND = {
-  /** How many tiles farther turrets on high ground reach. */
-  view: 2,
   /** How much faster a machine works that stands on a heat vent. */
   vent: 1.5,
 };

@@ -234,13 +234,10 @@ export function canPlace(w: World, type: BuildingType, x: number, y: number, tur
   if ((type === 'workshop' || type === 'gate') && w.buildings.some((b) => b.type === type)) return false;
   if (!BUILDINGS[type].buildable || x < 0 || y < 0 || x + d.w > w.size || y + d.h > w.size) return false;
   if (!inReach(w, type, x, y, turned)) return false;
-  // Never half on high ground, and shields need level ground all the way.
-  const high = w.high?.[y * w.size + x];
-  if (high && type === 'pylon') return false;
   for (let ty = y; ty < y + d.h; ty++) {
     for (let tx = x; tx < x + d.w; tx++) {
       const i = ty * w.size + tx;
-      if (w.rocks[i] || w.high?.[i] !== high || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || onBridge(w, i) || shieldAt(w, i) || railBlocks(w, i, type === 'stop' ? { x, y, turned } : null) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
+      if (w.rocks[i] || w.high?.[i] || (w.ore[i] > 0 && type !== 'rig') || (beltAt(w, i) && !passesUnder(type)) || onBridge(w, i) || shieldAt(w, i) || railBlocks(w, i, type === 'stop' ? { x, y, turned } : null) || buildingAt(w, tx, ty) || reserved(w, i)) return false;
     }
   }
   return type !== 'rig' || !!underRig(w, x, y);

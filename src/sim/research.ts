@@ -226,8 +226,12 @@ export const onVent = (w: World, b: { type: BuildingType; x: number; y: number; 
 export const paceOf = (w: World, b: Building) => bonus(w).pace * MARKS.speed[(b.mark ?? 1) - 1] * (MARKS.cost[b.type] && onVent(w, b) ? LAND.vent : 1);
 /** What the next version of a machine takes, if there is one and it has been researched. */
 export const nextMark = (w: World, b: Building): Partial<Amounts> | undefined => (b.done && !b.raise && bonus(w).mark > (b.mark ?? 1) ? MARKS.cost[b.type]?.[(b.mark ?? 1) - 1] : undefined);
-/** Whether a building stands on the high ground of a wide map. */
-export const onHigh = (w: World, b: { x?: number; y?: number }) => !!w.high && b.x !== undefined && b.y !== undefined && !!w.high[b.y * w.size + b.x];
+/** Whether any of a building is on the high ground of a wide map, where nothing but track can be built. */
+export function onHigh(w: World, b: { type: BuildingType; x: number; y: number; turned?: boolean }): boolean {
+  const d = footprint(b);
+  for (let y = b.y; y < b.y + d.h; y++) for (let x = b.x; x < b.x + d.w; x++) if (x >= 0 && x < w.size && w.high?.[y * w.size + x]) return true;
+  return false;
+}
 /** Not always whole: turrets carry the rest over to the next shot. */
 export const shotTicks = (w: World, b: { type: BuildingType; ups?: Upgrade3[]; spot?: SpotKind }) => TICKS_PER_SECOND / ((w.siege && b.type === 'frost' ? 1 / COLD.every : BUILDINGS[b.type].turret!.shotsPerSecond) * bonus(w).rate * ranked(b, 'rate') * (w.siege ? (1 + SHOP.step * w.siege.goods.rate) * (w.siege.relic === 'overdrive' ? RELIC.fast : 1) : 1));
 /** Tower defense: how much stronger or weaker the shop makes all damage. */
@@ -243,7 +247,7 @@ export const ranked = (b: { ups?: Upgrade3[]; spot?: SpotKind }, what: Upgrade3,
 export const chillOf = (b: { ups?: Upgrade3[]; spot?: SpotKind }) => 1 - EFFECTS.chill.pace + (b.ups ?? []).reduce((n, u, k) => n + (u === 'power' ? RANKS.cold[k] : 0), b.spot === 'power' ? 0.05 : 0);
 /** Warheads are too dear to have more of them lying in a magazine. */
 export const maxShots = (w: World, b: Building) => Math.round(BUILDINGS[b.type].turret!.maxShots * (b.type === 'cannon' ? 1 : bonus(w).shots));
-export const reach = (w: World, b: { type: BuildingType; x?: number; y?: number; ups?: Upgrade3[]; spot?: SpotKind }) => (BUILDINGS[b.type].turret!.range + bonus(w).range + (onHigh(w, b) ? LAND.view : 0)) * ranked(b, 'range', RANKS.half)
+export const reach = (w: World, b: { type: BuildingType; x?: number; y?: number; ups?: Upgrade3[]; spot?: SpotKind }) => (BUILDINGS[b.type].turret!.range + bonus(w).range) * ranked(b, 'range', RANKS.half)
   * (w.siege ? (1 + SHOP.step * w.siege.goods.range) * (w.siege.relic === 'longshot' ? RELIC.far : w.siege.relic === 'overdrive' ? RELIC.near : 1) : 1);
 
 /** How long a rig takes to dig up one ore. */

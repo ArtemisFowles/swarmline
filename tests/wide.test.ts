@@ -150,16 +150,19 @@ describe('wide maps', () => {
   });
 
   const cliff = (w: World) => w.high!.findIndex((h, i) => h && !w.high![i - 1] && !w.rocks[i - 1] && w.high![i + 1] && !w.oreMax[i - 1] && !w.oreMax[i - 2] && !w.rocks[i - 2] && !w.high![i - 2]);
-  it('high ground: nothing across the edge, no belts, no pylons, longer reach', () => {
+  it('high ground: nothing can be built on it, not even partly, and turrets on it from before reach no farther', () => {
     const w = calm(createWide(3)), n = w.size, t = cliff(w), x = t % n, y = Math.floor(t / n);
-    expect(canPlace(w, 'turret', x, y)).toBe(true);
-    expect(canPlace(w, 'pylon', x, y)).toBe(false);
+    for (const type of Object.keys(BUILDINGS) as BuildingType[]) for (const turned of [false, true]) expect(canPlace(w, type, x, y, turned), type).toBe(false);
     expect(canPlace(w, 'heavy', x - 1, y)).toBe(false);
+    expect(canPlace(w, 'turret', x - 1, y)).toBe(true);
     expect(planShield(w, y * n + x - 1, y * n + x + 8).ok).toBe(false);
     getCore(w).ore.blue = 100;
     command(w, { type: 'lay-belt', belts: [{ tile: t, dir: 0 }] });
     expect(beltAt(w, t)).toBeUndefined();
-    expect(reach(w, put(w, 'turret', x, y))).toBe(reach(w, { type: 'turret', x: x - 1, y }) + LAND.view);
+    const before = w.buildings.length;
+    command(w, { type: 'place', building: 'turret', x, y, turned: false, holds: 'blue', drones: [] });
+    expect(w.buildings).toHaveLength(before);
+    expect(reach(w, put(w, 'turret', x, y))).toBe(reach(w, { type: 'turret', x: x - 1, y }));
   });
   it('a vent speeds up a machine built over it', () => {
     const w = calm(createWide(3)), t = w.vents![0], b = put(w, 'smelter', (t % w.size) - 1, Math.floor(t / w.size)), [x, y] = free(w, 'smelter')!, plain = put(w, 'smelter', x, y);
@@ -279,9 +282,9 @@ describe('wide maps', () => {
     hill(m - 26, m - 6, m - 14, m + 6);
     const gun = put(w, 'heavy', m - 20, m, { ammo: 50 });
     core.hp = 1e9; w.nests = 1;
-    const nest = bug(m - 31, m, { type: 'nest', hp: 6000 });
+    const nest = bug(m - 29, m, { type: 'nest', hp: 6000 });
     // A tough one, as the turret makes short work of the others.
-    bug(m - 29, m, { home: nest.id });
+    bug(m - 28, m, { home: nest.id });
     for (let t = 0; t < 60 * TICKS_PER_SECOND; t++) { gun.ammo = 50; step(w); }
     expect(nest.hp).toBeLessThan(6000);
     expect(gun.hp).toBe(BUILDINGS.heavy.hp);
