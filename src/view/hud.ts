@@ -2,7 +2,8 @@ import { beltAt, beltCost, deckAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
 import { UPGRADES, bayCap, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { NEST, WAVES, TRAIN, EFFECTS, GATE, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
+import { C } from './models';
+import { NEST, WAVES, TRAIN, EFFECTS, GATE, MARKS, RECIPES, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
@@ -131,6 +132,15 @@ function rateText(w: World, b: Building): string {
   return `${heat}Uses ${used} a second, makes ${some(makes.perSecond, makes.res)} a second. `;
 }
 
+/** What a turret fires, how that is made, and its colour. The first one it takes is the one worth making. */
+export function ammoFor(type: BuildingType): { res: Res; name: string; how: string } | null {
+  const t = BUILDINGS[type].turret, res = t?.feeds[0], recipe = res && RECIPES[res];
+  if (!res || !recipe) return null;
+  const from = recipe.needs.map(([r]) => NOUN[r]).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const maker = (Object.keys(BUILDINGS) as BuildingType[]).find((b) => BUILDINGS[b].makes?.includes(res))!, article = /^[aeiou]/i.test(BUILDINGS[maker].name) ? 'an' : 'a';
+  return { res, name: NOUN[res], how: `made from ${from} in ${article} ${BUILDINGS[maker].name.toLowerCase()}${t!.feeds.includes('blue') ? `. Raw ${NOUN.blue} works too, but hits half as hard` : ''}` };
+}
+
 const handedIn = (w: World, u: Upgrade) => asksFor(u).map((r) => `${given(w, u, r)} of ${u.cost[r]} ${NOUN[r]}`).join(', ');
 function rigText(w: World, b: Building): string {
   const under = underRig(w, b.x, b.y);
@@ -257,6 +267,10 @@ export class Hud {
   private price(siege: boolean) {
     for (const b of document.querySelectorAll<HTMLElement>('[data-build]')) {
       const type = b.dataset.build as BuildingType, d = BUILDINGS[type], t = siege ? wareOf(type) : undefined, key = b.querySelector('kbd');
+      // What a turret fires, under what it costs. In tower defense they never run out.
+      const fires = siege ? null : ammoFor(type);
+      b.querySelector('small')?.remove();
+      if (fires) { const e = document.createElement('small'); e.className = 'fires'; e.style.setProperty('--c', C[fires.res]); e.textContent = `Uses ${fires.name}`; b.append(e); }
       if (key) { key.dataset.key ??= key.textContent!; key.textContent = t && type !== 'block' ? `${TOWER_TYPES.indexOf(type) + 1}` : key.dataset.key; }
       b.style.order = t ? `${TOWER_TYPES.indexOf(type)}` : '';
       if (t) { const i = document.createElement('i'), em = document.createElement('em'); i.className = 'cost coin'; em.textContent = ' credits'; i.append(`${t.cost}`, em); b.querySelector('span')!.replaceChildren(i); b.title = t.text; b.setAttribute('aria-disabled', 'false'); continue; }
@@ -507,6 +521,8 @@ export class Hud {
     // About the one that is chosen.
     const s = stateOf(w, shown), about = el('div', 'about'), acts = el('div', 'acts'), todo = pathTo(w, shown.id).filter((id) => id !== shown.id && !upgrade(id)!.task && !w.queue.includes(id));
     about.append(el('b', '', shown.name), el('p', '', `${shown.text}.`));
+    const fires = shown.unlocks ? ammoFor(shown.unlocks) : null;
+    if (fires) { const p = el('p', 'fires', `Its ammo is ${fires.name}, ${fires.how}.`); p.style.setProperty('--c', C[fires.res]); about.append(p); }
     if (shown.task) { if (s !== 'done') about.append(el('p', 'needs', 'Destroy any nest, with a siege cannon or with turrets. There is nothing to hand in.')); }
     else if (s !== 'done') about.append(el('p', 'needs', `Labs need ${asksFor(shown).map((r) => (given(w, shown, r) ? `${shown.cost[r]} ${NOUN[r]} (${given(w, shown, r)} handed in)` : `${shown.cost[r]} ${NOUN[r]}`)).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`));
     const first = comesAfter(w, shown);
@@ -737,6 +753,10 @@ export class Hud {
     $('raise-all').hidden = same < 2;
     if (same > 1) text('raise-all', `Upgrade all ${same}`);
     $('demolish').hidden = !!tool || !!ghost || !b || isFixed(b);
+    const armed = ghost ?? (tool ? undefined : b), fires = armed && !w.siege ? ammoFor(armed.type) : null;
+    $('p-ammo').hidden = !fires;
+    if (fires) { text('p-ammo', small ? fires.name : `Ammo: ${fires.name}`); $('p-ammo').style.setProperty('--c', C[fires.res]); text('p-how', small ? '' : `${fires.how[0].toUpperCase()}${fires.how.slice(1)}.`); }
+    $('p-how').hidden = !fires || small;
     text('demolish', w.siege && b && wareOf(b.type) ? `Sell${small ? '' : ' for'} ${sellPrice(b.type)}` : 'Remove');
     const ups = w.siege && b && !tool && !ghost && canRank(b) ? upgradesFor(b.type, b.ups?.length) : [];
     for (const id of ['power', 'rate', 'range'] as const) { const u = ups.find((o) => o.id === id); $(`up-${id}`).hidden = !u; if (u) text(`up-${id}-text`, u.text); }

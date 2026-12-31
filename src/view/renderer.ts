@@ -1878,7 +1878,7 @@ export class Renderer {
         meter = b.ammo / maxShots(w, b);
         if (def.turret.kind === 'gun') good = b.good / maxShots(w, b);
         warn = meter < 0.2;
-        text = `${b.ammo}/${maxShots(w, b)}`;
+        text = b.ammo ? `${b.ammo}/${maxShots(w, b)}` : `Needs ${NOUN[def.turret.feeds[0]]}`;
       } else if (b.paused) text = b.timer ? 'Finishing, then off' : 'Switched off';
       else if (def.makes) {
         const { needs, to, toCount } = recipeOf(b)!;
