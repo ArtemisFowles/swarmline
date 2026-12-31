@@ -288,6 +288,8 @@ export interface World {
   goo: { x: number; y: number; left: number }[];
   /** Kinds of creatures the player has left out of the waves. */
   leftOut: EnemyType[];
+  /** The first wave with ironbacks, once they have been announced. */
+  iron?: number;
   /** Waves launched so far, waves fully beaten, and the tick when the next one arrives. */
   wave: number;
   cleared: number;

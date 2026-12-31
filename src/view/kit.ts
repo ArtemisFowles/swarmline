@@ -7,14 +7,14 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 /** Bottom and top colour of each paint. The slight change makes flat faces look painted. */
 const PAINT = {
   white: ['#b9b6cc', '#dcd9ea'], shade: ['#9c9cb4', '#c6c5d8'], steel: ['#6d7088', '#9a9db4'], slate: ['#34364a', '#5a5d75'], dark: ['#20212f', '#343648'],
-  amber: ['#f08a00', '#ffc02e'], glass: ['#1450a8', '#4fc3ff'], blue: ['#1d5fc4', '#3f94f0'], pad: ['#4c4c60', '#5b5b70'],
+  amber: ['#f08a00', '#ffc02e'], flame: ['#e2430c', '#ff7a24'], glass: ['#1450a8', '#4fc3ff'], blue: ['#1d5fc4', '#3f94f0'], pad: ['#4c4c60', '#5b5b70'],
   plum: ['#4a2490', '#b88cff'], red: ['#c4203a', '#ff5a68'], orange: ['#c84a10', '#ff8a3c'], green: ['#1f8a48', '#6fe894'], violet: ['#6a35b8', '#c08aff'], teal: ['#0f8a80', '#6ff5e0'], pink: ['#b81c84', '#ff7ad4'], ice: ['#2fa4ee', '#a8eeff'],
   gun: ['#1f2230', '#626880'], silver: ['#767b90', '#b9bdcc'], rust: ['#5a3a30', '#96694f'], grit: ['#54505f', '#7f7a8a'],
 } satisfies Record<string, [string, string]>;
 export type Paint = keyof typeof PAINT | 'plum';
 /** How glossy and how metallic each paint is, from 0 to 1. */
 const FINISH: Partial<Record<Paint, [gloss: number, metal: number]>> = {
-  white: [0.62, 0], shade: [0.45, 0.1], steel: [0.95, 0.75], slate: [0.6, 0.45], dark: [0.35, 0.3], amber: [0.8, 0.12], pad: [0.22, 0.1], glass: [1, 0], plum: [1, 0], ice: [1, 0], gun: [1, 0.5], silver: [0.9, 0.6], rust: [0.6, 0.4], grit: [0.1, 0],
+  white: [0.62, 0], shade: [0.45, 0.1], steel: [0.95, 0.75], slate: [0.6, 0.45], dark: [0.35, 0.3], amber: [0.8, 0.12], flame: [0.8, 0.12], pad: [0.22, 0.1], glass: [1, 0], plum: [1, 0], ice: [1, 0], gun: [1, 0.5], silver: [0.9, 0.6], rust: [0.6, 0.4], grit: [0.1, 0],
 };
 /** Paints that are windows: they light up from inside while the building works. */
 const PANES: Paint[] = ['glass', 'plum'];
@@ -105,21 +105,15 @@ ink.onBeforeCompile = (s) => {
     .replace('#include <begin_vertex>', 'vec3 transformed = position + normal * inkWidth;');
 };
 
-/** A second outline around the first, in a pale color, for what has to stand out from everything below it. */
-export const rimWidth = { value: 0.08 };
-function around(color: string, more: number): THREE.MeshBasicMaterial {
-  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
-  m.onBeforeCompile = (s) => {
-    s.uniforms.rimWidth = rimWidth;
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float rimWidth;')
-      .replace('#include <begin_vertex>', `vec3 transformed = position + normal * rimWidth * ${more.toFixed(2)};`);
-  };
-  m.customProgramCacheKey = () => `around ${more}`;
-  return m;
-}
-export const rim = around('#f2fdff', 1);
-/** A thin dark edge outside that, for where what is below is pale as well. */
-export const rimEdge = around('#191627', 1.4);
+/** The outline of drones: like that of everything else, but bolder. */
+export const boldWidth = { value: 0.05 };
+export const boldInk = new THREE.MeshBasicMaterial({ color: '#191627', side: THREE.BackSide });
+boldInk.onBeforeCompile = (s) => {
+  s.uniforms.boldWidth = boldWidth;
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float boldWidth;')
+    .replace('#include <begin_vertex>', 'vec3 transformed = position + normal * boldWidth;');
+};
+boldInk.customProgramCacheKey = () => 'bold';
 
 export const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 export const cyl = (r1: number, r2: number, h: number, n = 8) => new THREE.CylinderGeometry(r1, r2, h, n);

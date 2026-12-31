@@ -379,6 +379,8 @@ export const WAVES = {
   kinds: 3,
   /** The open game goes on for hours, so once `goal` waves are beaten they grow by the same amount each time, and leave more time in between. */
   later: { more: 5, everySeconds: 120 },
+  /** Outside the story: ironbacks, which no bullet hurts, come from wave `from` on, announced `notice` waves ahead. `more` are added each wave, on top of the rest. */
+  iron: { from: 20, notice: 5, first: 3, more: 0.5 },
   /** From this wave on, attacks come from two sides. */
   twoSidesFrom: 6,
 };

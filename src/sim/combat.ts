@@ -151,7 +151,7 @@ export function waveMix(w: World, wave: number): { type: EnemyType; count: numbe
   const m = missionOf(w);
   if (w.siege) return siegeMix(w, wave);
   if (m) return missionMix(w, wave);
-  const rand = rng(w.seed * 389 + wave * 17), size = sizeOf(w, wave) * (1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length));
+  const rand = rng(w.seed * 389 + wave * 17), share = 1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length), size = sizeOf(w, wave) * share;
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
   for (const most = Math.min(pool.length, WAVES.kinds, 1 + Math.floor(wave / 4)); kinds.length < most;) {
@@ -165,6 +165,7 @@ export function waveMix(w: World, wave: number): { type: EnemyType; count: numbe
     left -= count * ENEMIES[type].worth;
     return { type, count };
   });
+  if (w.iron && wave >= w.iron && !w.leftOut.includes('ironback')) mix.push({ type: 'ironback', count: Math.max(1, Math.round((WAVES.iron.first + (wave - w.iron) * WAVES.iron.more) * share)) });
   return [{ type: 'crawler', count: Math.max(1, Math.round(left)) }, ...mix];
 }
 
@@ -200,6 +201,11 @@ function launchWave(w: World, ev: GameEvent[]) {
   w.nextWave = w.tick + secs(missionOf(w)?.waves.every ?? (isOpen(w) && wave >= WAVES.goal ? WAVES.later.everySeconds : WAVES.everySeconds));
   arrive(w, mix.flatMap((m) => Array<EnemyType>(m.count).fill(m.type)), points, rng(w.seed * 977 + wave), wave);
   ev.push({ type: 'wave', wave });
+  // Games that were further along already when this was added get the same notice.
+  if (!w.mission && !w.siege && !w.iron && wave >= WAVES.iron.from - WAVES.iron.notice) {
+    w.iron = Math.max(WAVES.iron.from, wave + WAVES.iron.notice);
+    if (!w.leftOut.includes('ironback')) ev.push({ type: 'notice', text: `Ironbacks come from wave ${w.iron}. Bullets bounce off: build other kinds of turrets` });
+  }
 }
 
 /** A handful of one kind, about as strong as six crawlers. Returns how many. */

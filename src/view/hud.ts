@@ -2,7 +2,7 @@ import { beltAt, beltCost, deckAt, destination, merges } from '../sim/belts';
 import { attackers, inGoo, origins, waveMix } from '../sim/combat';
 import { UPGRADES, bayCap, partOf, before as comesAfter, reach, nextMark, onHigh, onVent, asksFor, beltRate, current, given, maxShots, options, pathTo, rates, recipeOf, shareOf, stateOf, stepOf, upgrade, allowed, unlocked, type Upgrade } from '../sim/research';
 import { shields } from '../sim/shields';
-import { NEST, TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
+import { NEST, WAVES, TRAIN, EFFECTS, GATE, LAND, MARKS, BUILDINGS, DRONE, ENEMIES, ENEMY_TYPES, NOUN, RES_NAMES, PARTS, RESOURCES, TICKS_PER_SECOND, HARD, GOODS, RELICS, SHOP, SIEGE, TOWERS, TOWER_TYPES, FOES, HARM_NAMES, AIMS, PORTALS, SPOTS, canAim, wareOf, type Aim, type SpotKind, upgradesFor, type Upgrade3, type BuildingType, type EnemyType, type GoodId, type RelicId, type Res, points, canTurn, footprint } from '../sim/data';
 import { locked, middleOf, whyNot } from '../sim/maze';
 import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canRank, earlyPay, goodPrice, nextRank, groundOf, sellPrice, siegeMap } from '../sim/siege';
 import { hardOf, type Goal } from '../sim/missions';
@@ -312,11 +312,11 @@ export class Hud {
   swarm(w: World, use: (t: EnemyType, on: boolean) => void, send: (t: EnemyType) => void) {
     const el = (tag: string, cls: string, txt = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = txt; return e; };
     const faces = this.r.portraits();
-    $('beasts').replaceChildren(...[...ENEMY_TYPES, ...(HARD[hardOf(w)].ironbacks ? ['ironback' as const] : [])].map((t) => {
+    $('beasts').replaceChildren(...[...ENEMY_TYPES, ...(w.mission && !HARD[hardOf(w)].ironbacks ? [] : ['ironback' as const])].map((t) => {
       const d = ENEMIES[t], on = !w.leftOut.includes(t), card = el('div', `beast${on ? '' : ' out'}`), img = document.createElement('img'), text = el('div', 'about');
       img.src = faces[t] ?? '';
       img.alt = '';
-      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}.${d.from ? ` From wave ${d.from}` : ''}`));
+      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}.${d.from ? ` From wave ${d.from}` : t === 'ironback' && !w.mission ? ` From wave ${w.iron ?? WAVES.iron.from}` : ''}`));
       const keep = el('button', '', on ? 'In the waves' : 'Left out') as HTMLButtonElement, go = el('button', '', 'Send a few now') as HTMLButtonElement;
       attr(keep, 'aria-pressed', on);
       keep.setAttribute('aria-label', `${d.name}: in the waves`);
@@ -634,7 +634,8 @@ export class Hud {
     $('toasts').style.top = innerWidth <= 620 ? `${$('goal').getBoundingClientRect().bottom + 8}px` : '';
     const near = attackers(w).length, last = lastStand(w), done = !!w.siege?.maze && w.cleared >= wavesOf(w), busy = !last && locked(w), left = near + (w.siege?.queue.length ?? 0);
     text('w-next', last ? (this.tight ? 'Last' : 'Last wave') : done ? 'Done' : busy ? `Wave ${w.wave}${w.siege?.maze && !(this.tight && small) ? ` of ${wavesOf(w)}` : ''}` : `${this.tight ? '' : `Wave ${w.wave + 1} in `}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-    text('w-mix', done ? 'All waves are through.' : last ? (w.siege?.maze ? `The last wave. ${left} still running.` : `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.`) : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : ''));
+    text('w-mix', done ? 'All waves are through.' : last ? (w.siege?.maze ? `The last wave. ${left} still running.` : `${left} ${left === 1 ? 'creature' : 'creatures'} left. Stop them to win.`) : (busy ? 'Next, once these are gone:\n' : '') + inWords(w, w.wave + 1) + (w.siege ? `\nThen: ${waveMix(w, w.wave + 2).filter((m) => m.type !== 'crawler').map((m) => `${ENEMIES[m.type].name.toLowerCase()}s`).join(', ') || 'crawlers'}` : '')
+      + (w.iron && w.wave + 1 < w.iron && !w.leftOut.includes('ironback') ? `\nFrom wave ${w.iron}: ironbacks. Bullets bounce off them` : ''));
     text('w-now', near ? `${near}${this.tight && small ? '' : (w.siege?.maze ? ' running' : ' attacking')}` : '');
 
     $('w-call').hidden = last || busy || done;

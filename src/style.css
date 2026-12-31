@@ -109,7 +109,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 .beast span{font-size:15px;line-height:1.25;color:var(--soft)}.beast i{font-style:normal;font-size:14px;color:var(--ink)}
 .beast .do{grid-column:2;gap:6px}.beast button{min-height:38px;padding:4px 12px}
 .beast button[aria-pressed=true]{background:var(--ink);color:#2a1730}.beast.out img{filter:grayscale(1);opacity:.5}
-#goal #w-mix{margin:0 0 9px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:14px}
+#goal #w-mix{white-space:pre-line;margin:0 0 9px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:14px}
 @media(max-width:700px){#swarm{padding:14px}#beasts{grid-template-columns:minmax(0,1fr)}.beast .do{grid-column:1 / -1}}
 /* Folded build menu, and the single speed button of small screens. */
 #build.shut #tabs{margin:0;padding:0;border:0}#build.shut #tabs [aria-selected=true]{background:none;color:inherit}#build.shut #tabs [aria-selected=true] span{color:var(--soft)}
