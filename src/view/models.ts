@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingType, Res } from '../sim/data';
 import { crystalMaterial, crystals } from './land';
-import { Kit, glossy, barrel, block, box, cyl, dome, hoop, inkOf, pipe, tube, vault, type Light, type Paint } from './kit';
+import { Kit, glossy, barrel, block, box, cyl, dome, hoop, inkOf, pipe, rim, rimEdge, tube, vault, type Light, type Paint } from './kit';
 
 // Every building, belt piece, item and drone. Models are centred on their footprint and stand on y = 0.
 // The camera looks from +z, so that is the front. Turret heads aim along -z.
@@ -1067,21 +1067,26 @@ export const ITEM_SHAPE: Record<Res, () => THREE.BufferGeometry> = {
   processor: () => mergeGeometries([box(0.26, 0.1, 0.26), ...[-0.08, 0, 0.08].flatMap((a) => [box(0.4, 0.03, 0.03).translate(0, -0.03, a), box(0.03, 0.03, 0.4).translate(a, -0.03, 0)])])!,
 };
 
-/** A cargo flyer: glass canopy, a fan pod on each side, and a crate on a cable. Flies toward -z. */
+/**
+ * A cargo flyer: glass canopy, a fan pod on each side, and a crate on a cable. Flies toward -z. Buildings are white with
+ * orange trim. Drones are the other way round, with a pale line around them, so that they can be told apart from above.
+ */
 let flyer: THREE.Group | undefined;
 export function droneModel(): THREE.Group {
   if (!flyer) {
     const k = new Kit(), body = () => new THREE.SphereGeometry(0.25, 16, 10);
-    k.add(body().scale(0.95, 0.62, 1.4), 'white', 0, 0, 0.03).add(body().scale(0.99, 0.3, 1.44), 'amber', 0, -0.03, 0.03, [0, 0, 0], false);
+    k.add(body().scale(0.95, 0.62, 1.4), 'amber', 0, 0, 0.03).add(body().scale(0.99, 0.3, 1.44), 'white', 0, -0.03, 0.03, [0, 0, 0], false);
     k.add(body().scale(0.72, 0.62, 0.82), 'glass', 0, 0.06, -0.12).add(new THREE.TorusGeometry(0.185, 0.02, 6, 18).rotateX(PI / 2).scale(1, 1, 1.13), 'slate', 0, 0.07, -0.12, [0.12, 0, 0], false);
-    k.add(block(0.16, 0.06, 0.22, 0.04, 0.02), 'amber', 0, 0.12, 0.2).add(box(0.09, 0.02, 0.1), 'dark', 0, 0.185, 0.2, [0, 0, 0], false);
+    k.add(block(0.16, 0.06, 0.22, 0.04, 0.02), 'white', 0, 0.12, 0.2).add(box(0.09, 0.02, 0.1), 'dark', 0, 0.185, 0.2, [0, 0, 0], false);
     for (const s of [-1, 1]) {
       k.add(box(0.2, 0.05, 0.13), 'slate', s * 0.27, 0.01, 0.05).light(box(0.1, 0.03, 0.02), 'cyan', s * 0.12, -0.03, -0.31, [0, s * -0.4, 0]);
-      k.add(new THREE.TorusGeometry(0.145, 0.065, 8, 18).rotateX(PI / 2), 'white', s * 0.45, 0.02, 0.03).add(new THREE.TorusGeometry(0.145, 0.05, 6, 18).rotateX(PI / 2), 'amber', s * 0.45, 0.045, 0.03, [0, 0, 0], false);
+      k.add(new THREE.TorusGeometry(0.145, 0.065, 8, 18).rotateX(PI / 2), 'white', s * 0.45, 0.02, 0.03).add(new THREE.TorusGeometry(0.145, 0.058, 6, 18).rotateX(PI / 2), 'amber', s * 0.45, 0.045, 0.03, [0, 0, 0], false);
       k.add(tube(0.13, 0.13, 0.03), 'dark', s * 0.45, 0, 0.03, [0, 0, 0], false).light(tube(0.13, 0.09, 0.03), 'cyan', s * 0.45, -0.07, 0.03);
     }
+    const shape = inkOf(k.merged()), outline = [new THREE.Mesh(shape, rim), new THREE.Mesh(shape, rimEdge)];
     antenna(k, 0.09, 0.12, 0.28, 0.16);
     flyer = k.done();
+    flyer.add(...outline);
     for (const s of [-1, 1]) {
       const f = new Kit();
       for (let i = 0; i < 3; i++) f.add(box(0.25, 0.012, 0.04), 'steel', 0, 0, 0, [0, (i * PI) / 3, 0], false);

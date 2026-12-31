@@ -105,6 +105,22 @@ ink.onBeforeCompile = (s) => {
     .replace('#include <begin_vertex>', 'vec3 transformed = position + normal * inkWidth;');
 };
 
+/** A second outline around the first, in a pale color, for what has to stand out from everything below it. */
+export const rimWidth = { value: 0.08 };
+function around(color: string, more: number): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.rimWidth = rimWidth;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float rimWidth;')
+      .replace('#include <begin_vertex>', `vec3 transformed = position + normal * rimWidth * ${more.toFixed(2)};`);
+  };
+  m.customProgramCacheKey = () => `around ${more}`;
+  return m;
+}
+export const rim = around('#f2fdff', 1);
+/** A thin dark edge outside that, for where what is below is pale as well. */
+export const rimEdge = around('#191627', 1.4);
+
 export const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 export const cyl = (r1: number, r2: number, h: number, n = 8) => new THREE.CylinderGeometry(r1, r2, h, n);
 

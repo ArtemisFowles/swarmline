@@ -11,7 +11,7 @@ import { machine, noisy } from '../sim/story';
 import { goalsOf } from '../sim/objectives';
 import { missionOf, type Goal } from '../sim/missions';
 import { burrow, crags, plateau, crystalMaterial, crystals, groundTexture, plants } from './land';
-import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, shine, solid, surroundings } from './kit';
+import { box, cyl, gaitTime, glossy, inkMany, inkOf, inkWalk, inkWidth, pane, rimWidth, shine, solid, surroundings } from './kit';
 import { Rails } from './rails';
 import { RAILS, linesAt, trackFrom } from '../sim/trains';
 import { homeOf, reachOf, zones } from '../sim/zones';
@@ -1071,6 +1071,8 @@ export class Renderer {
     this.played = Math.min(0.4, Math.max(0, clock - this.playedTo));
     this.playedTo = clock;
     this.placeCamera(w.size);
+    // From high up, drones need a bolder line to be seen.
+    rimWidth.value = Math.max(0.07, Math.min(0.16, this.distance * 0.0027));
     this.toCamera.setFromUnitVectors(FACE.set(0, 1, 0), GLOW_POS.set(Math.sin(this.yaw) * Math.sin(this.tilt), Math.cos(this.tilt), Math.cos(this.yaw) * Math.sin(this.tilt)));
     this.drawRocks(w);
     this.drawOre(w);
