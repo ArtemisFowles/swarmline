@@ -76,6 +76,11 @@ function setAside(s: Slot, together: boolean, next: World): boolean {
   if (keptGames().some((k) => k.slot === s && !!k.coop === together && k.seed === old.seed && k.tick <= old.tick && old.tick < k.tick + BRIEF)) return true;
   return !!keepGame(old, s, saveName(s, old), { aside: true, ...(together ? { coop: true } : {}) });
 }
+/** A scored game given up partway still counts for the waves it beat. */
+function giveUp(s: Slot) {
+  const old = s === slot && !coop.playing ? world : loadSave(s);
+  if (old?.mode && !onClock(old.mode)) record(progress, old);
+}
 const saveName = (s: Slot, w: World) => `${menu.title(s)}, wave ${w.wave}`;
 const NO_ROOM = 'There is no room to keep the game you have under way. Delete a saved game first.';
 
@@ -102,12 +107,18 @@ const menu = new Menu(progress, sound, {
   saved: (s) => { const w = s === slot && !coop.playing ? world : loadSave(s); return w && !over(w) ? w : null; },
   resume: (s) => { if (s === slot && !coop.playing) { for (const id of ['end', 'brief', 'menu']) $<HTMLDialogElement>(id).close(); } else { const w = loadSave(s); play(s, w ?? fresh(s)); } },
   begin: (s, seed) => {
-    // A scored game given up partway still counts for the waves it beat.
-    const old = s === slot && !coop.playing ? world : loadSave(s);
-    if (old?.mode && !onClock(old.mode)) record(progress, old);
+    giveUp(s);
     play(s, s === 'maze' && seed ? createSiege('maze', seed) : fresh(s));
   },
   close: () => $<HTMLDialogElement>('menu').close(),
+  shared: (s) => { if (s === slot && coop.playing) return null; const w = loadSave(s, true); return w && !over(w) ? w : null; },
+  share: (s) => { save(); lobby.open(s, menu.title(s)); },
+  quit: (s, shared) => {
+    if (!shared) giveUp(s);
+    // The one being played would only save itself again.
+    if (!shared && s === slot && !coop.playing) slot = null;
+    try { localStorage.removeItem(saveKey(s, shared)); } catch { /* storage unavailable */ }
+  },
   kept: keptGames,
   canKeep: () => !!slot && slot !== 'weekly' && !coop.guest && !coop.race && !over(world),
   keep: () => !!keepGame(world, slot!, saveName(slot!, world), coop.playing ? { coop: true } : {}),

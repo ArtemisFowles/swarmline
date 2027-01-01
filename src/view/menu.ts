@@ -65,6 +65,11 @@ export interface Actions {
   /** The saved game of that kind, if one is under way. */
   saved: (s: Slot) => World | null;
   resume: (s: Slot) => void;
+  /** The co-op game of that kind that waits to be gone on with, and the way back into it. */
+  shared: (s: Slot) => World | null;
+  share: (s: Slot) => void;
+  /** Deletes the game of that kind that is under way, also when it is the one being played. */
+  quit: (s: Slot, shared: boolean) => void;
   /** `seed`: which basin to make. */
   begin: (s: Slot, seed?: number) => void;
   /** Games saved besides those under way. */
@@ -306,13 +311,24 @@ export class Menu {
       e.append(picture(ART[slot]), words, acts);
       return e;
     };
-    const button = (text: string, go: (b: HTMLButtonElement) => void, cls = '') => { const b = el('button', cls, text) as HTMLButtonElement; b.type = 'button'; b.onclick = () => go(b); return b; };
+    const button = (text: string, go: () => void, cls = '') => { const b = el('button', cls, text) as HTMLButtonElement; b.type = 'button'; b.onclick = go; return b; };
     const stands = (w: { tick: number; wave: number }) => `Wave ${w.wave}, ${clock(w.tick)} played`;
-    const going = (['open', 'rail', ...MODES.map((m) => m.id), ...SIEGES.map((m) => m.id), ...MISSIONS.map((m) => m.id)] as Slot[]).flatMap((s) => { const w = act.saved(s); return w ? [{ s, w }] : []; });
-    const kept = act.kept();
+    const games = (['open', 'rail', ...MODES.map((m) => m.id), ...SIEGES.map((m) => m.id), ...MISSIONS.map((m) => m.id)] as Slot[]).flatMap((s) => [{ s, w: act.saved(s), shared: false }, { s, w: act.shared(s), shared: true }]);
+    /** Has to be pressed twice. */
+    const drop = (name: string, go: () => void) => {
+      let sure = 0;
+      const b = button('Delete', () => {
+        if (sure) { clearTimeout(sure); go(); this.draw(); this.saves(`${name} deleted.`); return; }
+        b.textContent = 'Really delete?';
+        sure = window.setTimeout(() => { sure = 0; b.textContent = 'Delete'; }, 4000);
+      });
+      return b;
+    };
+    const going = games.flatMap(({ s, w, shared }) => (w ? [{ s, w, shared }] : [])), kept = act.kept();
     $('saves').replaceChildren(
       ...(going.length ? [el('h3', '', 'Under way'), el('p', '', 'These save themselves as you play.')] : []),
-      ...going.map(({ s, w }) => row(s, el('b', '', this.title(s)), stands(w), button('Continue', () => act.resume(s), 'main'))),
+      ...going.map(({ s, w, shared }) => row(s, el('b', '', this.title(s)), `${stands(w)}${shared ? ', co-op' : s === act.slot() && !act.coop() ? '. Playing now' : ''}`,
+        button('Continue', () => (shared ? act.share(s) : act.resume(s)), 'main'), drop(this.title(s), () => act.quit(s, shared)))),
       ...(kept.length ? [el('h3', '', 'Saved')] : []),
       ...kept.map((k) => {
         const name = document.createElement('input');
@@ -323,13 +339,7 @@ export class Menu {
         name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); e.stopPropagation(); };
         const load = button('Load', () => { const why = act.load(k); if (why) this.saves(why); }, 'main'), day = new Date(k.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         load.setAttribute('aria-label', `Load ${k.name}`);
-        let sure = 0;
-        const drop = button('Delete', (b) => {
-          if (sure) { clearTimeout(sure); act.drop(k.id); this.draw(); this.saves(`${k.name} deleted.`); return; }
-          b.textContent = 'Really delete?';
-          sure = window.setTimeout(() => { sure = 0; b.textContent = 'Delete'; }, 4000);
-        });
-        return row(k.slot, name, `${k.name.startsWith(this.title(k.slot)) ? '' : `${this.title(k.slot)}. `}${stands(k)}${k.coop ? ', co-op' : ''}. ${k.aside ? 'Set aside' : 'Saved'} ${day}`, load, drop);
+        return row(k.slot, name, `${k.name.startsWith(this.title(k.slot)) ? '' : `${this.title(k.slot)}. `}${stands(k)}${k.coop ? ', co-op' : ''}. ${k.aside ? 'Set aside' : 'Saved'} ${day}`, load, drop(k.name, () => act.drop(k.id)));
       }),
       ...(going.length || kept.length ? [] : [el('p', '', 'Nothing here yet. Games save themselves as you play. To save one you can come back to, open the menu while you play and choose Save game.')]));
     $('saves-note').textContent = note;
