@@ -32,7 +32,7 @@ export function neighbour(w: World, tile: number, dir: Dir): number {
 interface Route {
   /** Every building that may receive something, nearest first. */
   stops: number[];
-  /** The buildings that the line and its branches finally point into. */
+  /** The buildings that the line and its branches finally point into. For one that runs out under turrets, the last of those. */
   ends: number[];
   /** What follows each way out of the next splitter. */
   forks?: Route[];
@@ -42,6 +42,8 @@ const NOWHERE: Route = { stops: [], ends: [] };
 interface Port { dir: Dir; belt?: Belt; into?: number; route: Route }
 
 interface Coming { ids: number[]; only: boolean; count: Partial<Record<Res, number>> }
+/** Items on belts, sorted by which of some buildings they can still get to. */
+interface Spread { ids: number[]; groups: Map<string, { to: number[]; count: Partial<Record<Res, number>> }> }
 interface Net {
   stamp: string;
   rev: number;
@@ -63,7 +65,9 @@ interface Net {
   /** The building straight behind each belt, if things can be taken from it. */
   source: Map<Belt, number>;
   /** Items on their way to machines that need more than one kind, counted anew every tick. */
-  coming: { tick: number; to: Map<string, Coming> };
+  coming: { tick: number; to: Map<string, Coming>; spread: Map<string, Spread> };
+  /** How many items can wait for a turret, for those that have been counted. */
+  lone: Map<number, number>;
   /** Belts whose last item could not move in the current tick. */
   held: Set<Belt>;
 }
@@ -78,7 +82,7 @@ function net(w: World): Net {
   const key = w.buildings.map((b) => b.id).join();
   if (old && old.rev === w.beltRev && old.buildings === key) { old.stamp = now; return old; }
   const at = new Map(w.belts.filter((b) => !b.up).map((b) => [b.tile, b])), top = new Map(w.belts.filter((b) => b.up).map((b) => [b.tile, b]));
-  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, top, order: [], ports: new Map(), feeders: new Map(), under: new Map(), route: new Map(), far: new Map(), source: new Map(), held: new Set(), coming: { tick: -1, to: new Map() } };
+  const n: Net = { stamp: now, rev: w.beltRev, buildings: key, at, top, order: [], ports: new Map(), feeders: new Map(), under: new Map(), route: new Map(), far: new Map(), source: new Map(), held: new Set(), lone: new Map(), coming: { tick: -1, to: new Map(), spread: new Map() } };
   const building = (t: number) => (t < 0 ? undefined : buildingAt(w, t % w.size, Math.floor(t / w.size)));
 
   for (const b of w.belts) {
@@ -110,7 +114,7 @@ function net(w: World): Net {
     let route = ports.length === 0 ? NOWHERE : ports.length === 1 ? ports[0].route : {
       stops: unique(ports.flatMap((p) => p.route.stops)), ends: unique(ports.flatMap((p) => p.route.ends)), forks: ports.map((p) => p.route),
     };
-    if (over !== undefined && !route.stops.includes(over) && BUILDINGS[getBuilding(w, over)!.type].turret) route = { ...route, stops: [over, ...route.stops] };
+    if (over !== undefined && !route.stops.includes(over) && BUILDINGS[getBuilding(w, over)!.type].turret) route = { ...route, stops: [over, ...route.stops], ends: route.ends.length ? route.ends : [over] };
     n.route.set(b, route);
     n.far.set(b, 1 + Math.max(0, ...ports.map((p) => (p.belt && n.far.get(p.belt)) || 0)));
     n.order.push(b);
@@ -279,9 +283,10 @@ const combines = (b: Building) => !!BUILDINGS[b.type].makes && inputsOf(b).lengt
 const stuck = (b: Building) => { const c = recipeOf(b); return !!c && b.ore[c.to] + c.toCount > BUILDINGS[b.type].storage[c.to]; };
 const endsOf = (w: World, route: Route) => route.ends.map((id) => getBuilding(w, id)!);
 const takersOf = (ends: Building[], r: Res) => ends.filter((e) => canHold(e, r));
+const fresh = (w: World, n: Net) => { if (n.coming.tick !== w.tick) n.coming = { tick: w.tick, to: new Map(), spread: new Map() }; };
 /** Items on belts that can reach any of these buildings, or with `only`, that cannot go anywhere else. */
 function coming(w: World, n: Net, to: Building[], r: Res, only = false): number {
-  if (n.coming.tick !== w.tick) n.coming = { tick: w.tick, to: new Map() };
+  fresh(w, n);
   const key = `${only} ${to.map((b) => b.id)}`;
   let c = n.coming.to.get(key);
   if (!c) {
@@ -295,24 +300,40 @@ const reaches = (c: Coming, route: Route) => (c.only ? route.ends.length > 0 && 
 const level = (w: World, n: Net, to: Building[], r: Res, only = false) =>
   (coming(w, n, to, r, only) + to.reduce((k, b) => k + (isStore(b) ? 0 : b.ore[r]), 0)) / Math.max(1, to.length);
 
+const groupOf = (s: Spread, route: Route) => {
+  const to = s.ids.flatMap((id, i) => (route.ends.includes(id) ? [i] : [])), key = to.join();
+  let g = s.groups.get(key);
+  if (!g) s.groups.set(key, g = { to, count: {} });
+  return g;
+};
 /**
- * How much of an item one of these buildings has or can count on. What is past the last splitter belongs to the one it
- * leads to. The rest goes to whoever has least, as splitters see to. So one that is full, with a queue in front of it,
- * says nothing about the others.
+ * How much of an item each of these buildings has or can count on. What is past the last splitter belongs to the one it
+ * leads to. Anything before that goes to whoever has least of those it can still get to, as splitters see to. So one
+ * that is full, with a queue in front of it, says nothing about the others.
  */
-function share(w: World, n: Net, all: Building[], e: Building, r: Res): number {
-  if (all.length < 2) return level(w, n, all, r);
-  const sure = all.map((b) => coming(w, n, [b], r, true)), own = all.map((b, i) => sure[i] + (isStore(b) ? 2 * CRAFTS_HELD : b.ore[r]));
-  let loose = Math.max(0, coming(w, n, all, r) - sure.reduce((a, b) => a + b, 0)), least = 0;
-  const low = [...own].sort((a, b) => a - b);
-  for (let i = 0; i < low.length; i++) {
-    // Fill up the lowest ones together until they are level with the next.
-    const step = i + 1 < low.length ? (low[i + 1] - low[i]) * (i + 1) : Infinity;
-    least = low[i] + Math.min(loose, step) / (i + 1);
-    if (loose <= step) break;
-    loose -= step;
+function shares(w: World, n: Net, all: Building[], r: Res): number[] {
+  if (all.length < 2) return [level(w, n, all, r)];
+  fresh(w, n);
+  const key = all.map((b) => b.id).join(), own = all.map((b) => (isStore(b) ? 2 * CRAFTS_HELD : b.ore[r]));
+  let s = n.coming.spread.get(key);
+  if (!s) {
+    n.coming.spread.set(key, s = { ids: all.map((b) => b.id), groups: new Map() });
+    for (const b of n.order) if (b.items.length) { const g = groupOf(s, n.route.get(b)!); for (const it of b.items) g.count[it.res] = (g.count[it.res] ?? 0) + 1; }
   }
-  return Math.max(own[all.indexOf(e)], least);
+  // Those with the least choice first.
+  for (const g of [...s.groups.values()].sort((a, b) => a.to.length - b.to.length)) {
+    let loose = g.count[r] ?? 0;
+    if (!loose || !g.to.length) continue;
+    const low = [...g.to].sort((a, b) => own[a] - own[b]);
+    for (let i = 0; i < low.length; i++) {
+      // Fill up the lowest ones together until they are level with the next.
+      const step = i + 1 < low.length ? (own[low[i + 1]] - own[low[i]]) * (i + 1) : Infinity, by = Math.min(loose, step) / (i + 1);
+      for (let k = 0; k <= i; k++) own[low[k]] += by;
+      if (loose <= step) break;
+      loose -= step;
+    }
+  }
+  return own;
 }
 
 /**
@@ -329,21 +350,35 @@ function supply(w: World, n: Net, b: Belt, route: Route, r: Res): number {
   // Where a line splits, only as much is on the way as gets used up in the time it takes. Otherwise two ingredients fill the belt, and a third can't get on.
   const trip = n.far.get(b)! / (SPEED * bonus(w).belt);
   let least = Infinity;
-  for (const e of takers) { const have = collects(e) || isStore(e) ? all : share(w, n, takers, e, r); if (have < least && short(e, have)) least = have; }
+  const each = shares(w, n, takers, r);
+  for (const [i, e] of takers.entries()) { const have = collects(e) || isStore(e) ? all : each[i]; if (have < least && short(e, have)) least = have; }
   return shop && least < Infinity ? all / partNeed(shop, r) : least;
 
   function short(e: Building, have: number): boolean {
     if (collects(e)) return have < partNeed(e, r);
     if (isStore(e)) return space(e, r) > coming(w, n, takers, r);
+    if (armed(e)) {
+      // Turrets get what they have room for. More may only wait where it is in nobody else's way.
+      const room = route.stops.map((id) => getBuilding(w, id)!).reduce((k, b) => k + (armed(b) && feeds(b, r) ? ammoRoom(w, b) : 0), 0);
+      return have < room + queue(w, n, e);
+    }
     if (!combines(e)) return have < 2 * CRAFTS_HELD * perCraft(e, r);
     // Never further ahead of the other ingredient than fits inside, or it would block the line for it.
-    const other = Math.min(...inputsOf(e).filter((k) => k !== r).map((k) => share(w, n, takersOf(ends, k), e, k) / perCraft(e, k)));
+    const other = Math.min(...inputsOf(e).filter((k) => k !== r).map((k) => { const to = takersOf(ends, k); return shares(w, n, to, k)[to.indexOf(e)] / perCraft(e, k); }));
     // One whose product piles up can't go on, so it gets no more than it has room for.
     const crafts = have / perCraft(e, r), most = ends.length > 1 && stuck(e) ? CRAFTS_HELD : ends.length > 1 ? CRAFTS_HELD + 1 + (1.2 * trip) / craftTicks(w, e) : Infinity;
     return have < MOST_COMING && crafts < most && crafts - other < CRAFTS_HELD;
   }
 }
+const armed = (b: Building) => !!BUILDINGS[b.type].turret;
+/** How many items can wait for a turret without being in the way of anything but turrets: one for each belt that leads only to those, shared between them. */
+function queue(w: World, n: Net, b: Building): number {
+  let k = n.lone.get(b.id);
+  if (k === undefined) { k = n.order.reduce((sum, o) => { const { ends } = n.route.get(o)!; return sum + (ends.includes(b.id) && ends.every((id) => armed(getBuilding(w, id)!)) ? 1 / ends.length : 0); }, 0); n.lone.set(b.id, k); }
+  return k;
+}
 function sent(n: Net, route: Route, r: Res) {
+  for (const s of n.coming.spread.values()) { const g = groupOf(s, route); g.count[r] = (g.count[r] ?? 0) + 1; }
   for (const c of n.coming.to.values()) if (reaches(c, route)) c.count[r] = (c.count[r] ?? 0) + 1;
 }
 
@@ -380,7 +415,11 @@ function choose(w: World, n: Net, b: Belt, ports: Port[], it: BeltItem) {
   let turns = ports.map((_, k) => (first + k) % ports.length);
   // Machines with several ingredients would jam if they took turns, so each item goes where there is least of it. Storage gets what is left over.
   if (!stray && ports.some((p) => endsOf(w, p.route).some(combines))) {
-    const stock = ports.map((p) => { const to = takersOf(endsOf(w, p.route), it.res); return to.length && to.every(isStore) ? 2 * CRAFTS_HELD : level(w, n, to, it.res, true); });
+    const full = (p: Port) => { const t = p.belt?.items[p.belt.items.length - 1]; return p.belt ? !!t && t.at < BELT.gap && n.held.has(p.belt) : !receives(w, getBuilding(w, p.into!)!, it.res); };
+    const stock = ports.map((p) => { const to = takersOf(endsOf(w, p.route), it.res); 
+      // Nobody waits for turrets that have all they can take.
+      if (to.every(armed) && full(p)) return Infinity;
+      return to.length && to.every(isStore) ? 2 * CRAFTS_HELD : level(w, n, to, it.res, true); });
     // If that way is full it waits a little, rather than overfill another machine.
     const least = Math.min(...turns.filter((i) => wanted(w, ports[i].route, it.res)).map((i) => stock[i]));
     turns = turns.filter((i) => stock[i] <= least + CRAFTS_HELD).sort((p, q) => stock[p] - stock[q]);

@@ -327,6 +327,42 @@ describe('splitters', () => {
     go(100);
     expect(made).toBeGreaterThanOrEqual(40);
   });
+  // Coils go to an assembler that makes circuits and to Tesla coils further on: one at the end, several that the belt runs on under, or right at the splitter.
+  const coils = (arcs: number[], end: number, mixed: boolean) => {
+    const w = empty(), rich = () => { getCore(w).ore.blue = 150; };
+    w.drones = [];
+    const stock = [add(w, 'depot', 50, 10, {}, 'coil'), add(w, 'depot', mixed ? 47 : 10, mixed ? 16 : 25, {}, 'plate')], asm = add(w, 'assembler', 30, 25, {}, 'circuit'), teslas = arcs.map((x) => add(w, 'arc', x, 11));
+    rich(); lay(w, [50, 11], [end, 11]); rich(); lay(w, [31, 11], [31, 25]); rich();
+    if (mixed) lay(w, [47, 17], [45, 17], [45, 11]); else lay(w, [10, 26], [30, 26]);
+    // They fire as fast as they can: four shots, one coil, in 3.2 seconds.
+    const go = (seconds: number, fire: boolean) => {
+      let made = 0, dry = 0;
+      for (let t = 0; t < seconds * TICKS_PER_SECOND; t++) {
+        for (const d of stock) d.ore[d.holds] = 100;
+        if (fire && t % 64 === 0) for (const a of teslas) { if (a.ammo < 4) dry++; a.ammo = Math.max(0, a.ammo - 4); }
+        step(w);
+        made += asm.ore.circuit;
+        asm.ore.circuit = 0;
+      }
+      return { made, dry };
+    };
+    return { w, go, teslas };
+  };
+  for (const [name, arcs, end] of [['one at the end', [8], 8], ['three the belt runs under', [10, 12, 14], 9], ['one beside the splitter', [29], 29], ['two beside the splitter', [28, 29], 28]] as const) for (const mixed of [false, true]) {
+    it(`full Tesla coils do not take the coils from an assembler: ${name}${mixed ? ', with plates on the same belt' : ''}`, () => {
+      const { w, go, teslas } = coils([...arcs], end, mixed);
+      go(100, false);
+      expect(teslas.every((a) => a.ammo >= 21)).toBe(true);
+      // One every four seconds is as fast as it can go.
+      expect(go(80, false).made).toBeGreaterThanOrEqual(19);
+      expect(go(80, true)).toEqual({ made: 20, dry: 0 });
+      // A game saved while coils blocked every belt on the way starts up again.
+      w.belts = w.belts.map((b) => (Math.floor(b.tile / N) === 11 ? { ...b, items: [{ res: 'coil' as Res, at: 1, from: 0 as Dir }, { res: 'coil' as Res, at: 0.5, from: 0 as Dir }] } : b));
+      w.beltRev++;
+      go(40, false);
+      expect(go(80, false).made).toBeGreaterThanOrEqual(19);
+    });
+  }
   it('keeps full speed when only one way is open', () => {
     const w = empty(), { from, to } = line(w);
     lay(w, [20, 10], [20, 14]); // leads nowhere
