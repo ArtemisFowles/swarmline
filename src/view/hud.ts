@@ -90,6 +90,7 @@ const KEYS = {
     ['L', 'Show or hide the labels with ammo and stock. What you select keeps its own'],
     ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
     ['T', 'The research screen'],
+    ['Y', 'Select idle drones'],
     ['R', 'Auto-load turrets, on or off'],
     ['B', 'Build a drone'],
     ['Space', 'Pause. You can still give orders'],

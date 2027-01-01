@@ -256,7 +256,7 @@ function removeBelts(all: boolean) {
 /** Keys that only make sense with drones, ore or research. */
 /** Tower defense: upgrades the turret that is selected, if it has earned one. */
 const UPGRADE_KEYS: Record<string, 'power' | 'rate' | 'range' | undefined> = { r: 'power', t: 'rate', y: 'range' };
-const BASE_KEYS = ['tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
+const BASE_KEYS = ['y', 'tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
 /** Presses a button in the open part of the build menu. Each keeps its key, also while others are still missing. */
 function pickSlot(at: number) {
   const b = document.querySelector<HTMLElement>(`[data-group=${hud.tab}]`)!.children[at] as HTMLElement | undefined;
@@ -307,6 +307,7 @@ function onKey(k: string) {
     if (input.belt !== null || input.line !== null) removeBelts(true);
     else demolish();
   }
+  if (k === 'y') pickIdle();
   if (k === 'b') send({ type: 'queue-drone' });
   if (k === 'c') hud.goToCore(world);
   if (k === 'h') menu.open();
