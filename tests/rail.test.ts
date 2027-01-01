@@ -44,7 +44,7 @@ describe('Rail World', () => {
     for (const [kind, lot] of [[0, RAIL.patches.blue], [1, RAIL.patches.red]] as const) {
       const mine = out.filter((p) => p.kind === kind), other = old.filter((p) => p.kind === kind), rich = (l: Patch[]) => l.reduce((s, p) => s + p.rich, 0) / l.length;
       expect(mine.length).toBe(lot.count);
-      expect(rich(mine) / rich(other)).toBeGreaterThan(1.7);
+      expect(rich(mine) / rich(other)).toBeGreaterThan(1.9);
       for (const p of mine) expect(p.tiles.length).toBe(lot.tiles);
     }
     // Spread out, and clear of the nests.
@@ -70,6 +70,18 @@ describe('Rail World', () => {
     w.rocks.forEach((r, i) => { if (r) expect(w.oreMax[i]).toBe(0); });
     expect(w.vents!.length).toBeGreaterThan(8);
     expect(nestsOf(w)).toHaveLength(NEST.count);
+  });
+  it.each(SEEDS)('seed %i has something to go for in every corner and along every edge', (seed) => {
+    const w = createRail(seed), n = w.size, out = patches(w).filter((p) => p.far > 45), rich = out.filter((p) => p.kind !== 2);
+    // The deposits in the corners are the richest of their kind.
+    for (const [x, y] of [[0, 0], [n, 0], [0, n], [n, n]]) {
+      const p = rich.reduce((a, b) => (Math.hypot(a.x - x, a.y - y) < Math.hypot(b.x - x, b.y - y) ? a : b));
+      expect(Math.hypot(p.x - x, p.y - y)).toBeLessThan(40);
+      expect(p.rich).toBeGreaterThan(Math.max(...rich.filter((o) => o.kind === p.kind && Math.min(o.x, n - o.x) + Math.min(o.y, n - o.y) > 60).map((o) => o.rich)) * 1.25);
+    }
+    for (const e of nestsOf(w)) expect(Math.min(e.x, e.y, n - e.x, n - e.y)).toBeLessThan(20);
+    // Nowhere out there is it far to the next deposit or nest.
+    for (let y = 6; y < n; y += 12) for (let x = 6; x < n; x += 12) expect(Math.min(...out.map((p) => Math.hypot(p.x - x, p.y - y)), ...nestsOf(w).map((e) => Math.hypot(e.x - x, e.y - y)), Math.hypot(x - n / 2, y - n / 2) - 33), `${x},${y}`).toBeLessThan(44);
   });
   it('lets track go far shorter ways than belts', () => {
     const saved: number[] = [];

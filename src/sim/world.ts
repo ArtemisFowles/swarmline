@@ -534,10 +534,10 @@ function carve(w: World) {
   const at = (x: number, y: number) => Math.floor(y) * n + Math.floor(x), inside = (x: number, y: number, m: number) => x >= m && y >= m && x < n - m && y < n - m;
   const far = (x: number, y: number) => Math.hypot(x - mid, y - mid);
 
-  const turn = rand() * Math.PI * 2;
+  const turn = rand() * Math.PI * 2, sides = rail ? nestSides(rand, turn) : [];
   w.nests = NEST.count;
   for (let k = 0; k < NEST.count; k++) {
-    const a = turn + ((k + (rand() - 0.5) * 0.4) / NEST.count) * Math.PI * 2, r = rail ? RAIL.nests.from + rand() * RAIL.nests.more : 46 + rand() * 7;
+    const a = rail ? sides[k] : turn + ((k + (rand() - 0.5) * 0.4) / NEST.count) * Math.PI * 2, r = rail ? outTo(n, a) * (RAIL.nests.out + rand() * RAIL.nests.more) : 46 + rand() * 7;
     const x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r), side = rand() < 0.5 ? 1 : -1;
     for (let ty = y - 3; ty <= y + 3; ty++) for (let tx = x - 3; tx <= x + 3; tx++) { const i = at(tx, ty); w.ore[i] = w.oreMax[i] = w.red[i] = 0; }
     w.enemies.push({ id: w.nextId++, type: 'nest', x: x + 0.5, y: y + 0.5, hp: ENEMIES.nest.hp, timer: 0 });
@@ -547,11 +547,11 @@ function carve(w: World) {
   }
   const nests = w.enemies.map((e) => ({ x: e.x, y: e.y })), apart = (x: number, y: number, d: number) => nests.every((e) => Math.hypot(e.x - x, e.y - y) > d);
 
-  if (rail) canyons(w, rand, farPatches(w, rand, nests, turn), apart);
+  if (rail) canyons(w, rand, farPatches(w, rand, nests), apart);
 
   // High ground. The first is close to the Core, so that everybody finds one.
   for (let k = 0, tries = 0; k < (rail ? RAIL.hills : 10) && tries < (rail ? 1500 : 500); tries++) {
-    const a = rand() * Math.PI * 2, r = k ? 20 + rand() * (rail ? 66 : 36) : 11 + rand() * 4, cx = mid + Math.cos(a) * r, cy = mid + Math.sin(a) * r;
+    const a = rand() * Math.PI * 2, r = k ? 20 + rand() * (rail ? outTo(n, a) - 20 : 36) : 11 + rand() * 4, cx = mid + Math.cos(a) * r, cy = mid + Math.sin(a) * r;
     const wide = 2.6 + rand() * 3, deep = 2.4 + rand() * 2, lean = rand() * Math.PI, wave = rand() * 6, tiles: number[] = [];
     let ok = true;
     for (let y = Math.floor(cy - 8); y <= cy + 8 && ok; y++) for (let x = Math.floor(cx - 8); x <= cx + 8; x++) {
@@ -569,7 +569,7 @@ function carve(w: World) {
   // Chasms: long crooked rifts, each with a bridge of solid ground somewhere in the middle.
   const nearHigh = (x: number, y: number) => [-1, 0, 1].some((dy) => [-1, 0, 1].some((dx) => high[at(x + dx, y + dy)]));
   for (let k = 0, all = rail ? RAIL.canyons.far : 7; k < all; k++) {
-    const a = turn + ((k + rand()) / all) * Math.PI * 2, r = rail ? 50 + rand() * 34 : 18 + rand() * 26, steps = 16 + Math.floor(rand() * 14), bridge = Math.floor(steps * (0.35 + rand() * 0.3));
+    const a = turn + ((k + rand()) / all) * Math.PI * 2, r = rail ? 50 + rand() * (outTo(n, a) - 50) : 18 + rand() * 26, steps = 16 + Math.floor(rand() * 14), bridge = Math.floor(steps * (0.35 + rand() * 0.3));
     let x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r, way = a + Math.PI / 2 + (rand() - 0.5) * 1.2;
     for (let s = 0; s < steps; s++) {
       way += (rand() - 0.5) * 0.7;
@@ -587,28 +587,41 @@ function carve(w: World) {
   // Vents, the first within easy reach.
   const vents: number[] = w.vents = [];
   for (let tries = 0; vents.length < (rail ? RAIL.vents : 8) && tries < (rail ? 2000 : 800); tries++) {
-    const a = rand() * Math.PI * 2, r = vents.length ? 12 + rand() * (rail ? 72 : 40) : 7 + rand() * 4, x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r);
+    const a = rand() * Math.PI * 2, r = vents.length ? 12 + rand() * (rail ? outTo(n, a) - 12 : 40) : 7 + rand() * 4, x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r);
     let ok = inside(x, y, 4) && apart(x, y, 8) && vents.every((t) => Math.hypot((t % n) - x, Math.floor(t / n) - y) > 9);
     for (let dy = -2; dy <= 2 && ok; dy++) for (let dx = -2; dx <= 2; dx++) { const i = at(x + dx, y + dy); if (w.oreMax[i] || w.rocks[i] || high[i]) ok = false; }
     if (ok) vents.push(at(x, y));
   }
 }
 
-/** Rail World: rich patches towards the edges, well away from the nests and from each other. */
-function farPatches(w: World, rand: Rand, nests: { x: number; y: number }[], turn: number): { x: number; y: number }[] {
-  const n = w.size, mid = n / 2, { blue, red, near, far, apart, clear } = RAIL.patches, all = blue.count + red.count, spots: { x: number; y: number }[] = [];
+/** Rail World: how far it is from the Core to where the map gets too narrow to use, in a direction. */
+const outTo = (n: number, a: number) => (n / 2 - RAIL.margin) / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+/** Rail World: the directions of the nests. They are spread evenly along the sides of the map, and leave the corners to rich patches. */
+function nestSides(rand: Rand, turn: number): number[] {
+  const half = RAIL_MAP / 2 - RAIL.margin, side = 2 * (half - RAIL.nests.corner), all = side * 4;
+  return Array.from({ length: NEST.count }, (_, k) => {
+    // So far along the sides, one after the other.
+    const at = ((turn / (Math.PI * 2) + (k + (rand() - 0.5) * 0.3) / NEST.count + 1) % 1) * all, s = Math.floor(at / side);
+    return Math.atan2(at - s * side - side / 2, half) + (s * Math.PI) / 2;
+  });
+}
+
+/** Rail World: rich patches all over the land outside the canyons, well away from the nests and from each other. The richest are in the corners. */
+function farPatches(w: World, rand: Rand, nests: { x: number; y: number }[]): { x: number; y: number }[] {
+  const n = w.size, mid = n / 2, { blue, red, near, out, corner, prize, apart, clear } = RAIL.patches, all = blue.count + red.count, first = Math.floor(rand() * corner), spots: { x: number; y: number }[] = [];
   for (let k = 0; k < all; k++) {
     // Red ones spread out evenly among the others.
-    const kind = Math.floor(((k + 1) * red.count) / all) > Math.floor((k * red.count) / all) ? 1 : 0, lot = kind ? red : blue;
-    for (let tries = 0; tries < 400; tries++) {
-      // Each has a direction of its own, and they take turns to be closer and farther. It gives way where a nest is.
-      const loose = tries / 400, a = turn + ((k + 0.5 + (rand() - 0.5) * (0.5 + loose * 6)) / all) * Math.PI * 2, span = far - near, r = near + (k % 2 ? 0.55 : 0) * span * (1 - loose) + rand() * span * (0.45 + loose * 0.55);
+    const kind = Math.floor(((k + 1) * red.count) / all) > Math.floor((k * red.count) / all) ? 1 : 0, lot = kind ? red : blue, far = k < corner;
+    let best: { x: number; y: number } | undefined, most = -Infinity;
+    for (let tries = 0; tries < 200; tries++) {
+      const a = far ? ((first + k + 0.5) / corner) * Math.PI * 2 + (rand() - 0.5) * 0.12 : rand() * Math.PI * 2, r = far ? outTo(n, a) * (out - rand() * 0.06) : near + rand() * (outTo(n, a) * out - near);
       const x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r;
-      if (nests.some((e) => Math.hypot(e.x - x, e.y - y) < clear) || spots.some((o) => Math.hypot(o.x - x, o.y - y) < apart * (1 - loose * 0.3))) continue;
-      spots.push({ x, y });
-      blob(n, rand, x, y, lot.tiles, (i) => !w.oreMax[i], (i) => { w.red[i] = kind; w.ore[i] = w.oreMax[i] = Math.round(lot.rich * ORE_RICHNESS * (0.8 + rand() * 0.4)); });
-      break;
+      // Wherever there is most room, counted in what it should have at least.
+      const room = Math.min(...nests.map((e) => Math.hypot(e.x - x, e.y - y) / clear), ...spots.map((o) => Math.hypot(o.x - x, o.y - y) / apart));
+      if (room > most) { most = room; best = { x, y }; }
     }
+    spots.push(best!);
+    blob(n, rand, best!.x, best!.y, lot.tiles, (i) => !w.oreMax[i], (i) => { w.red[i] = kind; w.ore[i] = w.oreMax[i] = Math.round(lot.rich * (far ? prize : 1) * ORE_RICHNESS * (0.8 + rand() * 0.4)); });
   }
   return spots;
 }
