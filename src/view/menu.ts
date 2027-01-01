@@ -1,3 +1,4 @@
+import type { Kept } from '../saves';
 import { LAST_SEED, TRIAL, readSeed, doneKey, nextMission, onClock, starsOf, weekSeed, type Progress } from '../progress';
 import { ORDER } from '../sim/objectives';
 import { BASIN, MEDALS, medalFor, points, HARD, HARDS, type Hard, NOUN, SIEGE, WALL, TICKS_PER_SECOND, WAVES } from '../sim/data';
@@ -66,6 +67,16 @@ export interface Actions {
   resume: (s: Slot) => void;
   /** `seed`: which basin to make. */
   begin: (s: Slot, seed?: number) => void;
+  /** Games saved besides those under way. */
+  kept: () => Kept[];
+  /** Whether the game being played can be saved like that. */
+  canKeep: () => boolean;
+  /** Saves it. False if there is no room. */
+  keep: () => boolean;
+  /** Goes on with a saved game, or says why not. */
+  load: (k: Kept) => string;
+  rename: (id: number, name: string) => void;
+  drop: (id: number) => void;
   close: () => void;
   slot: () => Slot | null;
   /** The seed of the basin being played, if that is the game. */
@@ -109,8 +120,8 @@ const ART: Record<Slot, Art> = {
   open: 'gate', rail: 'stop', endless: 'brute', rush: 'laser', order: 'fabricator', weekly: 'crystal', switchback: 'heavy', fork: 'mortar', crossfire: 'arc', maze: 'frost',
   touchdown: 'core', seam: 'rig', fire: 'drill', trail: 'station', quiet: 'resonator', landing: 'mast',
 };
-type Page = 'story' | 'modes' | 'sound';
-const PAGES: Record<Page, string> = { story: 'Story: Bring Them Down', modes: 'Challenges', sound: 'Sound' };
+type Page = 'story' | 'modes' | 'saves' | 'sound';
+const PAGES: Record<Page, string> = { story: 'Story: Bring Them Down', modes: 'Challenges', saves: 'Saved games', sound: 'Sound' };
 
 const HARD_KEY = 'swarmline-hard';
 export class Menu {
@@ -150,6 +161,10 @@ export class Menu {
     menu.addEventListener('cancel', (e) => { if (this.page) { e.preventDefault(); this.show(null); } else if (!act.slot()) e.preventDefault(); });
     $('m-close').onclick = () => this.show(null);
     $('m-sound').onclick = () => this.show('sound');
+    $('m-saves').onclick = () => this.saves();
+    $('menu-keep').onclick = () => {
+      if (act.keep()) { this.draw(); $('menu-keep').textContent = 'Saved'; setTimeout(() => { $('menu-keep').textContent = 'Save game'; }, 1800); } else this.saves('There is no room for another saved game. Delete one first.');
+    };
     menu.addEventListener('close', () => { if (!act.slot()) this.open(); });
     $('comm').onclick = () => this.next();
   }
@@ -182,9 +197,9 @@ export class Menu {
     $('menu').classList.toggle('paged', !!page);
     for (const k of Object.keys(PAGES) as Page[]) $(`p-${k}`).hidden = k !== page;
     for (const b of $('m-nav').querySelectorAll<HTMLElement>('[data-page]')) b.setAttribute('aria-expanded', `${b.dataset.page === page}`);
-    $('m-sound').setAttribute('aria-expanded', `${page === 'sound'}`);
+    for (const k of ['sound', 'saves'] as const) $(`m-${k}`).setAttribute('aria-expanded', `${page === k}`);
     if (page) { $('m-title').textContent = PAGES[page]; $('m-page').scrollTop = 0; $('m-title').focus(); }
-    else if (from) (from === 'sound' ? $('m-sound') : $('m-nav').querySelector<HTMLElement>(`[data-page=${from}]`))?.focus();
+    else if (from) (from === 'sound' || from === 'saves' ? $(`m-${from}`) : $('m-nav').querySelector<HTMLElement>(`[data-page=${from}]`))?.focus();
   }
   /** One way to play, in the first part of the menu. */
   private way(art: Art, title: string, about: string, going: boolean, go: () => void, page?: Page) {
@@ -214,6 +229,9 @@ export class Menu {
     } else $('m-seed').replaceChildren(...(basin === null ? [] : [seedRow(basin)]));
     const p = this.progress, first = nextMission(p, this.hard), slot = this.act.slot();
     $('menu-back').hidden = !slot;
+    $('menu-keep').hidden = !this.act.canKeep();
+    const count = this.act.kept().length;
+    $('m-saves').textContent = count ? `Saved games (${count})` : 'Saved games';
     const last = $('menu-go');
     last.hidden = !!slot;
     if (!slot) {
@@ -264,6 +282,7 @@ export class Menu {
       b.onclick = () => this.brief(m.id);
       return b;
     }));
+    $('brief-kept').hidden = true;
     $('brief-go').hidden = $('brief-new').hidden = $('brief-coop').hidden = $('brief-race').hidden = true;
     $('brief-back').onclick = () => d.close();
     if (!d.open) d.showModal();
@@ -278,6 +297,45 @@ export class Menu {
       return s && this.act.saved(s) ? s : this.act.saved('open') ? 'open' : null;
     } catch { return null; }
   }
+  /** The page with saved games: those under way, which save themselves, and below them all others. */
+  saves(note = '') {
+    const act = this.act, row = (slot: Slot, head: HTMLElement, about: string, ...buttons: HTMLElement[]) => {
+      const e = el('div', 'kept'), words = el('div'), acts = el('div', 'acts');
+      words.append(head, el('i', '', about));
+      acts.append(...buttons);
+      e.append(picture(ART[slot]), words, acts);
+      return e;
+    };
+    const button = (text: string, go: (b: HTMLButtonElement) => void, cls = '') => { const b = el('button', cls, text) as HTMLButtonElement; b.type = 'button'; b.onclick = () => go(b); return b; };
+    const stands = (w: { tick: number; wave: number }) => `Wave ${w.wave}, ${clock(w.tick)} played`;
+    const going = (['open', 'rail', ...MODES.map((m) => m.id), ...SIEGES.map((m) => m.id), ...MISSIONS.map((m) => m.id)] as Slot[]).flatMap((s) => { const w = act.saved(s); return w ? [{ s, w }] : []; });
+    const kept = act.kept();
+    $('saves').replaceChildren(
+      ...(going.length ? [el('h3', '', 'Under way'), el('p', '', 'These save themselves as you play.')] : []),
+      ...going.map(({ s, w }) => row(s, el('b', '', this.title(s)), stands(w), button('Continue', () => act.resume(s), 'main'))),
+      ...(kept.length ? [el('h3', '', 'Saved')] : []),
+      ...kept.map((k) => {
+        const name = document.createElement('input');
+        name.value = k.name;
+        name.maxLength = 60;
+        name.setAttribute('aria-label', 'Name of this saved game');
+        name.onchange = () => { name.value = name.value.trim() || k.name; act.rename(k.id, name.value); };
+        name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); e.stopPropagation(); };
+        const load = button('Load', () => { const why = act.load(k); if (why) this.saves(why); }, 'main'), day = new Date(k.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        load.setAttribute('aria-label', `Load ${k.name}`);
+        let sure = 0;
+        const drop = button('Delete', (b) => {
+          if (sure) { clearTimeout(sure); act.drop(k.id); this.draw(); this.saves(`${k.name} deleted.`); return; }
+          b.textContent = 'Really delete?';
+          sure = window.setTimeout(() => { sure = 0; b.textContent = 'Delete'; }, 4000);
+        });
+        return row(k.slot, name, `${k.name.startsWith(this.title(k.slot)) ? '' : `${this.title(k.slot)}. `}${stands(k)}${k.coop ? ', co-op' : ''}. ${k.aside ? 'Set aside' : 'Saved'} ${day}`, load, drop);
+      }),
+      ...(going.length || kept.length ? [] : [el('p', '', 'Nothing here yet. Games save themselves as you play. To save one you can come back to, open the menu while you play and choose Save game.')]));
+    $('saves-note').textContent = note;
+    this.show('saves');
+  }
+  title(s: Slot) { const n = this.name(s); return n[0].toUpperCase() + n.slice(1); }
   name(s: Slot) { return s === 'open' ? 'open map' : s === 'rail' ? 'Rail World' : [...MISSIONS, ...ALL_MODES].find((m) => m.id === s)!.name; }
   private best(id: ModeId): string {
     const b = this.progress.best[id];
@@ -303,6 +361,7 @@ export class Menu {
     // From a tower defense map, back leads to the choice of maps.
     $('brief-back').onclick = () => (isSiege(id) ? this.sieges() : d.close());
     fresh.hidden = !w;
+    $('brief-kept').hidden = !w || (id !== 'open' && id !== 'rail');
     fresh.textContent = id === 'open' || id === 'rail' ? 'New map' : id === 'maze' ? 'New basin' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
     fresh.onclick = begin;
     $('brief-race').hidden = !isSiege(id);

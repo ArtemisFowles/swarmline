@@ -17,6 +17,7 @@ import { Lobby } from './view/lobby';
 import { Menu, clock, type Slot } from './view/menu';
 import { COLOURS, allDone, got, placeOf, ranked, standing, verdict, type Entry, type Standing } from './net/race';
 import { Demo } from './demo';
+import { dropGame, keepGame, keptGames, pack, readGame, renameGame, unpack } from './saves';
 import { drawPictures } from './view/pictures';
 import { Coop, type Spot } from './net/coop';
 import { pulse } from './net/link';
@@ -33,7 +34,7 @@ const progress = loadProgress();
 
 function loadSave(s: Slot, together = false): World | null {
   try {
-    const w = migrate(JSON.parse(localStorage.getItem(saveKey(s, together)) ?? 'null'));
+    const w = migrate(unpack(localStorage.getItem(saveKey(s, together))));
     // The basin used to be another game.
     if (w?.siege?.maze && w.siege.dealt === undefined) return null;
     // Last week's map is over.
@@ -42,6 +43,8 @@ function loadSave(s: Slot, together = false): World | null {
 }
 // Tower defense can be played on after it is won, except for the trial in the basin.
 const over = (w: World) => w.lost || (w.finishedTick !== null && !!(w.mission || w.mode) && (!w.siege || !!w.siege.maze));
+/** Whether the player has been told that there is no room left to save. */
+let told = false;
 function save() {
   try {
     localStorage.setItem(YAW_KEY, String(left?.yaw ?? renderer.yaw));
@@ -51,9 +54,30 @@ function save() {
     if (!coop.playing) localStorage.setItem(LAST_KEY, slot);
     // A finished mission or scored game leaves nothing to go back to.
     if (slot !== 'open' && slot !== 'rail' && over(world)) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(world));
-  } catch { /* storage unavailable: play without saving */ }
+    else localStorage.setItem(key, pack(world));
+    told = false;
+  } catch (e) {
+    // Without any storage there is nothing to be done. Without room, the player can make some.
+    if (!told && (e as Error).name === 'QuotaExceededError') { told = true; hud.toast('This game can’t be saved: no room left. Delete a saved game in the menu'); }
+  }
 }
+/** So little play is no loss. */
+const BRIEF = 120 * TICKS_PER_SECOND;
+/** Games that go on for hours. Starting another one never loses them. */
+const long = (s: Slot) => s === 'open' || s === 'rail';
+/**
+ * Puts the game under way of a kind with the saved games, before another takes its place. Games that have hardly begun
+ * are not worth it. Returns false if there is no room, and then nothing may take its place.
+ */
+function setAside(s: Slot, together: boolean, next: World): boolean {
+  const old = loadSave(s, together);
+  if (!old || over(old) || (old.seed === next.seed && old.tick === next.tick) || (!old.wave && old.tick < BRIEF)) return true;
+  // Nor is one that was saved a moment ago.
+  if (keptGames().some((k) => k.slot === s && !!k.coop === together && k.seed === old.seed && k.tick <= old.tick && old.tick < k.tick + BRIEF)) return true;
+  return !!keepGame(old, s, saveName(s, old), { aside: true, ...(together ? { coop: true } : {}) });
+}
+const saveName = (s: Slot, w: World) => `${menu.title(s)}, wave ${w.wave}`;
+const NO_ROOM = 'There is no room to keep the game you have under way. Delete a saved game first.';
 
 const newSeed = () => 1 + Math.floor(Math.random() * LAST_SEED);
 /** The kind of game being played, or null while the menu is waiting for a choice. */
@@ -84,6 +108,29 @@ const menu = new Menu(progress, sound, {
     play(s, s === 'maze' && seed ? createSiege('maze', seed) : fresh(s));
   },
   close: () => $<HTMLDialogElement>('menu').close(),
+  kept: keptGames,
+  canKeep: () => !!slot && slot !== 'weekly' && !coop.guest && !coop.race && !over(world),
+  keep: () => !!keepGame(world, slot!, saveName(slot!, world), coop.playing ? { coop: true } : {}),
+  load: (k) => {
+    save();
+    const w = readGame(k.id);
+    if (!w) return 'This saved game can’t be read.';
+    // What was set aside moves back, which also makes room. What the player saved stays as it is.
+    const back = () => { if (k.aside) keepGame(w, k.slot, k.name, { aside: true, ...(k.coop ? { coop: true } : {}) }, k.at); };
+    if (k.aside) dropGame(k.id);
+    if (k.coop) {
+      // Two are needed for this one, so it becomes the shared game that the lobby offers to go on with.
+      if (coop.playing) { coop.leave(); slot = null; }
+      if (!setAside(k.slot, true, w)) { back(); return NO_ROOM; }
+      try { localStorage.setItem(saveKey(k.slot, true), pack(w)); } catch { back(); return NO_ROOM; }
+      lobby.open(k.slot, menu.title(k.slot));
+      return '';
+    }
+    if (!play(k.slot, w, false, true)) { back(); return NO_ROOM; }
+    return '';
+  },
+  rename: renameGame,
+  drop: dropGame,
   slot: () => slot,
   basin: () => (slot === 'maze' ? world.seed : null),
   together: (s, name, race, seed) => { save(); lobby.open(s, name, '', race, seed); },
@@ -313,16 +360,24 @@ function behindMenu(dt: number): boolean {
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const fresh = (s: Slot): World => (s === 'open' ? createWide(newSeed()) : s === 'rail' ? createRail(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
   : createWide(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
-function play(s: Slot, w: World, together = false) {
+/** Starts or goes on with a game. Returns false if the one it would replace can't be kept. `loaded`: it comes from the saved games, and then no kind of game is lost to it. */
+function play(s: Slot, w: World, together = false, loaded = false): boolean {
   save();
+  if (!coop.race && (loaded || long(s)) && !setAside(s, together, w)) {
+    for (const id of ['end', 'brief', 'coop']) $<HTMLDialogElement>(id).close();
+    menu.open();
+    menu.saves(NO_ROOM);
+    return false;
+  }
   if (!together) coop.leave();
   slot = s;
   // Before the lobby closes, or it would take that for giving up.
   coop.playing = together;
-  if (coop.race) { world = w; coop.begin(); return; }
+  if (coop.race) { world = w; coop.begin(); return true; }
   start(w);
   if (together) coop.begin();
   save();
+  return true;
 }
 
 $('idle').onclick = pickIdle;
