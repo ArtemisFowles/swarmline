@@ -5,7 +5,7 @@ import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
 import { isUp, pylons, shieldAt, shields, unlink } from './shields';
 import type { GameEvent } from './sim';
-import { centre, rng, stamp, type Building, type Enemy, type World } from './world';
+import { centre, packOf, rng, stamp, type Building, type Enemy, type World } from './world';
 
 // Waves, enemy movement, turrets and damage.
 
@@ -116,7 +116,7 @@ export function waveAngles(w: World, wave: number): number[] {
   const m = missionOf(w);
   if (m) return m.waves.from(wave, w);
   const r = rng(w.seed * 131 + wave), a = r() * Math.PI * 2;
-  return wave >= WAVES.twoSidesFrom ? [a, a + Math.PI * (0.6 + r() * 0.8)] : [a];
+  return wave * packOf(w) >= WAVES.twoSidesFrom ? [a, a + Math.PI * (0.6 + r() * 0.8)] : [a];
 }
 
 /** Where on the map edge a direction leads: the outermost open tile that can reach the base. */
@@ -152,7 +152,7 @@ export const nestsOf = (w: World) => (w.nests ? w.enemies.filter((e) => e.type =
 /** Creatures on the attack, so not nests or whoever stays around them. */
 export const attackers = (w: World) => (w.nests ? w.enemies.filter((e) => e.type !== 'nest' && e.home === undefined) : w.enemies);
 
-/** How big a wave is, before nests that are gone are taken off. */
+/** How big an ordinary wave is, before nests that are gone are taken off. */
 export const sizeOf = (w: World, wave: number) => (isOpen(w) && wave > WAVES.goal ? WAVES.size(WAVES.goal) + (wave - WAVES.goal) * WAVES.later.more : WAVES.size(wave));
 
 /** What a wave is made of, so it can be shown in advance. Depends only on the map, the wave, what is left out and how many nests are gone. */
@@ -160,6 +160,12 @@ export function waveMix(w: World, wave: number): { type: EnemyType; count: numbe
   const m = missionOf(w);
   if (w.siege) return siegeMix(w, wave);
   if (m) return missionMix(w, wave);
+  const p = packOf(w), all = new Map<EnemyType, number>();
+  for (let k = (wave - 1) * p + 1; k <= wave * p; k++) for (const o of ordinary(w, k)) all.set(o.type, (all.get(o.type) ?? 0) + o.count);
+  return [...all].map(([type, count]) => ({ type, count }));
+}
+function ordinary(w: World, wave: number): { type: EnemyType; count: number }[] {
+  const iron = w.iron && w.iron * packOf(w);
   const rand = rng(w.seed * 389 + wave * 17), share = 1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length), size = sizeOf(w, wave) * share;
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
@@ -174,7 +180,7 @@ export function waveMix(w: World, wave: number): { type: EnemyType; count: numbe
     left -= count * ENEMIES[type].worth;
     return { type, count };
   });
-  if (w.iron && wave >= w.iron && !w.leftOut.includes('ironback')) mix.push({ type: 'ironback', count: Math.max(1, Math.round((WAVES.iron.first + (wave - w.iron) * WAVES.iron.more) * share)) });
+  if (iron && wave >= iron && !w.leftOut.includes('ironback')) mix.push({ type: 'ironback', count: Math.max(1, Math.round((WAVES.iron.first + (wave - iron) * WAVES.iron.more) * share)) });
   return [{ type: 'crawler', count: Math.max(1, Math.round(left)) }, ...mix];
 }
 
@@ -207,12 +213,16 @@ function arrive(w: World, types: EnemyType[], points: { x: number; y: number }[]
 function launchWave(w: World, ev: GameEvent[]) {
   const wave = w.wave + 1, mix = waveMix(w, wave), points = origins(w, wave);
   w.wave = wave;
-  w.nextWave = w.tick + secs(missionOf(w)?.waves.every ?? (isOpen(w) && wave >= WAVES.goal ? WAVES.later.everySeconds : WAVES.everySeconds));
+  const m = missionOf(w), p = packOf(w);
+  let wait = m?.waves.every ?? 0;
+  if (!m) for (let k = wave * p; k < (wave + 1) * p; k++) wait += isOpen(w) && k >= WAVES.goal ? WAVES.later.everySeconds : WAVES.everySeconds;
+  w.nextWave = w.tick + secs(wait);
   arrive(w, mix.flatMap((m) => Array<EnemyType>(m.count).fill(m.type)), points, rng(w.seed * 977 + wave), wave);
   ev.push({ type: 'wave', wave });
   // Games that were further along already when this was added get the same notice.
-  if (!w.mission && !w.siege && !w.iron && wave >= WAVES.iron.from - WAVES.iron.notice) {
-    w.iron = Math.max(WAVES.iron.from, wave + WAVES.iron.notice);
+  const first = Math.ceil(WAVES.iron.from / p), notice = Math.ceil(WAVES.iron.notice / p);
+  if (!w.mission && !w.siege && !w.iron && wave >= first - notice) {
+    w.iron = Math.max(first, wave + notice);
     if (!w.leftOut.includes('ironback')) ev.push({ type: 'notice', text: `Ironbacks come from wave ${w.iron}. Bullets bounce off: build other kinds of turrets` });
   }
 }
@@ -233,7 +243,7 @@ export function sendRaid(w: World, raid: number, mix: Partial<Record<EnemyType, 
 /** The Gate wakes the whole swarm: every nest at once, or every side where there are none, and all of them go for it. */
 export function surge(w: World, gate: Building, force: number) {
   const nests = nestsOf(w), points = nests.length ? nests : [0, 1, 2, 3].map((k) => spawnPoint(w, (k * Math.PI) / 2 + w.seed));
-  const types = waveMix(w, w.wave + 1).flatMap((m) => Array<EnemyType>(Math.max(1, Math.round(m.count * force))).fill(m.type));
+  const types = ordinary(w, w.wave * packOf(w) + 1).flatMap((m) => Array<EnemyType>(Math.max(1, Math.round(m.count * force))).fill(m.type));
   arrive(w, types, points, rng(w.seed * 71 + 900 + gate.stage!), undefined, 900 + gate.stage!, gate.id);
 }
 
@@ -425,7 +435,7 @@ function stepSpecial(w: World, e: Enemy, pace: number, ev: GameEvent[]): boolean
     if (e.timer > 0) { e.timer -= pace; return true; }
     if (w.tick % 10 || (calm && !w.buildings.some((b) => gap(e, b) <= NEST.wakes)) || w.enemies.reduce((n, o) => n + +(o.home === e.id), 0) >= NEST.guards) return true;
     // Tougher guards as the game goes on.
-    const n = (e.count = (e.count ?? 0) + 1), type: EnemyType = w.wave >= 9 && n % 4 === 0 ? 'beetle' : w.wave >= 4 && n % 2 === 0 ? 'runner' : 'crawler', a = n * 2.4;
+    const n = (e.count = (e.count ?? 0) + 1), type: EnemyType = w.wave * packOf(w) >= 9 && n % 4 === 0 ? 'beetle' : w.wave * packOf(w) >= 4 && n % 2 === 0 ? 'runner' : 'crawler', a = n * 2.4;
     const x = e.x + Math.cos(a) * 2, y = e.y + Math.sin(a) * 2, free = !w.rocks[Math.floor(y) * w.size + Math.floor(x)];
     makeEnemy(w, type, free ? x : e.x, free ? y : e.y).home = e.id;
     e.timer = secs(NEST.everySeconds);

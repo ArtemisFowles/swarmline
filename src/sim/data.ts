@@ -17,6 +17,8 @@ export const RAIL = {
   patches: { blue: { count: 6, tiles: 36, rich: 120 }, red: { count: 4, tiles: 20, rich: 70 }, near: 54, far: 84, apart: 26, clear: 21 },
   canyons: { at: 41, passes: 4, pass: 9, round: 11, half: 0.3, far: 16 },
   hills: 24, vents: 14, rocks: 260,
+  /** Waves come this many at once, after as long a wait as they would have taken one by one. So attacks are rarer and stronger, but no harder on average. */
+  pack: 2,
 };
 
 /**

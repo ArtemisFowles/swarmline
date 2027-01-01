@@ -9,7 +9,7 @@ import { hasHeart, scoreOf, wavesOf, lastStand, factsOf, foeFacts, offered, canR
 import { hardOf, type Goal } from '../sim/missions';
 import { goalsOf } from '../sim/objectives';
 import { billFor, canCharge, isFixed, billOf, broughtTo, crewOf, droneCap, getBuilding, getCore, inArea, leftovers, lostBySwitch, switchable, totalOre, underRig, workersOf } from '../sim/sim';
-import { centre, guarded, type Building, type Drone, type DroneStatus, type World } from '../sim/world';
+import { centre, guarded, packOf, type Building, type Drone, type DroneStatus, type World } from '../sim/world';
 import { homeOf, inReach, zones } from '../sim/zones';
 import { CLIMB, railsOf, trackFrom, tracksOf, pointOn, cargoText, endOf, freight, trainStats, linesAt, linesOf } from '../sim/trains';
 import type { Input } from './input';
@@ -330,7 +330,7 @@ export class Hud {
       const d = ENEMIES[t], on = !w.leftOut.includes(t), card = el('div', `beast${on ? '' : ' out'}`), img = document.createElement('img'), text = el('div', 'about');
       img.src = faces[t] ?? '';
       img.alt = '';
-      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}.${d.from ? ` From wave ${d.from}` : t === 'ironback' && !w.mission ? ` From wave ${w.iron ?? WAVES.iron.from}` : ''}`));
+      text.append(el('b', '', d.name), el('span', '', d.text), el('i', '', `Health ${d.hp}${d.armour ? `, armour ${d.armour}` : ''}. Speed ${d.speed}. Bite ${d.damage}.${d.from ? ` From wave ${Math.ceil(d.from / packOf(w))}` : t === 'ironback' && !w.mission ? ` From wave ${w.iron ?? Math.ceil(WAVES.iron.from / packOf(w))}` : ''}`));
       const keep = el('button', '', on ? 'In the waves' : 'Left out') as HTMLButtonElement, go = el('button', '', 'Send a few now') as HTMLButtonElement;
       attr(keep, 'aria-pressed', on);
       keep.setAttribute('aria-label', `${d.name}: in the waves`);

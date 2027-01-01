@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { NEST, RAIL, RAIL_MAP, TICKS_PER_SECOND } from '../src/sim/data';
+import { NEST, RAIL, RAIL_MAP, TICKS_PER_SECOND, WAVES } from '../src/sim/data';
 import { command, getCore, step } from '../src/sim/sim';
 import { stateOf, partOf, upgrade } from '../src/sim/research';
-import { nestsOf } from '../src/sim/combat';
+import { nestsOf, waveMix } from '../src/sim/combat';
+import { goalsOf } from '../src/sim/objectives';
 import { planRail } from '../src/sim/trains';
-import { createRail, createWide, guarded, makeBuilding, type World } from '../src/sim/world';
+import { createRail, createWide, guarded, makeBuilding, migrate, type World } from '../src/sim/world';
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 interface Patch { kind: number; tiles: number[]; x: number; y: number; far: number; rich: number }
@@ -129,4 +130,65 @@ describe('Rail World', () => {
     // A belt would still be on its way: it needs half a second a tile.
     expect(k / TICKS_PER_SECOND).toBeLessThan(w.lines![0].tiles.length / 2);
   });
+  it('has half as many waves, twice as strong, and as many creatures over time', () => {
+    /** When each wave comes, and who is in it. */
+    const waves = (ordinary: boolean, minutes: number) => {
+      const w = createRail(4), out: { at: number; mix: Record<string, number> }[] = [];
+      if (ordinary) { delete w.pack; w.nextWave = WAVES.firstSeconds * TICKS_PER_SECOND; }
+      w.drones = [];
+      while (w.nextWave <= minutes * 60 * TICKS_PER_SECOND) {
+        w.tick = w.nextWave;
+        const mix = Object.fromEntries(waveMix(w, w.wave + 1).map((m) => [m.type, m.count]));
+        step(w);
+        w.enemies = w.enemies.filter((e) => e.type === 'nest');
+        // The step itself took a tick.
+        w.nextWave -= 1;
+        w.tick -= 1;
+        out.push({ at: w.tick, mix });
+      }
+      return out;
+    };
+    const rail = waves(false, 100), plain = waves(true, 100);
+    expect(rail.length).toBe(Math.floor(plain.length / 2));
+    expect(rail.length).toBeGreaterThan(20);
+    rail.forEach((v, k) => {
+      const two = plain.slice(2 * k, 2 * k + 2), sum: Record<string, number> = {};
+      for (const o of two) for (const [t, n] of Object.entries(o.mix)) sum[t] = (sum[t] ?? 0) + n;
+      // The same creatures, all at the time of the second.
+      expect(v.mix).toEqual(sum);
+      expect(Math.abs(v.at - two[1].at)).toBeLessThan(20);
+    });
+  });
+  it('turns the waves of games from before that into pairs', () => {
+    const w = createRail(4);
+    delete w.pack;
+    w.wave = 17; w.cleared = 16; w.iron = 20; w.tick = 5000; w.nextWave = 6000;
+    const now = migrate(JSON.parse(JSON.stringify(w)))!;
+    expect([now.pack, now.wave, now.cleared, now.iron, now.nextWave]).toEqual([2, 8, 8, 10, 6000]);
+    expect(migrate(JSON.parse(JSON.stringify(now)))).toEqual(now);
+    expect(migrate(JSON.parse(JSON.stringify(createWide(4))))!.pack).toBeUndefined();
+    expect(createRail(4).pack).toBe(2);
+  });
+  it('announces ironbacks by its own count of waves', () => {
+    const w = createRail(4), said: string[] = [];
+    w.drones = [];
+    while (w.wave < 11) {
+      w.nextWave = w.tick;
+      for (const e of step(w)) if (e.type === 'notice' && e.text.includes('Ironbacks')) said.push(`${w.wave}: ${e.text}`);
+      w.enemies = w.enemies.filter((e) => e.type === 'nest');
+      expect(waveMix(w, w.wave + 1).some((m) => m.type === 'ironback')).toBe(w.wave + 1 >= 10);
+    }
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('7: Ironbacks come from wave 10');
+    expect(goalsOf(w).some((g) => g.title === 'Survive 5 waves')).toBe(true);
+  });
+  it('keeps up with real time in a huge late wave', () => {
+    const w = createRail(3);
+    w.wave = 29;
+    w.nextWave = w.tick + 1;
+    const from = performance.now();
+    for (let k = 0; k < 30 * TICKS_PER_SECOND; k++) step(w);
+    expect(w.enemies.length).toBeGreaterThan(200);
+    expect((performance.now() - from) / 30).toBeLessThan(500);
+  }, 30000);
 });

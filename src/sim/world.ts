@@ -288,6 +288,8 @@ export interface World {
   goo: { x: number; y: number; left: number }[];
   /** Kinds of creatures the player has left out of the waves. */
   leftOut: EnemyType[];
+  /** How many ordinary waves come together as one. One if missing. */
+  pack?: number;
   /** The first wave with ironbacks, once they have been announced. */
   iron?: number;
   /** Waves launched so far, waves fully beaten, and the tick when the next one arrives. */
@@ -432,7 +434,22 @@ export function migrate(saved: any): World | null {
     for (const l of (saved.lines ?? []) as Line[]) { back(l.load); back({ plate: Math.ceil(l.tiles.length / 2) }); }
     return { ...saved, version: WORLD_VERSION, lines: [], buildings: saved.buildings.filter((b: Building) => b.type !== 'stop').map((b: Building) => (b === core && gone.length ? { ...b, ore } : b)) };
   }
-  return saved?.version === WORLD_VERSION ? saved : null;
+  if (saved?.version !== WORLD_VERSION) return null;
+  // The first games in Rail World had ordinary waves.
+  if (isRail(saved) && !saved.pack && !saved.mode) packUp(saved);
+  return saved;
+}
+
+/** How many ordinary waves one wave of this game stands for. */
+export const packOf = (w: World) => w.pack ?? 1;
+/** Has waves come several at a time. What has been counted so far is counted in those as well. */
+function packUp(w: World) {
+  const p = w.pack = RAIL.pack;
+  if (!w.wave) w.nextWave += (p - 1) * WAVES.everySeconds * TICKS_PER_SECOND;
+  for (const e of w.enemies) if (e.wave) e.wave = Math.max(1, Math.floor(e.wave / p));
+  w.wave = Math.floor(w.wave / p);
+  w.cleared = Math.min(w.wave, Math.floor(w.cleared / p));
+  if (w.iron) w.iron = Math.max(w.wave + 1, Math.ceil(w.iron / p));
 }
 
 /** Verdanite beside a nest is out of reach of drones and rigs for as long as the nest is alive. */
@@ -665,6 +682,7 @@ export function createWorld(seed: number, mode?: ModeId, across = MAP_SIZE): Wor
   const w = bareWorld(seed, across / 2 - 1, across / 2 - 1, across), size = w.size, rand = rng(seed), c = centre(w.buildings[0]);
   if (mode) w.mode = mode;
   if (across >= WIDE_MAP) w.zones = true;
+  if (across >= RAIL_MAP) packUp(w);
 
   const distToCore = (i: number) => Math.hypot((i % size) + 0.5 - c.x, Math.floor(i / size) + 0.5 - c.y);
 

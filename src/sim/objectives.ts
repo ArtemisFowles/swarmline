@@ -1,9 +1,9 @@
-import { MARKS, NEST, GATE, NOUN, BUILDINGS, BASIN, MEDALS, SIEGE, WAVES } from './data';
+import { RAIL, MARKS, NEST, GATE, NOUN, BUILDINGS, BASIN, MEDALS, SIEGE, WAVES } from './data';
 import { UPGRADES, hasGreen, isOpen } from './research';
 import { craftProgress, getGate } from './sim';
 import { missionOf } from './missions';
 import { scoreOf, wavesOf, type SiegeId } from './siege';
-import type { World } from './world';
+import { packOf, type World } from './world';
 
 export interface Objective {
   title: string;
@@ -69,6 +69,8 @@ const LONG: Objective[] = [
     hint: `Bring it ${s.needs.map(([r, n]) => `${n} ${NOUN[r]}`).join(', ').replace(/, ([^,]*)$/, ' and $1')}. Then power it up and hold off the swarm for ${GATE.seconds} seconds. After that, ${s.gives}.` })),
 ];
 const OPEN = [...OBJECTIVES, ...LONG];
+/** Where waves come two at a time, half as many do. */
+const PACKED = OPEN.map((o) => (o === OBJECTIVES[OBJECTIVES.length - 1] ? { ...o, title: `Survive ${Math.ceil(WAVES.goal / RAIL.pack)} waves`, goal: Math.ceil(WAVES.goal / RAIL.pack), hint: `From wave ${Math.ceil(WAVES.twoSidesFrom / RAIL.pack)} the swarm attacks from two sides at once. Waves keep coming after that, but grow more slowly.` } : o));
 
 /** Games that count for a best score have one plain goal instead of the lessons. */
 export const ORDER = { res: 'cell', count: 200 } as const;
@@ -85,7 +87,7 @@ const MODE_GOALS: Record<Exclude<NonNullable<World['mode']>, SiegeId>, Objective
   rush: [{ title: `Beat ${WAVES.goal} waves`, goal: WAVES.goal, progress: (w) => w.cleared, hint: 'The clock is your score. Call waves early to save time, if you dare.' }],
   order: [{ title: `Make ${ORDER.count} power cells`, goal: ORDER.count, progress: (w) => w.tally?.[ORDER.res] ?? 0, hint: 'The clock is your score. Assemblers make cells from coils and sprockets. Give them a depot to go to.' }],
 };
-export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.siege ? (w.siege.maze ? BASIN_HOLD : HOLD) : w.mode ? MODE_GOALS[w.mode as keyof typeof MODE_GOALS] : hasGreen(w) ? OPEN : OBJECTIVES);
+export const goalsOf = (w: World): Objective[] => missionOf(w)?.goals ?? (w.siege ? (w.siege.maze ? BASIN_HOLD : HOLD) : w.mode ? MODE_GOALS[w.mode as keyof typeof MODE_GOALS] : hasGreen(w) ? (packOf(w) > 1 ? PACKED : OPEN) : OBJECTIVES);
 /** Whether the game has just been won. Endless games never are. */
 export function won(w: World): boolean {
   if (w.siege) return w.cleared >= wavesOf(w);
