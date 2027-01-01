@@ -53,7 +53,7 @@ button[aria-disabled=true]{color:#a88fad}
 #build{width:min(100%,1060px);padding:6px;background:var(--panel);border-radius:10px}
 #tabs{display:flex;gap:4px;padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid var(--line)}
 #tabs [role=tablist]{display:flex;gap:4px;margin-right:auto;padding-right:24px}
-#build #tabs button{display:flex;align-items:center;gap:7px;min-height:38px;padding:4px 14px;white-space:nowrap;font-weight:600;background:none}#build #tabs>button{padding-right:28px}#build #tabs kbd{top:9px}
+#build #tabs button{display:flex;align-items:center;gap:7px;min-height:38px;padding:4px 14px;white-space:nowrap;font-weight:600;background:none}#build #tabs>button,#build #tabs [role=tab]{padding-right:28px}#build #tabs kbd{top:9px}#build #tabs [aria-selected=true] kbd{color:#6a4a72}#build.shut #tabs [aria-selected=true] kbd{color:var(--soft)}
 #build #tabs button:hover{background:var(--raised)}#build #tabs [aria-selected=true],#build #tabs [aria-selected=true]:hover{background:var(--ink);color:#2a1730}#build #tabs [aria-selected=true] span{color:#6a4a72}
 #build #tabs #remove[aria-pressed=true]{background:var(--ore);color:#0b2136}
 .group{display:flex;flex-wrap:wrap;gap:6px}
@@ -115,8 +115,8 @@ dialog div{display:flex;flex-wrap:wrap;gap:8px}
 #build.shut #tabs{margin:0;padding:0;border:0}#build.shut #tabs [aria-selected=true]{background:none;color:inherit}#build.shut #tabs [aria-selected=true] span{color:var(--soft)}
 #build #tabs #labels-on[aria-pressed=true],#build #tabs #labels-on[aria-pressed=true] kbd{color:var(--ink)}#build #tabs #labels-on[aria-pressed=true] kbd{color:var(--soft)}
 #build #tabs #labels-on[aria-pressed=false]{color:var(--soft);text-decoration:line-through}
-@media(max-width:1080px){#tabs [role=tablist]{padding-right:8px}#build #tabs button{padding:4px 9px;gap:5px}#build #tabs>button{padding-right:22px}}
-@media(max-width:900px){#tabs,#tabs [role=tablist]{gap:2px}#build #tabs button,#build #tabs>button{padding:4px 7px;font-size:14px}#build #tabs kbd{display:none}}
+@media(max-width:1080px){#tabs [role=tablist]{padding-right:8px}#build #tabs button{padding:4px 9px;gap:5px}#build #tabs>button,#build #tabs [role=tab]{padding-right:22px}}
+@media(max-width:900px){#tabs,#tabs [role=tablist]{gap:2px}#build #tabs button,#build #tabs>button,#build #tabs [role=tab]{padding:4px 7px;font-size:14px}#build #tabs kbd{display:none}}
 @media(max-width:620px),(max-height:500px){
 #speed button span{display:none}#speed button{padding:4px 6px}#goal.folded #wave{justify-content:center;font-size:20px;gap:10px}#goal.folded #w-now{margin:0}
 #labels span{font-size:12px;padding:0 5px}#goal p{font-size:14px;line-height:1.25;margin-top:5px}#goal div:not(.bar),#goal:not(.folded) #wave{font-size:15px}#marks span{font-size:13px;padding:2px 8px}

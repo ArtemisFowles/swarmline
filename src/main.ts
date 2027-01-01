@@ -10,7 +10,7 @@ import { command, getBuilding, step, totalOre, type Command, type GameEvent } fr
 import { LAST_SEED, loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
 import { createRail, createWide, createWorld, migrate, type ModeId, type World } from './sim/world';
-import { $, Hud, SLOT_KEYS, SMALL } from './view/hud';
+import { $, Hud, SLOT_KEYS, SMALL, TAB_KEYS } from './view/hud';
 import { Sound } from './audio/sound';
 import { Input } from './view/input';
 import { Lobby } from './view/lobby';
@@ -268,7 +268,12 @@ function pickSlot(at: number) {
 /** Opens the next part of the build menu. */
 function nextTab() {
   const tabs = [...document.querySelectorAll<HTMLElement>('[data-tab]')].filter((t) => !t.hidden), at = tabs.findIndex((t) => t.dataset.tab === hud.tab);
-  hud.tab = tabs[(at + 1) % tabs.length].dataset.tab!;
+  openTab(tabs[(at + 1) % tabs.length].dataset.tab!);
+}
+function openTab(tab: string) {
+  // Some missions go without production.
+  if (document.querySelector<HTMLElement>(`[data-tab=${tab}]`)!.hidden) return;
+  hud.tab = tab;
   hud.shut = false;
   keepShown();
 }
@@ -282,6 +287,7 @@ function onKey(k: string) {
     if (BASE_KEYS.includes(k)) return;
   }
   if (!world.siege && SLOT_KEYS.includes(k)) pickSlot(SLOT_KEYS.indexOf(k));
+  if (!world.siege && TAB_KEYS[k]) openTab(TAB_KEYS[k]);
   if (!world.siege && (k === '`' || k === '§')) nextTab();
   if ((k === 'j' || k === 'k') && !unlocked(world, 'stop')) hud.toast(allowed(world, 'lab') ? 'Trains have to be researched first' : 'There are no trains here');
   else if (k === 'j') input.startPlacing('stop');
@@ -289,17 +295,11 @@ function onKey(k: string) {
   if (k === 'i' && unlocked(world, 'net')) input.startPlacing('net');
   if (k === 'p') { if (input.selected.size && world.zones && zones(world).length < 2) hud.toast('Build a network mast first'); else if (input.selected.size) input.pickZone(); else if (world.zones) hud.toast('Select some drones first'); }
   if (k === 'tab') input.flipDepot();
-  if (k === 'z') {
-    const have = UPGRADES.flatMap((u) => (u.unlocks && BUILDINGS[u.unlocks].turret && world.research.includes(u.id) ? [u.unlocks] : []));
-    if (have.length) input.startPlacing(have[(have.indexOf(input.ghost?.type as BuildingType) + 1) % have.length]);
-    else hud.toast('Research unlocks special turrets');
-  }
   if (k === 't') show(drawTree);
   if (k === 'n') show(drawSwarm);
   if (k === 'l') toggleLabels();
   if (k === 'o') flip();
   if (k === 'u' && !world.siege && !input.tool && !input.ghost) raise();
-  if (k === 'v') toggleRepair();
   if (k === 'r' && !input.turn() && !input.swapBridge()) toggleAuto();
   // X only ever picks up the remove tool, so it can't destroy whatever happens to be selected.
   if (k === 'x') input.use('remove');
@@ -307,8 +307,6 @@ function onKey(k: string) {
     if (input.belt !== null || input.line !== null) removeBelts(true);
     else demolish();
   }
-  if (k === 'f') pickIdle();
-  if (k === 'g') pickAll();
   if (k === 'b') send({ type: 'queue-drone' });
   if (k === 'c') hud.goToCore(world);
   if (k === 'h') menu.open();

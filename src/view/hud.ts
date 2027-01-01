@@ -70,7 +70,8 @@ const KEYS = {
     ['Scroll', 'Zoom'],
     ['Q, E', 'Turn the view'],
     ['1 to 9', 'Pick from the open part of the build menu, in the order of its buttons. 0, - and = pick the three after that. Hold Shift to place several'],
-    ['`', 'Open the next part of the build menu: Units, Storage, Production, Defense'],
+    ['Z, F, G, V', 'Open a part of the build menu: Units, Storage, Production or Defense. So Z then 1 selects idle drones, and V then 1 places a turret'],
+    ['`', 'Open the next part of the build menu'],
     ['Tab', 'While placing a depot, lab or machine, change what it holds or makes'],
     ['Belts', 'Hold the button and trace the path. Trace back to undo. Draw into a belt to merge, off its side to split, along it backwards to turn it around, across it to go over on a bridge. R makes crossings split instead'],
     ['Drone bays', 'Each allows 4 more drones. You can have 4 bays at first, 2 more with Bigger holds and 2 more with Better engines. More drones raises every bay from 4 to 6'],
@@ -78,7 +79,6 @@ const KEYS = {
     ['P, I', 'P: move the selected drones to another network, then click its mast. I: place a network mast'],
     ['J, K', 'Train station and track, once researched. Click one station, then another. Click in between to steer the track, or press Enter to stop there and finish it later'],
     ['Shield wall', 'Click each corner in turn, at any angle. Click a pylon to join it. Right-click to end'],
-    ['Z', 'Special turrets you have researched. Press again for the next one'],
     ['X', 'Remove tool: click something, or drag over an area, to clear it'],
     ['Delete', 'Remove the selected building or belt line'],
     ['U', 'Upgrade the selected machine, once the next version has been researched'],
@@ -90,8 +90,7 @@ const KEYS = {
     ['L', 'Show or hide the labels with ammo and stock. What you select keeps its own'],
     ['N', 'The swarm: see every creature, try it out, and choose which ones come'],
     ['T', 'The research screen'],
-    ['R, V', 'Auto-load turrets, and automatic repairs, on or off'],
-    ['F, G', 'Select idle drones, or all drones'],
+    ['R', 'Auto-load turrets, on or off'],
     ['B', 'Build a drone'],
     ['Space', 'Pause. You can still give orders'],
     ['M', 'Sound on or off'],
@@ -228,6 +227,8 @@ const SKIP = ['Hits', 'Then', 'If slowed', 'Stands on', 'Costs you', 'Pays'];
 
 /** The keys that pick something from the open part of the build menu, in the order of its buttons. */
 export const SLOT_KEYS = '1234567890-=';
+/** The keys that open each part of the build menu. */
+export const TAB_KEYS: Record<string, string> = { z: 'drones', f: 'belts', g: 'production', v: 'defense' };
 
 export class Hud {
   /** Small screens: the turrets to buy are unfolded, and so are the lesser buttons of the build menu. */
@@ -245,6 +246,7 @@ export class Hud {
 
   constructor(private r: Renderer, private input: Input) {
     for (const g of document.querySelectorAll<HTMLElement>('[data-group]')) [...g.children].forEach((b, k) => { b.querySelector('kbd')!.textContent = SLOT_KEYS[k] ?? ''; });
+    for (const [k, tab] of Object.entries(TAB_KEYS)) document.querySelector(`[data-tab=${tab}] kbd`)!.textContent = k.toUpperCase();
     this.price(false);
     this.steerTree();
     $('aims').append(...(Object.keys(AIMS) as Aim[]).map((aim) => {
