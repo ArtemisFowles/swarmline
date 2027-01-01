@@ -10,7 +10,7 @@ import { command, getBuilding, step, totalOre, type Command, type GameEvent } fr
 import { LAST_SEED, loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
 import { createRail, createWide, createWorld, migrate, type ModeId, type World } from './sim/world';
-import { $, Hud, SMALL } from './view/hud';
+import { $, Hud, SLOT_KEYS, SMALL } from './view/hud';
 import { Sound } from './audio/sound';
 import { Input } from './view/input';
 import { Lobby } from './view/lobby';
@@ -245,7 +245,22 @@ function removeBelts(all: boolean) {
 /** Keys that only make sense with drones, ore or research. */
 /** Tower defense: upgrades the turret that is selected, if it has earned one. */
 const UPGRADE_KEYS: Record<string, 'power' | 'rate' | 'range' | undefined> = { r: 'power', t: 'rate', y: 'range' };
-const BASE_KEYS = ['0', 'tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
+const BASE_KEYS = ['tab', 'z', 't', 'n', 'o', 'v', 'r', 'f', 'g', 'b'];
+/** Presses a button in the open part of the build menu. Each keeps its key, also while others are still missing. */
+function pickSlot(at: number) {
+  const b = document.querySelector<HTMLElement>(`[data-group=${hud.tab}]`)!.children[at] as HTMLElement | undefined;
+  if (!b) return;
+  if (!b.hidden) { b.click(); return; }
+  const type = (b.id === 'rail' ? 'stop' : b.dataset.build) as BuildingType | undefined, name = b.querySelector('b')!.textContent;
+  hud.toast(UPGRADES.some((u) => u.unlocks === type && allowed(world, 'lab') && !world.research.includes(u.id)) ? `${name}: not researched yet` : `${name}: not available here`);
+}
+/** Opens the next part of the build menu. */
+function nextTab() {
+  const tabs = [...document.querySelectorAll<HTMLElement>('[data-tab]')].filter((t) => !t.hidden), at = tabs.findIndex((t) => t.dataset.tab === hud.tab);
+  hud.tab = tabs[(at + 1) % tabs.length].dataset.tab!;
+  hud.shut = false;
+  keepShown();
+}
 function onKey(k: string) {
   if (world.siege) {
     const type = k === '0' && world.siege.maze ? 'block' : TOWER_TYPES[+k - 1];
@@ -255,22 +270,14 @@ function onKey(k: string) {
     if (up && input.building !== null && !input.tool && !input.ghost) send({ type: 'upgrade', id: input.building, pick: up });
     if (BASE_KEYS.includes(k)) return;
   }
-  if (k === '1') input.startPlacing('depot');
-  if (k === '2') input.startPlacing('bay');
-  if (k === '3') input.startPlacing('turret');
-  if (k === '4') input.startPlacing('heavy');
-  if (k === '5') input.use('belt');
-  if (k === '6') input.use('shield');
+  if (!world.siege && SLOT_KEYS.includes(k)) pickSlot(SLOT_KEYS.indexOf(k));
+  if (!world.siege && (k === '`' || k === '§')) nextTab();
   if ((k === 'j' || k === 'k') && !unlocked(world, 'stop')) hud.toast(allowed(world, 'lab') ? 'Trains have to be researched first' : 'There are no trains here');
   else if (k === 'j') input.startPlacing('stop');
   else if (k === 'k') input.use('rail');
   if (k === 'i' && unlocked(world, 'net')) input.startPlacing('net');
   if (k === 'p') { if (input.selected.size && world.zones && zones(world).length < 2) hud.toast('Build a network mast first'); else if (input.selected.size) input.pickZone(); else if (world.zones) hud.toast('Select some drones first'); }
-  if (k === '7') input.startPlacing('smelter');
-  if (k === '8') input.startPlacing('factory');
   if (k === 'tab') input.flipDepot();
-  if (k === '9') input.startPlacing('lab');
-  if (k === '0') input.startPlacing('assembler');
   if (k === 'z') {
     const have = UPGRADES.flatMap((u) => (u.unlocks && BUILDINGS[u.unlocks].turret && world.research.includes(u.id) ? [u.unlocks] : []));
     if (have.length) input.startPlacing(have[(have.indexOf(input.ghost?.type as BuildingType) + 1) % have.length]);

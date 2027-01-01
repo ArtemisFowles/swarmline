@@ -90,10 +90,10 @@
   <div id="build">
     <div id="tabs">
       <div role="tablist" aria-label="Build menu">
-        <button role="tab" data-tab="drones">Drones <span id="idle-n"></span></button>
-        <button role="tab" data-tab="defense">Defense</button>
+        <button role="tab" data-tab="drones">Units <span id="idle-n"></span></button>
+        <button role="tab" data-tab="belts">Storage</button>
         <button role="tab" data-tab="production">Production</button>
-        <button role="tab" data-tab="belts" id="tab-belts">Belts and storage</button>
+        <button role="tab" data-tab="defense">Defense</button>
       </div>
       <button id="more" aria-label="More" title="More"><svg viewBox="0 0 20 6" width="20" height="6" aria-hidden="true"><path d="M3 3h.01M10 3h.01M17 3h.01" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></button>
       <button id="build-open">Build</button>
@@ -104,45 +104,46 @@
       <button id="labels-on">Labels<kbd>L</kbd></button>
       <button id="menu-open">Menu<kbd>H</kbd></button>
     </div>
+    <!-- The place in a group is the key: 1 to 9, then 0, - and =. -->
     <div class="group" role="tabpanel" data-group="drones">
-      <button id="idle"><b>Idle drones</b><span>select</span><kbd>F</kbd></button>
-      <button id="all"><b>All drones</b><span>select</span><kbd>G</kbd></button>
-      <button id="drone"><b>Build drone</b><span id="drone-n"></span><kbd>B</kbd></button>
-      <button data-build="bay"><b>Drone bay</b><span></span><kbd>2</kbd></button>
-      <button data-build="net"><b>Network mast</b><span></span><kbd>I</kbd></button>
-      <button id="auto"><b>Auto-load</b><span id="auto-n"></span><kbd>R</kbd></button>
-      <button id="mend"><b>Auto-repair</b><span id="mend-n"></span><kbd>V</kbd></button>
-    </div>
-    <div class="group" role="tabpanel" data-group="defense" hidden>
-      <button data-build="block"><b>Wall</b><span></span><kbd>0</kbd></button>
-      <button data-build="turret"><b>Turret</b><span></span><kbd>3</kbd></button>
-      <button data-build="heavy"><b>Heavy turret</b><span></span><kbd>4</kbd></button>
-      <button id="shield"><b>Shield wall</b><span>5 cyrium a pylon</span><kbd>6</kbd></button>
-      <button data-build="mortar"><b>Mortar</b><span></span><kbd>Z</kbd></button>
-      <button data-build="beacon"><b>Marking beacon</b><span></span><kbd>Z</kbd></button>
-      <button data-build="flame"><b>Flamethrower</b><span></span><kbd>Z</kbd></button>
-      <button data-build="venom"><b>Venom turret</b><span></span><kbd>Z</kbd></button>
-      <button data-build="frost"><b>Cryo turret</b><span></span><kbd>Z</kbd></button>
-      <button data-build="arc"><b>Tesla coil</b><span></span><kbd>Z</kbd></button>
-      <button data-build="laser"><b>Laser</b><span></span><kbd>Z</kbd></button>
-      <button data-build="rail"><b>Railgun</b><span></span><kbd>Z</kbd></button>
-      <button data-build="cannon"><b>Siege cannon</b><span></span><kbd>Z</kbd></button>
-    </div>
-    <div class="group" role="tabpanel" data-group="production" hidden>
-      <button data-build="smelter"><b>Smelter</b><span></span><kbd>7</kbd></button>
-      <button data-build="factory"><b>Ammo factory</b><span></span><kbd>8</kbd></button>
-      <button data-build="assembler"><b>Assembler</b><span></span><kbd>0</kbd></button>
-      <button data-build="fabricator"><b>Fabricator</b><span></span></button>
-      <button data-build="rig"><b>Mining rig</b><span></span></button>
-      <button data-build="gate"><b>The Gate</b><span></span></button>
-      <button data-build="workshop"><b>Workshop</b><span></span></button>
-      <button data-build="lab"><b>Research lab</b><span></span><kbd>9</kbd></button>
+      <button title="Also on F" id="idle"><b>Idle drones</b><span>select</span><kbd></kbd></button>
+      <button title="Also on G" id="all"><b>All drones</b><span>select</span><kbd></kbd></button>
+      <button title="Also on B" id="drone"><b>Build drone</b><span id="drone-n"></span><kbd></kbd></button>
+      <button data-build="bay"><b>Drone bay</b><span></span><kbd></kbd></button>
+      <button data-build="net"><b>Network mast</b><span></span><kbd></kbd></button>
+      <button title="Also on R" id="auto"><b>Auto-load</b><span id="auto-n"></span><kbd></kbd></button>
+      <button title="Also on V" id="mend"><b>Auto-repair</b><span id="mend-n"></span><kbd></kbd></button>
     </div>
     <div class="group" role="tabpanel" data-group="belts" hidden>
-      <button id="belt"><b>Belt</b><span>1 cyrium a tile</span><kbd>5</kbd></button>
-      <button data-build="depot"><b>Depot</b><span></span><kbd>1</kbd></button>
-      <button data-build="stop"><b>Train station</b><span></span><kbd>J</kbd></button>
-      <button id="rail"><b>Track</b><span>1 plate for 2 tiles</span><kbd>K</kbd></button>
+      <button id="belt"><b>Belt</b><span>1 cyrium a tile</span><kbd></kbd></button>
+      <button data-build="depot"><b>Depot</b><span></span><kbd></kbd></button>
+      <button data-build="stop"><b>Train station</b><span></span><kbd></kbd></button>
+      <button id="rail"><b>Track</b><span>1 plate for 2 tiles</span><kbd></kbd></button>
+    </div>
+    <div class="group" role="tabpanel" data-group="production" hidden>
+      <button data-build="smelter"><b>Smelter</b><span></span><kbd></kbd></button>
+      <button data-build="factory"><b>Ammo factory</b><span></span><kbd></kbd></button>
+      <button data-build="assembler"><b>Assembler</b><span></span><kbd></kbd></button>
+      <button data-build="lab"><b>Research lab</b><span></span><kbd></kbd></button>
+      <button data-build="rig"><b>Mining rig</b><span></span><kbd></kbd></button>
+      <button data-build="fabricator"><b>Fabricator</b><span></span><kbd></kbd></button>
+      <button data-build="gate"><b>The Gate</b><span></span><kbd></kbd></button>
+      <button data-build="workshop"><b>Workshop</b><span></span><kbd></kbd></button>
+    </div>
+    <div class="group" role="tabpanel" data-group="defense" hidden>
+      <button data-build="turret"><b>Turret</b><span></span><kbd></kbd></button>
+      <button data-build="heavy"><b>Heavy turret</b><span></span><kbd></kbd></button>
+      <button id="shield"><b>Shield wall</b><span>5 cyrium a pylon</span><kbd></kbd></button>
+      <button data-build="frost"><b>Cryo turret</b><span></span><kbd></kbd></button>
+      <button data-build="mortar"><b>Mortar</b><span></span><kbd></kbd></button>
+      <button data-build="flame"><b>Flamethrower</b><span></span><kbd></kbd></button>
+      <button data-build="arc"><b>Tesla coil</b><span></span><kbd></kbd></button>
+      <button data-build="venom"><b>Venom turret</b><span></span><kbd></kbd></button>
+      <button data-build="laser"><b>Laser</b><span></span><kbd></kbd></button>
+      <button data-build="beacon"><b>Marking beacon</b><span></span><kbd></kbd></button>
+      <button data-build="rail"><b>Railgun</b><span></span><kbd></kbd></button>
+      <button data-build="cannon"><b>Siege cannon</b><span></span><kbd></kbd></button>
+      <button data-build="block"><b>Wall</b><span></span><kbd></kbd></button>
     </div>
   </div>
 </footer>
