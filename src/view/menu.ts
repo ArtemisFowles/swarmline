@@ -12,7 +12,7 @@ import { picture, type Art } from './pictures';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 /** Each kind of game keeps its own saved game under this name. */
-export type Slot = 'open' | ModeId | MissionId;
+export type Slot = 'open' | 'rail' | ModeId | MissionId;
 
 export const clock = (ticks: number) => { const s = Math.floor(ticks / TICKS_PER_SECOND); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const el = (tag: string, cls = '', txt = '') => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = txt; return e; };
@@ -27,6 +27,7 @@ const MODES: { id: ModeId; name: string; about: string; more: string }[] = [
 /** Tower defense has one card in the menu, which leads to its maps. */
 const SIEGES = SIEGE_MAPS.map((m) => ({ id: m.id as ModeId, name: m.name, about: m.about, more: `${m.about} Creatures follow the lanes to your Core. Place turrets on the high ground beside them. They cost credits, stand at once and never run out of ammo. Every kill pays for more, and turrets with enough kills earn an upgrade of your choice. Look at what comes next: every creature fears a different turret. The shop has upgrades for all turrets, and one big choice after wave ${SIEGE.heartAfter}. You have ${SIEGE.lives} lives and ${SIEGE.waves} waves to beat, and you can play on after that.` }));
 SIEGES.push({ id: 'maze', name: BASIN_MAP.name, about: `Build a maze and squeeze out all the damage you can in ${BASIN.waves} waves. A new basin every time.`, more: `A wide open basin, different every time. ${BASIN.waves} waves run through it at speed, by the shortest way around whatever you build. Nothing you kill stays dead: it bursts, pays you, and runs on from the same spot at full health. So the longer they are under fire, the more you earn. Every wave also pays a bonus when it is over, however few you killed. Walls cost ${WALL.cost} credits: use them to make the way as long and winding as you can, but always leave one open. Turrets block the way too, and can take the place of a wall. Glowing squares make a turret better. A creature that walks into a portal comes out of the other one of that colour, once for each portal: lead the way through one, and they run your maze again. You can build at any time, but nothing can be sold while a wave is out. You cannot lose. Every point of damage is a point, every kill is ${BASIN.kill} more, and the best scores earn medals.` });
+const RAIL_TEXT = 'The long game on a map half as big again each way. Around your Core there is enough to get going, but past the canyons the patches are few, far apart and very rich. Set up outposts, defend them, and bring everything home by train: track goes straight over canyons and hills, where belts have to go around. Nests still guard the verdanite, and you still win by opening the Gate.';
 const ALL_MODES = [...MODES, ...SIEGES];
 const WHO: Record<Speaker, { name: string; role: string; face: string }> = {
   tarr: { name: 'Tarr', role: 'Engineer, Long Patience', face: '<circle cx="24" cy="21" r="10"/><path d="M6 46c1-11 8-15 18-15s17 4 18 15z"/><path d="M12 22a12 12 0 0 1 24 0" fill="none" stroke="currentColor" stroke-width="3"/><rect x="9" y="19" width="6" height="9" rx="2"/><path d="M12 28c1 4 4 6 8 6" fill="none" stroke="currentColor" stroke-width="2.5"/>' },
@@ -105,7 +106,7 @@ function seedRow(seed: number, score?: number): HTMLElement {
 
 /** The picture that goes with each game. */
 const ART: Record<Slot, Art> = {
-  open: 'gate', endless: 'brute', rush: 'laser', order: 'fabricator', weekly: 'crystal', switchback: 'heavy', fork: 'mortar', crossfire: 'arc', maze: 'frost',
+  open: 'gate', rail: 'stop', endless: 'brute', rush: 'laser', order: 'fabricator', weekly: 'crystal', switchback: 'heavy', fork: 'mortar', crossfire: 'arc', maze: 'frost',
   touchdown: 'core', seam: 'rig', fire: 'drill', trail: 'station', quiet: 'resonator', landing: 'mast',
 };
 type Page = 'story' | 'modes' | 'sound';
@@ -240,11 +241,12 @@ export class Menu {
     }));
     $('m-modes').replaceChildren(...MODES.map((m) => card(m.id, m.name, m.about, this.best(m.id) || 'No score yet')));
     const got = MISSIONS.reduce((n, m) => n + starsOf(p, m.id, this.hard), 0), going = (ids: Slot[]) => ids.filter((id) => this.act.saved(id));
-    const inStory = going(MISSIONS.map((m) => m.id)), inSiege = going(SIEGES.map((m) => m.id)), inModes = going(MODES.map((m) => m.id)), open = this.act.saved('open');
+    const inStory = going(MISSIONS.map((m) => m.id)), inSiege = going(SIEGES.map((m) => m.id)), inModes = going(MODES.map((m) => m.id)), open = this.act.saved('open'), rail = this.act.saved('rail');
     const under = (ids: Slot[]) => `Under way: ${ids.map((id) => this.name(id)).join(', ')}`;
     $('m-nav').replaceChildren(
       this.way('ship', 'Story', inStory.length ? under(inStory) : `Six missions, ${got} of ${MISSIONS.length * 3} stars`, !!inStory.length, () => this.show('story'), 'story'),
       this.way('gate', 'Open map', open ? `Under way, ${clock(open.tick)}` : 'The long game: build, expand, open the Gate', !!open, () => this.brief('open')),
+      this.way('stop', 'Rail World', rail ? `Under way, ${clock(rail.tick)}` : 'The long game, held together by trains', !!rail, () => this.brief('rail')),
       this.way('heavy', 'Tower Defense', inSiege.length ? under(inSiege) : `${SIEGES.length} maps, turrets only`, !!inSiege.length, () => this.sieges()),
       this.way('brute', 'Challenges', inModes.length ? under(inModes) : 'Endless, Ten Waves, Big Order, Weekly Map', !!inModes.length, () => this.show('modes'), 'modes'),
       this.way('drone', 'Join a friend', 'Got a code? Play together', false, () => this.act.together(null, '')));
@@ -276,7 +278,7 @@ export class Menu {
       return s && this.act.saved(s) ? s : this.act.saved('open') ? 'open' : null;
     } catch { return null; }
   }
-  name(s: Slot) { return s === 'open' ? 'open map' : [...MISSIONS, ...ALL_MODES].find((m) => m.id === s)!.name; }
+  name(s: Slot) { return s === 'open' ? 'open map' : s === 'rail' ? 'Rail World' : [...MISSIONS, ...ALL_MODES].find((m) => m.id === s)!.name; }
   private best(id: ModeId): string {
     const b = this.progress.best[id];
     if (!b || (id === 'weekly' && b.seed !== weekSeed(Date.now()))) return '';
@@ -287,10 +289,10 @@ export class Menu {
   brief(id: Slot, read = true) {
     const m = MISSIONS.find((o) => o.id === id), mode = ALL_MODES.find((o) => o.id === id), w = this.act.saved(id), d = $<HTMLDialogElement>('brief');
     $('brief-art').replaceChildren(picture(ART[id]));
-    $('brief-title').textContent = m?.name ?? mode?.name ?? 'Open map';
-    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? `The whole game on a big new map. Build up your factories, go after the nests that the swarm comes from, and open the Gate: four stages, each needing hundreds of items, and each bringing the whole swarm down on you. Every map is different. You can carry on for as long as you like afterwards.`)]),
-      ...(id === 'open' ? [el('p', 'long', 'This one takes a long time to play: an hour and a half or more. It saves by itself, so you can stop whenever you like and carry on later.')] : []),
-      ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : id === 'open' && this.progress.gate ? [el('p', 'best', `Best: ${clock(this.progress.gate)}`)] : []));
+    $('brief-title').textContent = m?.name ?? mode?.name ?? (id === 'rail' ? 'Rail World' : 'Open map');
+    $('brief-text').replaceChildren(...(m ? talk(m.brief) : [el('p', '', mode?.more ?? (id === 'rail' ? RAIL_TEXT : `The whole game on a big new map. Build up your factories, go after the nests that the swarm comes from, and open the Gate: four stages, each needing hundreds of items, and each bringing the whole swarm down on you. Every map is different. You can carry on for as long as you like afterwards.`))]),
+      ...(id === 'open' || id === 'rail' ? [el('p', 'long', 'This one takes a long time to play: an hour and a half or more. It saves by itself, so you can stop whenever you like and carry on later.')] : []),
+      ...(mode && this.best(mode.id) ? [el('p', 'best', this.best(mode.id))] : (id === 'open' || id === 'rail') && this.progress[id === 'rail' ? 'rail' : 'gate'] ? [el('p', 'best', `Best: ${clock(this.progress[id === 'rail' ? 'rail' : 'gate']!)}`)] : []));
     $('brief-goals').replaceChildren(...(m ? [...this.bonus(m.id, this.progress.missions[doneKey(m.id, this.hard)]?.got ?? []), el('h2', '', 'Difficulty'), ...this.hards(() => this.brief(id, false))] : id === 'maze' ? this.seeds(w) : []));
     const go = $('brief-go'), fresh = $('brief-new');
     go.textContent = w ? `Continue from ${clock(w.tick)}${m ? `, ${HARD[hardOf(w)].name}` : ''}` : m ? 'Begin mission' : 'Start';
@@ -301,7 +303,7 @@ export class Menu {
     // From a tower defense map, back leads to the choice of maps.
     $('brief-back').onclick = () => (isSiege(id) ? this.sieges() : d.close());
     fresh.hidden = !w;
-    fresh.textContent = id === 'open' ? 'New map' : id === 'maze' ? 'New basin' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
+    fresh.textContent = id === 'open' || id === 'rail' ? 'New map' : id === 'maze' ? 'New basin' : m ? `Start again on ${HARD[this.hard].name}` : 'Start again';
     fresh.onclick = begin;
     $('brief-race').hidden = !isSiege(id);
     $('brief-race').onclick = () => {
@@ -311,7 +313,7 @@ export class Menu {
       this.act.together(id, mode!.name, true, seed ?? undefined);
     };
     $('brief-coop').hidden = !!m || isSiege(id);
-    $('brief-coop').onclick = () => { d.close(); this.act.together(id, mode?.name ?? 'Open map'); };
+    $('brief-coop').onclick = () => { d.close(); this.act.together(id, mode?.name ?? (id === 'rail' ? 'Rail World' : 'Open map')); };
     if (!d.open) d.showModal();
     if (!read) { $('brief-goals').querySelector<HTMLElement>('[aria-pressed=true]')?.focus(); return; }
     go.focus({ preventScroll: true });

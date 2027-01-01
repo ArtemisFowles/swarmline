@@ -1,7 +1,7 @@
 import type { Hard } from './sim/data';
 import { MISSIONS, hardOf, missionOf, type MissionId } from './sim/missions';
 import { scoreOf } from './sim/siege';
-import type { ModeId, World } from './sim/world';
+import { isRail, type ModeId, type World } from './sim/world';
 
 // What is kept on this device besides the saved games: finished missions and best scores.
 
@@ -16,6 +16,8 @@ export interface Progress {
   best: Partial<Record<ModeId, { score: number; seed?: number; /** The rules a score in the basin was made under, `TRIAL` for today's. */ trial?: number | boolean }>>;
   /** The open game: the least time it took to open the Gate, in ticks. */
   gate?: number;
+  /** The same in Rail World. */
+  rail?: number;
   /** The best score in each basin, by its seed. */
   runs?: Record<number, number>;
   /** The same from when creatures there were half as fast. Nothing uses these any more. */
@@ -41,7 +43,7 @@ export function loadProgress(): Progress {
   const none: Progress = { missions: {}, best: {} };
   try {
     const p = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Progress> | null;
-    return { missions: p?.missions ?? {}, best: p?.best ?? {}, basins: p?.basins, runs: p?.runs ?? {}, gate: p?.gate };
+    return { missions: p?.missions ?? {}, best: p?.best ?? {}, basins: p?.basins, runs: p?.runs ?? {}, gate: p?.gate, rail: p?.rail };
   } catch { return none; }
 }
 function keep(p: Progress) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage unavailable */ } }
@@ -63,8 +65,9 @@ export function record(p: Progress, w: World): boolean {
     better = !old || !same || (clock ? score < old.score : score > old.score);
     if (better) p.best[w.mode] = w.mode === 'weekly' ? { score, seed: w.seed } : w.siege?.maze ? { score, trial: TRIAL } : { score };
   } else if (w.gate && w.finishedTick !== null) {
-    better = p.gate === undefined || w.finishedTick < p.gate;
-    if (better) p.gate = w.finishedTick;
+    const key = isRail(w) ? 'rail' : 'gate', old = p[key];
+    better = old === undefined || w.finishedTick < old;
+    if (better) p[key] = w.finishedTick;
   }
   keep(p);
   return better;

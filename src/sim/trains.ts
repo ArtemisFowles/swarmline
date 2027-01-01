@@ -163,16 +163,20 @@ function route(w: World, from: number, to: number, a: Building | undefined, z: B
   };
   // Costs are small whole numbers, so tiles to look at next can be kept in a row of buckets.
   const buckets: number[][] = [[]];
+  // The least it can still cost from a tile, so that the search heads for the far end instead of spreading out evenly.
+  const n = w.size, size = z ? footprint(z) : { w: 1, h: 1 }, x0 = z ? z.x : to % n, y0 = z ? z.y : Math.floor(to / n);
+  const left = (t: number) => { const x = t % n, y = Math.floor(t / n); return 4 * (Math.max(0, x0 - x, x - x0 - size.w + 1) + Math.max(0, y0 - y, y - y0 - size.h + 1)); };
   const reach = (key: number, c: number, by: number) => {
     if (c >= (cost.get(key) ?? Infinity)) return;
     cost.set(key, c);
     came.set(key, by);
-    (buckets[c] ??= []).push(key);
+    (buckets[c + left(key >> 2)] ??= []).push(key);
   };
-  for (const { tile, dir } of a ? mouths(a) : ([0, 1, 2, 3] as Dir[]).map((dir) => ({ tile: from, dir }))) { cost.set(tile * 4 + dir, 0); buckets[0].push(tile * 4 + dir); }
-  for (let c = 0; c < buckets.length; c++) for (const key of buckets[c] ?? []) {
+  for (const { tile, dir } of a ? mouths(a) : ([0, 1, 2, 3] as Dir[]).map((dir) => ({ tile: from, dir }))) { cost.set(tile * 4 + dir, 0); (buckets[left(tile)] ??= []).push(tile * 4 + dir); }
+  for (let k = 0; k < buckets.length; k++) for (const key of buckets[k] ?? []) {
+    const t = key >> 2, c = k - left(t);
     if (cost.get(key) !== c) continue;
-    const t = key >> 2, was = (key & 3) as Dir;
+    const was = (key & 3) as Dir;
     if (z ? enters(t, was) : t === to) {
       const out: number[] = [];
       for (let k: number | undefined = key; k !== undefined; k = came.get(k)) out.unshift(k >> 2);

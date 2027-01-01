@@ -4,6 +4,20 @@ export const TICKS_PER_SECOND = 20;
 /** Tiles along each side of the story and tower defense maps, and of all other games. */
 export const MAP_SIZE = 64;
 export const WIDE_MAP = 128;
+/** Rail World: the open game on a bigger map, with fewer, richer patches far apart, and canyons in between. */
+export const RAIL_MAP = 192;
+/**
+ * What is different there. Distances are in tiles from the Core. `patches` are the far ones: blue and red, each that
+ * many tiles at that richness, `apart` from each other and `clear` of every nest. The canyons lie in a ring around the
+ * starting area with `passes` ways through, each far patch has one around it on the side of the Core (`round` tiles away,
+ * `half` of a turn to either side), and there are more farther out.
+ */
+export const RAIL = {
+  nests: { from: 68, more: 8 },
+  patches: { blue: { count: 6, tiles: 36, rich: 120 }, red: { count: 4, tiles: 20, rich: 70 }, near: 54, far: 84, apart: 26, clear: 21 },
+  canyons: { at: 41, passes: 4, pass: 9, round: 11, half: 0.3, far: 16 },
+  hills: 24, vents: 14, rocks: 260,
+};
 
 /**
  * In the game, blue ore is called cyrium, red ore emberite and green ore verdanite.

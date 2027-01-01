@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest';
+import { NEST, RAIL, RAIL_MAP, TICKS_PER_SECOND } from '../src/sim/data';
+import { command, getCore, step } from '../src/sim/sim';
+import { stateOf, partOf, upgrade } from '../src/sim/research';
+import { nestsOf } from '../src/sim/combat';
+import { planRail } from '../src/sim/trains';
+import { createRail, createWide, guarded, makeBuilding, type World } from '../src/sim/world';
+
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+interface Patch { kind: number; tiles: number[]; x: number; y: number; far: number; rich: number }
+/** Patches of ore: tiles of one kind that touch. */
+function patches(w: World): Patch[] {
+  const n = w.size, seen = new Set<number>(), out: Patch[] = [];
+  w.oreMax.forEach((o, i) => {
+    if (!o || seen.has(i)) return;
+    const tiles = [i];
+    seen.add(i);
+    for (const t of tiles) for (const j of [t + 1, t - 1, t + n, t - n]) if (w.oreMax[j] && w.red[j] === w.red[i] && !seen.has(j)) { seen.add(j); tiles.push(j); }
+    const x = tiles.reduce((s, t) => s + (t % n) + 0.5, 0) / tiles.length, y = tiles.reduce((s, t) => s + Math.floor(t / n) + 0.5, 0) / tiles.length;
+    out.push({ kind: w.red[i], tiles, x, y, far: Math.hypot(x - n / 2, y - n / 2), rich: tiles.reduce((s, t) => s + w.oreMax[t], 0) / tiles.length });
+  });
+  return out;
+}
+/** How many steps each tile is from a start, without crossing rock, chasms or hills. */
+function steps(w: World, from: number): Int32Array {
+  const n = w.size, d = new Int32Array(n * n).fill(-1), todo = [from];
+  d[from] = 0;
+  for (const i of todo) for (const j of [i + 1, i - 1, i + n, i - n]) if (j >= 0 && j < n * n && Math.abs((j % n) - (i % n)) <= 1 && d[j] < 0 && !w.rocks[j] && !w.high![j]) { d[j] = d[i] + 1; todo.push(j); }
+  return d;
+}
+
+describe('Rail World', () => {
+  it('is the open game on a bigger map, the same every time', () => {
+    const w = createRail(5);
+    expect(JSON.stringify(createRail(5))).toBe(JSON.stringify(w));
+    expect(w.size).toBe(RAIL_MAP);
+    expect(w.zones).toBe(true);
+    expect(partOf(w, upgrade('gate')!) && partOf(w, upgrade('train')!)).toBe(true);
+    expect(stateOf(w, upgrade('gate')!)).not.toBe('never');
+  });
+  it.each(SEEDS)('seed %i has half as many far patches as the open map, twice as rich', (seed) => {
+    const w = createRail(seed), out = patches(w).filter((p) => p.kind !== 2 && p.far > 45), old = patches(createWide(seed)).filter((p) => p.kind !== 2 && p.far > 33);
+    for (const [kind, lot] of [[0, RAIL.patches.blue], [1, RAIL.patches.red]] as const) {
+      const mine = out.filter((p) => p.kind === kind), other = old.filter((p) => p.kind === kind), rich = (l: Patch[]) => l.reduce((s, p) => s + p.rich, 0) / l.length;
+      expect(mine.length).toBe(lot.count);
+      expect(rich(mine) / rich(other)).toBeGreaterThan(1.7);
+      for (const p of mine) expect(p.tiles.length).toBe(lot.tiles);
+    }
+    // Spread out, and clear of the nests.
+    for (const p of out) {
+      expect(p.tiles.some((t) => guarded(w, t))).toBe(false);
+      for (const e of nestsOf(w)) expect(Math.hypot(e.x - p.x, e.y - p.y)).toBeGreaterThan(NEST.wakes + 3);
+      for (const o of out) if (o !== p) expect(Math.hypot(o.x - p.x, o.y - p.y)).toBeGreaterThan(15);
+    }
+  });
+  it.each(SEEDS)('seed %i gives as good a start as the open map', (seed) => {
+    const w = createRail(seed), old = createWide(seed), near = (o: World, kind: number, r: number) => o.ore.reduce((s, v, i) => s + (o.red[i] === kind && Math.hypot((i % o.size) + 0.5 - o.size / 2, Math.floor(i / o.size) + 0.5 - o.size / 2) < r ? v : 0), 0);
+    expect(near(w, 0, 20) / near(old, 0, 20)).toBeGreaterThan(0.9);
+    expect(near(w, 0, 33) / near(old, 0, 33)).toBeGreaterThan(0.9);
+    expect(near(w, 1, 33) / near(old, 1, 33)).toBeGreaterThan(0.8);
+  });
+  it.each(SEEDS)('seed %i can be walked everywhere it matters, and has verdanite at every nest', (seed) => {
+    const w = createRail(seed), n = w.size, d = steps(w, (n / 2) * n + n / 2), at = (x: number, y: number) => d[Math.floor(y) * n + Math.floor(x)];
+    for (const e of nestsOf(w)) {
+      expect(at(e.x, e.y)).toBeGreaterThan(0);
+      expect(w.oreMax.some((o, i) => o > 0 && w.red[i] === 2 && guarded(w, i) && Math.hypot((i % n) - e.x, Math.floor(i / n) - e.y) < 12)).toBe(true);
+    }
+    for (const p of patches(w).filter((o) => o.far > 45)) expect(p.tiles.some((t) => d[t] > 0), `patch at ${p.x.toFixed()},${p.y.toFixed()}`).toBe(true);
+    w.rocks.forEach((r, i) => { if (r) expect(w.oreMax[i]).toBe(0); });
+    expect(w.vents!.length).toBeGreaterThan(8);
+    expect(nestsOf(w)).toHaveLength(NEST.count);
+  });
+  it('lets track go far shorter ways than belts', () => {
+    const saved: number[] = [];
+    for (const seed of SEEDS.slice(0, 4)) {
+      const w = createRail(seed), n = w.size, d = steps(w, (n / 2 + 3) * n + n / 2);
+      for (const p of patches(w).filter((o) => o.far > 45 && o.kind !== 2)) {
+        const belt = Math.min(...p.tiles.filter((t) => d[t] > 0).map((t) => d[t]));
+        // A station beside the Core and one beside the patch, on whatever spot is free.
+        const spot = (x: number, y: number) => { for (let r = 3; r < 14; r++) for (let a = 0; a < 24; a++) { const sx = Math.round(x + Math.cos(a) * r), sy = Math.round(y + Math.sin(a) * r), b = makeBuilding(w.nextId++, 'stop', sx, sy); let ok = true; for (let v = sy - 2; v < sy + 6; v++) for (let u = sx - 2; u < sx + 5; u++) ok &&= u > 0 && v > 0 && u < n && v < n && !w.rocks[v * n + u] && !w.high![v * n + u] && !w.buildings.some((o) => Math.abs(o.x - u) < 4 && Math.abs(o.y - v) < 4); if (ok) { b.done = true; return b; } } return null; };
+        const a = spot(n / 2, n / 2 + 8), z = spot(p.x, p.y);
+        if (!a || !z) continue;
+        w.buildings.push(a, z);
+        w.research.push('train');
+        const plan = planRail(w, [(a.y + 1) * n + a.x + 1, (z.y + 1) * n + z.x + 1]);
+        expect(plan.ok, `seed ${seed} to ${p.x.toFixed()},${p.y.toFixed()}: ${JSON.stringify({ ...plan, tiles: plan.tiles.length })}`).toBe(true);
+        saved.push(plan.tiles.length / belt);
+        w.buildings.splice(-2);
+      }
+    }
+    expect(saved.length).toBeGreaterThan(30);
+    expect(saved.reduce((s, v) => s + v, 0) / saved.length).toBeLessThan(0.9);
+  }, 60000);
+  it('has waves find their way to the Core', () => {
+    const w = createRail(2), core = getCore(w), hp = core.hp;
+    w.nextWave = w.tick + 1;
+    w.drones = [];
+    for (let k = 0; k < 150 * TICKS_PER_SECOND && core.hp === hp; k++) step(w);
+    expect(core.hp).toBeLessThan(hp);
+  }, 30000);
+  it('keeps up with real time in a big fight', () => {
+    const w = createRail(3);
+    w.wave = 30;
+    w.nextWave = w.tick + 1;
+    const from = performance.now();
+    for (let k = 0; k < 30 * TICKS_PER_SECOND; k++) step(w);
+    expect((performance.now() - from) / 30).toBeLessThan(500);
+  }, 30000);
+  it('brings ore home from an outpost by train', () => {
+    const w = createRail(1), n = w.size, core = getCore(w);
+    w.nextWave = Infinity;
+    w.drones = [];
+    w.research.push('train');
+    const p = patches(w).filter((o) => o.kind === 0 && o.far > 45).sort((a, b) => b.far - a.far)[0];
+    const put = (type: 'stop' | 'depot', x: number, y: number) => { const b = makeBuilding(w.nextId++, type, x, y); b.done = true; w.buildings.push(b); return b; };
+    const fits = (x: number, y: number) => { for (let v = y - 2; v < y + 6; v++) for (let u = x - 2; u < x + 5; u++) if (w.rocks[v * n + u] || w.high![v * n + u] || w.oreMax[v * n + u]) return false; return true; };
+    const find = (x: number, y: number, from: number) => { for (let r = from; r < 20; r++) for (let a = 0; a < 6.28; a += 0.2) { const u = Math.round(x + Math.cos(a) * r), v = Math.round(y + Math.sin(a) * r); if (fits(u, v)) return [u, v]; } throw new Error('no room'); };
+    const a = put('stop', ...(find(core.x, core.y, 8) as [number, number])), z = put('stop', ...(find(p.x, p.y, 5) as [number, number]));
+    z.sends = ['blue'];
+    z.ore.blue = 150;
+    const d = put('depot', core.x + 4, core.y + 3);
+    d.holds = 'plate';
+    d.ore.plate = 100;
+    command(w, { type: 'lay-rail', points: [(a.y + 1) * n + a.x + 1, (z.y + 1) * n + z.x + 1] });
+    expect(w.lines).toHaveLength(1);
+    let k = 0;
+    while (a.ore.blue < 140 && k < 90 * TICKS_PER_SECOND) { step(w); k++; }
+    expect(a.ore.blue).toBeGreaterThanOrEqual(140);
+    // A belt would still be on its way: it needs half a second a tile.
+    expect(k / TICKS_PER_SECOND).toBeLessThan(w.lines![0].tiles.length / 2);
+  });
+});

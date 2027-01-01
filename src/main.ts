@@ -9,7 +9,7 @@ import { MISSIONS, hardOf, startMission, type MissionId } from './sim/missions';
 import { command, getBuilding, step, totalOre, type Command, type GameEvent } from './sim/sim';
 import { LAST_SEED, loadProgress, onClock, record, weekSeed } from './progress';
 import { createSiege, isSiege } from './sim/siege';
-import { createWide, createWorld, migrate, type ModeId, type World } from './sim/world';
+import { createRail, createWide, createWorld, migrate, type ModeId, type World } from './sim/world';
 import { $, Hud, SMALL } from './view/hud';
 import { Sound } from './audio/sound';
 import { Input } from './view/input';
@@ -50,7 +50,7 @@ function save() {
     const key = saveKey(slot, coop.playing);
     if (!coop.playing) localStorage.setItem(LAST_KEY, slot);
     // A finished mission or scored game leaves nothing to go back to.
-    if (slot !== 'open' && over(world)) localStorage.removeItem(key);
+    if (slot !== 'open' && slot !== 'rail' && over(world)) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(world));
   } catch { /* storage unavailable: play without saving */ }
 }
@@ -311,7 +311,7 @@ function behindMenu(dt: number): boolean {
   return true;
 }
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-const fresh = (s: Slot): World => (s === 'open' ? createWide(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
+const fresh = (s: Slot): World => (s === 'open' ? createWide(newSeed()) : s === 'rail' ? createRail(newSeed()) : MISSIONS.some((m) => m.id === s) ? startMission(s as MissionId, menu.hard) : isSiege(s) ? createSiege(s, newSeed())
   : createWide(s === 'weekly' ? weekSeed(Date.now()) : newSeed(), s as ModeId));
 function play(s: Slot, w: World, together = false) {
   save();
@@ -375,9 +375,9 @@ $('end-go').onclick = () => { $<HTMLDialogElement>('end').close(); setSpeed(resu
 const stays = () => coop.together || (coop.race && coop.partner);
 $('end-same').onclick = () => {
   if (world.mission) menu.setHard(hardOf(world));
-  play(slot!, slot === 'open' ? createWorld(world.seed, undefined, world.size) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!), stays());
+  play(slot!, slot === 'open' || slot === 'rail' ? createWorld(world.seed, undefined, world.size) : slot === 'maze' ? createSiege('maze', world.seed) : fresh(slot!), stays());
 };
-$('end-new').onclick = () => (slot === 'maze' ? play('maze', fresh('maze'), stays()) : play('open', fresh('open'), stays()));
+$('end-new').onclick = () => (slot === 'maze' ? play('maze', fresh('maze'), stays()) : slot === 'rail' ? play('rail', fresh('rail'), stays()) : play('open', fresh('open'), stays()));
 $('end-menu').onclick = () => menu.open();
 document.querySelectorAll<HTMLElement>('[data-speed]').forEach((b) => { b.onclick = () => setSpeed(+b.dataset.speed!); });
 document.querySelectorAll<HTMLElement>('[data-build]').forEach((b) => { b.onclick = () => input.startPlacing(b.dataset.build as BuildingType); });

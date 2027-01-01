@@ -1,5 +1,5 @@
 import type { MissionId } from './missions';
-import { ENEMIES, MARKS, NEST, WIDE_MAP, ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim, footprint, RESOURCES } from './data';
+import { RAIL, RAIL_MAP, ENEMIES, MARKS, NEST, WIDE_MAP, ORE_RICHNESS, BUILDINGS, DRONE, MAP_SIZE, START_ORE, TICKS_PER_SECOND, WAVES, amounts, type Amounts, type BuildingType, type EnemyType, type GoodId, type Hard, type RelicId, type PartType, type Res, type Upgrade3, type SpotKind, type Aim, footprint, RESOURCES } from './data';
 
 // The whole game state is plain JSON: saving is JSON.stringify, loading is JSON.parse.
 
@@ -470,6 +470,7 @@ export function blob(size: number, rand: Rand, cx: number, cy: number, count: nu
 const RINGS = {
   red: [[2, 14, 7, 10], [3, 24, 12, 16]], green: [[3, 28, 14, 20]],
   wide: { red: [[2, 14, 7, 10], [3, 24, 12, 16], [4, 40, 16, 30], [4, 54, 20, 40]], green: [[2, 30, 10, 14]] },
+  rail: { red: [[2, 14, 7, 10], [2, 25, 12, 32]], green: [[2, 30, 10, 14]] },
 };
 /** Red is rare: a few small patches, none right beside the Core, kept clear of blue ore. */
 function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
@@ -483,7 +484,7 @@ function addPatches(w: World, kind: 1 | 2, scale = ORE_RICHNESS) {
   const clear = (i: number) => {
     return !w.oreMax[i] && !w.high?.[i] && !w.rocks[i] && !built.has(i) && ![1, -1, n, -n].some((o) => w.oreMax[i + o] && w.red[i + o] !== kind);
   };
-  for (const [count, dist, tiles, richness] of (w.size > 64 ? RINGS.wide : RINGS)[kind === 1 ? 'red' : 'green']) {
+  for (const [count, dist, tiles, richness] of (w.size >= RAIL_MAP ? RINGS.rail : w.size > 64 ? RINGS.wide : RINGS)[kind === 1 ? 'red' : 'green']) {
     const base = rand() * Math.PI * 2;
     for (let k = 0; k < count; k++) {
       // Try spots around the ring until one has room.
@@ -512,14 +513,14 @@ function keepClear(w: World): Set<number> {
 
 /** Shapes a wide map: nests beside the richest verdanite, high ground, chasms and heat vents. */
 function carve(w: World) {
-  const n = w.size, mid = n / 2, rand = rng(w.seed * 7919 + 11), high = w.high = new Array(n * n).fill(0) as number[];
+  const n = w.size, rail = n >= RAIL_MAP, mid = n / 2, rand = rng(w.seed * 7919 + 11), high = w.high = new Array(n * n).fill(0) as number[];
   const at = (x: number, y: number) => Math.floor(y) * n + Math.floor(x), inside = (x: number, y: number, m: number) => x >= m && y >= m && x < n - m && y < n - m;
   const far = (x: number, y: number) => Math.hypot(x - mid, y - mid);
 
   const turn = rand() * Math.PI * 2;
   w.nests = NEST.count;
   for (let k = 0; k < NEST.count; k++) {
-    const a = turn + ((k + (rand() - 0.5) * 0.4) / NEST.count) * Math.PI * 2, r = 46 + rand() * 7;
+    const a = turn + ((k + (rand() - 0.5) * 0.4) / NEST.count) * Math.PI * 2, r = rail ? RAIL.nests.from + rand() * RAIL.nests.more : 46 + rand() * 7;
     const x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r), side = rand() < 0.5 ? 1 : -1;
     for (let ty = y - 3; ty <= y + 3; ty++) for (let tx = x - 3; tx <= x + 3; tx++) { const i = at(tx, ty); w.ore[i] = w.oreMax[i] = w.red[i] = 0; }
     w.enemies.push({ id: w.nextId++, type: 'nest', x: x + 0.5, y: y + 0.5, hp: ENEMIES.nest.hp, timer: 0 });
@@ -529,16 +530,18 @@ function carve(w: World) {
   }
   const nests = w.enemies.map((e) => ({ x: e.x, y: e.y })), apart = (x: number, y: number, d: number) => nests.every((e) => Math.hypot(e.x - x, e.y - y) > d);
 
+  if (rail) canyons(w, rand, farPatches(w, rand, nests, turn), apart);
+
   // High ground. The first is close to the Core, so that everybody finds one.
-  for (let k = 0, tries = 0; k < 10 && tries < 500; tries++) {
-    const a = rand() * Math.PI * 2, r = k ? 20 + rand() * 36 : 11 + rand() * 4, cx = mid + Math.cos(a) * r, cy = mid + Math.sin(a) * r;
+  for (let k = 0, tries = 0; k < (rail ? RAIL.hills : 10) && tries < (rail ? 1500 : 500); tries++) {
+    const a = rand() * Math.PI * 2, r = k ? 20 + rand() * (rail ? 66 : 36) : 11 + rand() * 4, cx = mid + Math.cos(a) * r, cy = mid + Math.sin(a) * r;
     const wide = 2.6 + rand() * 3, deep = 2.4 + rand() * 2, lean = rand() * Math.PI, wave = rand() * 6, tiles: number[] = [];
     let ok = true;
     for (let y = Math.floor(cy - 8); y <= cy + 8 && ok; y++) for (let x = Math.floor(cx - 8); x <= cx + 8; x++) {
       const dx = x + 0.5 - cx, dy = y + 0.5 - cy, u = dx * Math.cos(lean) + dy * Math.sin(lean), v = dy * Math.cos(lean) - dx * Math.sin(lean);
       const edge = Math.hypot(u / wide, v / deep) - 0.16 * Math.sin(3 * Math.atan2(v, u) + wave);
       if (edge > 1 + 1.3 / deep) continue;
-      if (!inside(x, y, 3) || far(x, y) < 6 || w.oreMax[at(x, y)] || high[at(x, y)] || !apart(x, y, 7)) { ok = false; break; }
+      if (!inside(x, y, 3) || far(x, y) < 6 || w.oreMax[at(x, y)] || w.rocks[at(x, y)] || high[at(x, y)] || !apart(x, y, 7)) { ok = false; break; }
       if (edge <= 1) tiles.push(at(x, y));
     }
     if (!ok || tiles.length < 14) continue;
@@ -548,8 +551,8 @@ function carve(w: World) {
 
   // Chasms: long crooked rifts, each with a bridge of solid ground somewhere in the middle.
   const nearHigh = (x: number, y: number) => [-1, 0, 1].some((dy) => [-1, 0, 1].some((dx) => high[at(x + dx, y + dy)]));
-  for (let k = 0; k < 7; k++) {
-    const a = turn + ((k + rand()) / 7) * Math.PI * 2, r = 18 + rand() * 26, steps = 16 + Math.floor(rand() * 14), bridge = Math.floor(steps * (0.35 + rand() * 0.3));
+  for (let k = 0, all = rail ? RAIL.canyons.far : 7; k < all; k++) {
+    const a = turn + ((k + rand()) / all) * Math.PI * 2, r = rail ? 50 + rand() * 34 : 18 + rand() * 26, steps = 16 + Math.floor(rand() * 14), bridge = Math.floor(steps * (0.35 + rand() * 0.3));
     let x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r, way = a + Math.PI / 2 + (rand() - 0.5) * 1.2;
     for (let s = 0; s < steps; s++) {
       way += (rand() - 0.5) * 0.7;
@@ -566,11 +569,55 @@ function carve(w: World) {
 
   // Vents, the first within easy reach.
   const vents: number[] = w.vents = [];
-  for (let tries = 0; vents.length < 8 && tries < 800; tries++) {
-    const a = rand() * Math.PI * 2, r = vents.length ? 12 + rand() * 40 : 7 + rand() * 4, x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r);
+  for (let tries = 0; vents.length < (rail ? RAIL.vents : 8) && tries < (rail ? 2000 : 800); tries++) {
+    const a = rand() * Math.PI * 2, r = vents.length ? 12 + rand() * (rail ? 72 : 40) : 7 + rand() * 4, x = Math.floor(mid + Math.cos(a) * r), y = Math.floor(mid + Math.sin(a) * r);
     let ok = inside(x, y, 4) && apart(x, y, 8) && vents.every((t) => Math.hypot((t % n) - x, Math.floor(t / n) - y) > 9);
     for (let dy = -2; dy <= 2 && ok; dy++) for (let dx = -2; dx <= 2; dx++) { const i = at(x + dx, y + dy); if (w.oreMax[i] || w.rocks[i] || high[i]) ok = false; }
     if (ok) vents.push(at(x, y));
+  }
+}
+
+/** Rail World: rich patches towards the edges, well away from the nests and from each other. */
+function farPatches(w: World, rand: Rand, nests: { x: number; y: number }[], turn: number): { x: number; y: number }[] {
+  const n = w.size, mid = n / 2, { blue, red, near, far, apart, clear } = RAIL.patches, all = blue.count + red.count, spots: { x: number; y: number }[] = [];
+  for (let k = 0; k < all; k++) {
+    // Red ones spread out evenly among the others.
+    const kind = Math.floor(((k + 1) * red.count) / all) > Math.floor((k * red.count) / all) ? 1 : 0, lot = kind ? red : blue;
+    for (let tries = 0; tries < 400; tries++) {
+      // Each has a direction of its own, and they take turns to be closer and farther. It gives way where a nest is.
+      const loose = tries / 400, a = turn + ((k + 0.5 + (rand() - 0.5) * (0.5 + loose * 6)) / all) * Math.PI * 2, span = far - near, r = near + (k % 2 ? 0.55 : 0) * span * (1 - loose) + rand() * span * (0.45 + loose * 0.55);
+      const x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r;
+      if (nests.some((e) => Math.hypot(e.x - x, e.y - y) < clear) || spots.some((o) => Math.hypot(o.x - x, o.y - y) < apart * (1 - loose * 0.3))) continue;
+      spots.push({ x, y });
+      blob(n, rand, x, y, lot.tiles, (i) => !w.oreMax[i], (i) => { w.red[i] = kind; w.ore[i] = w.oreMax[i] = Math.round(lot.rich * ORE_RICHNESS * (0.8 + rand() * 0.4)); });
+      break;
+    }
+  }
+  return spots;
+}
+
+/** Rail World: a broken ring of canyons around the starting area, and a crescent before each far patch. Belts and the swarm have to go around, track does not. */
+function canyons(w: World, rand: Rand, patches: { x: number; y: number }[], apart: (x: number, y: number, d: number) => boolean) {
+  const n = w.size, mid = n / 2, { at, passes, pass } = RAIL.canyons, turn = rand() * Math.PI * 2, phase = rand() * 6, step = 0.5 / at;
+  const dig = (x: number, y: number, wide: number) => {
+    for (let ty = Math.floor(y - 3); ty <= y + 3; ty++) for (let tx = Math.floor(x - 3); tx <= x + 3; tx++) {
+      if (tx > 0 && ty > 0 && tx < n - 1 && ty < n - 1 && Math.hypot(tx + 0.5 - x, ty + 0.5 - y) <= wide && !w.oreMax[ty * n + tx] && apart(tx, ty, 6)) w.rocks[ty * n + tx] = 2;
+    }
+  };
+  for (let a = 0; a < Math.PI * 2; a += step) {
+    // How far along it is from the middle of the nearest pass, in tiles.
+    const part = (a / (Math.PI * 2)) * passes, gap = Math.abs(part - Math.round(part)) * ((Math.PI * 2 * at) / passes) - pass / 2;
+    if (gap < 0) continue;
+    const r = at + Math.sin(a * 3 + phase) * 3 + Math.sin(a * 7 + phase * 2) * 1.3, x = mid + Math.cos(a + turn) * r, y = mid + Math.sin(a + turn) * r, wide = Math.min(2.3, 1 + gap * 0.25) + Math.sin(a * 11 + phase) * 0.35;
+    dig(x, y, wide);
+  }
+  const { round, half } = RAIL.canyons;
+  for (const p of patches) {
+    const facing = Math.atan2(mid - p.y, mid - p.x), wave = rand() * 6;
+    for (let a = -half; a <= half; a += 0.5 / round / (Math.PI * 2)) {
+      const r = round + Math.sin(a * 20 + wave) * 1.2, turned = facing + a * Math.PI * 2;
+      dig(p.x + Math.cos(turned) * r, p.y + Math.sin(turned) * r, 0.9 + (1 - Math.abs(a) / half) * 1.3);
+    }
   }
 }
 
@@ -610,11 +657,14 @@ export function bareWorld(seed: number, cx = MAP_SIZE / 2 - 1, cy = MAP_SIZE / 2
 
 /** Everything but the story and tower defense is played on a wide map. */
 export const createWide = (seed: number, mode?: ModeId) => createWorld(seed, mode, WIDE_MAP);
+/** The open game as Rail World. Its size is what tells it apart. */
+export const createRail = (seed: number) => createWorld(seed, undefined, RAIL_MAP);
+export const isRail = (w: World) => w.size >= RAIL_MAP;
 /** A random map. The one of 64 tiles is the open kind from before there were wide ones, which tests still build on. */
 export function createWorld(seed: number, mode?: ModeId, across = MAP_SIZE): World {
   const w = bareWorld(seed, across / 2 - 1, across / 2 - 1, across), size = w.size, rand = rng(seed), c = centre(w.buildings[0]);
   if (mode) w.mode = mode;
-  if (across === WIDE_MAP) w.zones = true;
+  if (across >= WIDE_MAP) w.zones = true;
 
   const distToCore = (i: number) => Math.hypot((i % size) + 0.5 - c.x, Math.floor(i / size) + 0.5 - c.y);
 
@@ -631,22 +681,23 @@ export function createWorld(seed: number, mode?: ModeId, across = MAP_SIZE): Wor
   };
   ring(1, 9, 10, 15, 0);
   ring(4, 17, 18, 24, 0.8);
-  ring(6, 26, 26, 40, 0.3);
+  if (size >= RAIL_MAP) ring(3, 27, 30, 80, 0.3); else ring(6, 26, 26, 40, 0.3);
   if (size === WIDE_MAP) {
     ring(7, 40, 32, 50, 0.9);
     ring(5, 54, 36, 70, 0.1);
     carve(w);
   }
+  if (size >= RAIL_MAP) carve(w);
 
   const crowded = keepClear(w);
-  for (let k = 0; k < (size === WIDE_MAP ? 130 : 44); k++) {
+  for (let k = 0; k < (size >= RAIL_MAP ? RAIL.rocks : size === WIDE_MAP ? 130 : 44); k++) {
     blob(size, rand, rand() * size, rand() * size, 2 + Math.floor(rand() * 6),
       (i) => distToCore(i) > 6 && !w.ore[i] && !w.high?.[i] && !w.rocks[i] && !crowded.has(i), (i) => { w.rocks[i] = 1; });
   }
 
   addPatches(w, 1);
   addPatches(w, 2);
-  if (size === WIDE_MAP) openWays(w);
+  if (size >= WIDE_MAP) openWays(w);
 
   for (let k = 0; k < DRONE.startCount; k++) {
     w.drones.push(makeDrone(w.nextId++, c.x - 1 + k * 2, c.y + 2.4));

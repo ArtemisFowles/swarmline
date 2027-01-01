@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type BuildingType } from '../src/sim/data';
 import { canPlace, command, getCore, step, type Command } from '../src/sim/sim';
-import { centre, createWide, createWorld, migrate, rng, type World } from '../src/sim/world';
+import { centre, createRail, createWide, createWorld, migrate, rng, type World } from '../src/sim/world';
 import { createSiege, onPad } from '../src/sim/siege';
 import { readCode, newCode } from '../src/net/link';
 import { Feed, Follow, sumOf, type Token } from '../src/net/sync';
@@ -43,7 +43,7 @@ function together(host: World, ticks: number, seed: number) {
 
 describe('a co-op game', () => {
   const rich = (w: World) => { getCore(w).ore.blue = 150; getCore(w).ore.red = 50; getCore(w).ore.plate = 50; w.nextWave = 400; return w; };
-  for (const [name, make] of [['a small map', () => rich(createWorld(7))], ['the open map', () => rich(createWide(7))], ['a tower defense map', () => { const w = createSiege('fork', 3); w.siege!.cash = 3000; w.nextWave = 50; return w; }]] as const) {
+  for (const [name, make] of [['a small map', () => rich(createWorld(7))], ['the open map', () => rich(createWide(7))], ['Rail World', () => rich(createRail(7))], ['a tower defense map', () => { const w = createSiege('fork', 3); w.siege!.cash = 3000; w.nextWave = 50; return w; }]] as const) {
     it(`stays the same for both on ${name}`, () => {
       const { host, guest, follow, all } = together(make(), 5000, 5);
       expect(all.some((t) => typeof t === 'object' && 'c' in t && t.by === 'guest')).toBe(true);
