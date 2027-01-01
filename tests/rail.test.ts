@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { NEST, RAIL, RAIL_MAP, TICKS_PER_SECOND, WAVES } from '../src/sim/data';
+import { ENEMIES, NEST, RAIL, RAIL_MAP, TICKS_PER_SECOND, WAVES } from '../src/sim/data';
 import { command, getCore, step } from '../src/sim/sim';
 import { stateOf, partOf, upgrade } from '../src/sim/research';
-import { nestsOf, waveMix } from '../src/sim/combat';
+import { nestsOf, waveAngles, waveMix } from '../src/sim/combat';
 import { goalsOf } from '../src/sim/objectives';
 import { planRail } from '../src/sim/trains';
 import { createRail, createWide, guarded, makeBuilding, migrate, type World } from '../src/sim/world';
@@ -166,10 +166,20 @@ describe('Rail World', () => {
     rail.forEach((v, k) => {
       const two = plain.slice(2 * k, 2 * k + 2), sum: Record<string, number> = {};
       for (const o of two) for (const [t, n] of Object.entries(o.mix)) sum[t] = (sum[t] ?? 0) + n;
-      // The same creatures, all at the time of the second.
-      expect(v.mix).toEqual(sum);
+      // The same creatures, all at the time of the second. Only the first waves are smaller.
+      if (k + 1 >= RAIL.ease.full) expect(v.mix).toEqual(sum);
       expect(Math.abs(v.at - two[1].at)).toBeLessThan(20);
     });
+  });
+  it('starts with smaller waves from one side, which never shrink from one to the next', () => {
+    const w = createRail(4), plain = createRail(4);
+    delete plain.pack;
+    const weight = (mix: ReturnType<typeof waveMix>) => mix.reduce((n, m) => n + m.count * ENEMIES[m.type].worth, 0);
+    const size = (k: number) => weight(waveMix(w, k)), full = (k: number) => weight([...waveMix(plain, 2 * k - 1), ...waveMix(plain, 2 * k)]);
+    for (let k = 1; k <= 4; k++) { expect(size(k) / full(k)).toBeLessThan(0.62); expect(waveAngles(w, k)).toHaveLength(1); }
+    for (let k = 2; k <= 15; k++) expect(size(k)).toBeGreaterThan(size(k - 1));
+    for (let k = 9; k <= 15; k++) expect(size(k)).toBeCloseTo(full(k));
+    expect(waveAngles(w, 5)).toHaveLength(2);
   });
   it('turns the waves of games from before that into pairs', () => {
     const w = createRail(4);

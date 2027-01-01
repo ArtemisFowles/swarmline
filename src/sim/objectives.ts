@@ -70,7 +70,7 @@ const LONG: Objective[] = [
 ];
 const OPEN = [...OBJECTIVES, ...LONG];
 /** Where waves come two at a time, half as many do. */
-const PACKED = OPEN.map((o) => (o === OBJECTIVES[OBJECTIVES.length - 1] ? { ...o, title: `Survive ${Math.ceil(WAVES.goal / RAIL.pack)} waves`, goal: Math.ceil(WAVES.goal / RAIL.pack), hint: `From wave ${Math.ceil(WAVES.twoSidesFrom / RAIL.pack)} the swarm attacks from two sides at once. Waves keep coming after that, but grow more slowly.` } : o));
+const PACKED = OPEN.map((o) => (o === OBJECTIVES[OBJECTIVES.length - 1] ? { ...o, title: `Survive ${Math.ceil(WAVES.goal / RAIL.pack)} waves`, goal: Math.ceil(WAVES.goal / RAIL.pack), hint: `From wave ${RAIL.twoSidesFrom} the swarm attacks from two sides at once. Waves reach their full strength at wave ${RAIL.ease.full}, and keep coming after that.` } : o));
 
 /** Games that count for a best score have one plain goal instead of the lessons. */
 export const ORDER = { res: 'cell', count: 200 } as const;

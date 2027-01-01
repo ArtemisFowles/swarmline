@@ -1,5 +1,5 @@
 import { beltAt, cutBelts, deckAt } from './belts';
-import { TRAIN, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType, footprint } from './data';
+import { RAIL, TRAIN, NEST, QUAKE, BIG, COLD, RELIC, FOES, MATCH, RANKS, type HarmKind, AMMO, BELT, BUILDINGS, EFFECTS, ENEMIES, ENEMY, ENEMY_TYPES, REPAIR, SWARM, TICKS_PER_SECOND, WAVES, type EnemyType, footprint } from './data';
 import { missionMix, missionOf } from './missions';
 import { chillOf, bonus, isOpen, force, ranked, shotDamage, reach as turretReach, shotTicks } from './research';
 import { winHeart, bounty, credit, follow, laneStart, siegeLanes, siegeMix, choice } from './siege';
@@ -116,7 +116,7 @@ export function waveAngles(w: World, wave: number): number[] {
   const m = missionOf(w);
   if (m) return m.waves.from(wave, w);
   const r = rng(w.seed * 131 + wave), a = r() * Math.PI * 2;
-  return wave * packOf(w) >= WAVES.twoSidesFrom ? [a, a + Math.PI * (0.6 + r() * 0.8)] : [a];
+  return wave >= (packOf(w) > 1 ? RAIL.twoSidesFrom : WAVES.twoSidesFrom) ? [a, a + Math.PI * (0.6 + r() * 0.8)] : [a];
 }
 
 /** Where on the map edge a direction leads: the outermost open tile that can reach the base. */
@@ -152,6 +152,9 @@ export const nestsOf = (w: World) => (w.nests ? w.enemies.filter((e) => e.type =
 /** Creatures on the attack, so not nests or whoever stays around them. */
 export const attackers = (w: World) => (w.nests ? w.enemies.filter((e) => e.type !== 'nest' && e.home === undefined) : w.enemies);
 
+/** Rail World: how much of its full size a wave has. Less than 1 only early on. */
+export const easeOf = (wave: number) => { const { least, until, full } = RAIL.ease; return Math.min(1, Math.max(least, least + ((1 - least) * (wave - until)) / (full - until))); };
+
 /** How big an ordinary wave is, before nests that are gone are taken off. */
 export const sizeOf = (w: World, wave: number) => (isOpen(w) && wave > WAVES.goal ? WAVES.size(WAVES.goal) + (wave - WAVES.goal) * WAVES.later.more : WAVES.size(wave));
 
@@ -166,7 +169,7 @@ export function waveMix(w: World, wave: number): { type: EnemyType; count: numbe
 }
 function ordinary(w: World, wave: number): { type: EnemyType; count: number }[] {
   const iron = w.iron && w.iron * packOf(w);
-  const rand = rng(w.seed * 389 + wave * 17), share = 1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length), size = sizeOf(w, wave) * share;
+  const rand = rng(w.seed * 389 + wave * 17), share = 1 - NEST.share * ((w.nests ?? 0) - nestsOf(w).length), size = sizeOf(w, wave) * share * (packOf(w) > 1 ? easeOf(Math.ceil(wave / packOf(w))) : 1);
   const pool = ENEMY_TYPES.filter((t) => t !== 'crawler' && ENEMIES[t].from! <= wave && !w.leftOut.includes(t));
   const kinds: EnemyType[] = [];
   for (const most = Math.min(pool.length, WAVES.kinds, 1 + Math.floor(wave / 4)); kinds.length < most;) {

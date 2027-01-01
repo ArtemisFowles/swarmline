@@ -22,6 +22,10 @@ export const RAIL = {
   hills: 24, vents: 14, rocks: 260,
   /** Waves come this many at once, after as long a wait as they would have taken one by one. So attacks are rarer and stronger, but no harder on average. */
   pack: 2,
+  /** That alone would be too much for a base that is still small. So the first waves, up to `full`, are smaller: `least` of their size up to wave `until`, then more each time. */
+  ease: { least: 0.5, until: 4, full: 9 },
+  /** From this wave on, attacks come from two sides. */
+  twoSidesFrom: 5,
 };
 
 /**
